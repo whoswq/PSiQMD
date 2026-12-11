@@ -7,4 +7,4 @@ Same limitation applies to `SHARC_PYSCF`, `SHARC_MOLPRO`, `SHARC_AMS_ADF`, `SHAR
 
 To add BAGEL support a shell-fork-per-step path would have to be added to `Model_SHARC_Interface::executeKernel_impl`. Not in S1 scope.
 
-See dev log entry #17 (2026-04-25) for full analysis.
+See entry #17 of the [SHARC development log](../../../../docs/modules/nad/doc_develop/notes/sharc_interface_dev_log.md) (2026-04-25) for full analysis.

@@ -66,7 +66,7 @@ class Model_SHARC_Interface final : public Model {
     // initializeKernel_impl is called once per Model instance, so a plain member
     // guarantees setup_interface() runs exactly once. Cross-trajectory caches
     // (FAST-ensemble) are explicitly out of scope — see
-    // docs/dev/sharc_interface_plan.md § 12.
+    // docs/modules/nad/doc_proposals/model/sharc_interface_plan.md § 12.
 #ifdef PSND_WITH_SHARC
     pybind11::object  sharc_instance;
     pybind11::module_ numpy_mod;

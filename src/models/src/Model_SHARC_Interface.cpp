@@ -493,7 +493,7 @@ Status& Model_SHARC_Interface::executeKernel_impl(Status& stat) {
 
 Status& Model_SHARC_Interface::finalizeKernel_impl(Status& stat) {
 #ifdef PSND_WITH_SHARC
-    // Single-trajectory scope invariant (docs/dev/sharc_interface_plan.md § 3.4):
+    // Single-trajectory scope invariant (docs/modules/nad/doc_proposals/model/sharc_interface_plan.md § 3.4):
     // setup_interface must have been called exactly once. If not, something
     // in the Model lifecycle was re-entered and we need to know.
     if (setup_interface_calls != 1) {
