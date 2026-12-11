@@ -26,5 +26,6 @@ DECLARE_int32(exchange_num);
 DECLARE_double(exchange_time);
 
 void check_and_sync_from_gflags(std::shared_ptr<Param> PM);
+void write_run_input(Param& param);
 
 #endif  // defined_gflags_H

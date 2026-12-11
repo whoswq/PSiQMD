@@ -120,6 +120,7 @@ void Kernel_Elec_Functions::setInputDataSet_impl(std::shared_ptr<DataSet> DS) {
 }
 
 Status& Kernel_Elec_Functions::initializeKernel_impl(Status& stat) {
+    capture_initial = false;
     const std::string load_str = _param->get_string({"load", "solver.load"}, LOC(), "");
     if (load_str.find(":continue") != std::string::npos) return stat;
     if (load_str.find(":resume") != std::string::npos) return stat;
@@ -155,7 +156,13 @@ Status& Kernel_Elec_Functions::initializeKernel_impl(Status& stat) {
 
     ww_A_init = span<psnd_complex>();  // blank for asking initialization
     ww_D_init = span<psnd_complex>();  // blank for asking initialization
-    executeKernel_impl(stat);
+    capture_initial = true;
+    // The sampling solver populates rho and T in its execution phase.
+    if (!after_sampling) executeKernel_impl(stat);
+    return stat;
+}
+
+void Kernel_Elec_Functions::saveInitialValues() {
     _dataset->def(VARIABLE<psnd_real>("integrator.1", &Dimension::shape_1, "@"))[0] = 1;
     _dataset->def(VARIABLE<psnd_real>("init.1", &Dimension::shape_1, "@"))[0]       = 1;
     _dataset->def(VARIABLE<psnd_complex>("init.K0", &Dimension::shape_PFF, "@"), K0);
@@ -179,7 +186,6 @@ Status& Kernel_Elec_Functions::initializeKernel_impl(Status& stat) {
     ww_A_init = _dataset->def(VARIABLE<psnd_complex>("init.ww_A", &Dimension::shape_P, "@"), ww_A);
     ww_D_init = _dataset->def(VARIABLE<psnd_complex>("init.ww_D", &Dimension::shape_P, "@"), ww_D);
     T_init    = _dataset->def(VARIABLE<psnd_real>("init.T", &Dimension::shape_PFF, "@"), T);
-    return stat;
 }
 
 Status& Kernel_Elec_Functions::executeKernel_impl(Status& stat) {
@@ -421,7 +427,7 @@ Status& Kernel_Elec_Functions::executeKernel_impl(Status& stat) {
         }
 
         elec_utils::ker_binning(KTWD.data(), rho_ele.data(), ElectronicSamplingPolicy::SQCtri);
-        if (count_exec <= 0) {  // only count at the beginning
+        if (capture_initial) {  // evaluate the initial window for each trajectory
             if (Dimension::F == 2) { // TODO: only for F=2，sqcw只有在两态下是精确的，多态请直接回到cotton-TW采样 by hclu
                 for (int k = 0; k < Dimension::F; ++k) {
                     double radius = std::abs(2.0e0 - rho_ele[occ0 * Dimension::Fadd1] - rho_ele[k * Dimension::Fadd1]);
@@ -470,6 +476,10 @@ Status& Kernel_Elec_Functions::executeKernel_impl(Status& stat) {
                                          RepresentationPolicy::Diabatic,        //
                                          Kernel_Representation::inp_repr_type,  //
                                          SpacePolicy::L);
+    }
+    if (capture_initial) {
+        saveInitialValues();
+        capture_initial = false;
     }
     return stat;
 }

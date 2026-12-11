@@ -1,33 +1,34 @@
 #ifndef MPI_UTILS_H
 #define MPI_UTILS_H
 
-#include <vector>
+#include <cstddef>
+#include <mpi.h>
 
-#include "mpi.h"
 #include "psnd/Types.h"
 
 namespace PROJECT_NS {
 
 class MPI_Guard final {
    public:
-    static int  rank;
-    static int  nprocs;
-    static bool isroot;
+    MPI_Guard(std::size_t begin, std::size_t total);
+    ~MPI_Guard();
+    MPI_Guard(const MPI_Guard&) = delete;
+    MPI_Guard& operator=(const MPI_Guard&) = delete;
 
+    bool prepareOutput(Param& param) const;
+    void reduceResults() const;
+
+    int rank;
+    bool isroot;
     std::size_t istart;
     std::size_t iend;
-    std::size_t BEGIN;
-    std::size_t TOTAL;
-
-    MPI_Guard(std::size_t BEGIN, std::size_t TOTAL);
-    ~MPI_Guard();
-
-    static int reduce(const std::tuple<psnd_dtype, void*, void*, std::size_t>& info);
-    static int reduce(const std::vector<std::tuple<psnd_dtype, void*, void*, std::size_t>>& info_list);
+    MPI_Comm workers = MPI_COMM_NULL;
 
    private:
-    static int range(const size_t& idx1, const size_t& idx2, size_t& ista, size_t& iend);
+    std::size_t total;
+    int worker_count;
 };
-};  // namespace PROJECT_NS
+
+}  // namespace PROJECT_NS
 
 #endif  // MPI_UTILS_H

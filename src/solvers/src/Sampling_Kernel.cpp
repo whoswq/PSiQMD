@@ -26,6 +26,7 @@ EXPORT std::shared_ptr<Solver> Sampling_Kernel(std::shared_ptr<Model> kmodel, st
     std::shared_ptr<Kernel_Representation> krepr(new Kernel_Representation());
     std::shared_ptr<Kernel_NAForce>        knaf(new Kernel_NAForce());
     std::shared_ptr<Kernel_Elec_Functions> kfuncs(new Kernel_Elec_Functions());
+    kfuncs->deferInitialValuesUntilSampling();
 
     // Order matters:
     // - kmodel must run before krepr to produce V/dV for T/eig/E/dE/H.

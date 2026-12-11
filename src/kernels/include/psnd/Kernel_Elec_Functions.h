@@ -34,18 +34,20 @@ namespace PROJECT_NS {
  */
 class Kernel_Elec_Functions final : public Kernel {
    public:
+    void deferInitialValuesUntilSampling() { after_sampling = true; }
+
     virtual const std::string getName();
 
     virtual int getType() const;
 
     psnd_real gamma1, gamma2, xi1, xi2;
-    psnd_bool use_fall;
+    psnd_bool use_fall = false;
     psnd_bool use_fssh;
     psnd_bool use_sqc;
     psnd_bool use_cv;
-    psnd_bool check_cxs;
+    psnd_bool check_cxs = false;
     psnd_bool use_strange_win;
-    psnd_int  sqc_init;
+    psnd_int  sqc_init = 0;
 
     int                occ0;
     span<psnd_int>     occ_nuc;
@@ -83,6 +85,10 @@ class Kernel_Elec_Functions final : public Kernel {
     span<psnd_complex> TrK1A, TrK2B;
 
    private:
+    bool after_sampling = false;
+    bool capture_initial = false;
+    void saveInitialValues();
+
     void setInputParam_impl(std::shared_ptr<Param> PM);
 
     void setInputDataSet_impl(std::shared_ptr<DataSet> DS);

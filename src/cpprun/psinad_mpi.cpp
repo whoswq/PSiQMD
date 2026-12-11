@@ -4,6 +4,7 @@
 #include "defined_gflags.h"
 #include "mpi_guard.h"
 #include "psnd/Kernel.h"
+#include "psnd/Kernel_Random.h"
 #include "psnd/Model.h"
 #include "psnd/ModelFactory.h"
 #include "psnd/Param.h"
@@ -39,8 +40,6 @@ int main(int argc, char* argv[]) {
     ////////////////////////////////////////////////////////////////////////////////////////
 
     /* PSND simulation */
-    Status stat;
-
     std::shared_ptr<Param> PM = std::shared_ptr<Param>(new Param(FLAGS_p, Param::fromFile));
     check_and_sync_from_gflags(PM);
 
@@ -48,11 +47,11 @@ int main(int argc, char* argv[]) {
     std::string solver_name   = PM->get_string({"solver.name"}, LOC());
     std::string solver_scheme = PM->get_string({"solver.scheme"}, LOC(), "");
     std::size_t BGIDX         = PM->get_int({"BGIDX"}, LOC(), 0);
+    MPI_Guard guard(BGIDX, PM->get_int({"solver.M"}, LOC(), 1));
+    if (!guard.prepareOutput(*PM)) return EXIT_FAILURE;
+    if (guard.istart == guard.iend) return EXIT_SUCCESS;
 
     // apply_scheme(PM, solver_scheme);
-    std::ofstream ofs(utils::concat(FLAGS_d, "/", "input.json"));
-    ofs << PM->repr();
-    ofs.close();
 
     std::shared_ptr<Model>   model          = defaultModelFactory(model_name);
     std::shared_ptr<Solver>  solver1        = defaultSolverFactory("Sampling", model);
@@ -77,18 +76,19 @@ int main(int argc, char* argv[]) {
         solver1_kernel->setInputDataSet(DS);
         solver2_kernel->setInputDataSet(DS);
 
-        MPI_Guard guard(BGIDX, solver1_kernel->montecarlo);
-
-        if (MPI_Guard::isroot) {
+        if (guard.isroot) {
             std::cout << solver1_kernel->generateInformationString(1.0);
             std::cout << solver2_kernel->generateInformationString(1.0);
         }
 
-        MPI_Barrier(MPI_COMM_WORLD);
+        MPI_Barrier(guard.workers);
         for (int icalc = guard.istart; icalc < guard.iend; ++icalc) {
             auto mid1 = std::chrono::steady_clock::now();
 
+            Status stat;
             stat.icalc = icalc;
+            stat.mpi_rank = guard.rank;
+            Kernel_Random::beginTrajectory(icalc);
 
             solver1_kernel->initializeKernel(stat);
             solver1_kernel->executeKernel(stat);
@@ -100,33 +100,25 @@ int main(int argc, char* argv[]) {
 
             int flevel = -1;
             if (stat.icalc == guard.istart) flevel = -2;
-            RuleSet::flush_all(solver2_kernel->directory, utils::concat(".mpi", MPI_Guard::rank), flevel);
+            RuleSet::flush_all(solver2_kernel->directory, utils::concat(".mpi", guard.rank), flevel);
 
             auto mid2 = std::chrono::steady_clock::now();
-            if (icalc == guard.istart && MPI_Guard::isroot) {
+            if (icalc == guard.istart && guard.isroot) {
                 std::cout << "expect time: "
                           << static_cast<std::chrono::duration<double>>(mid2 - mid1).count() *
                                  (guard.iend - guard.istart)  //
                           << std::endl;
             }
         }
-        MPI_Barrier(MPI_COMM_WORLD);
+        MPI_Barrier(guard.workers);
 
-        auto collect = solver2_kernel->getRuleSet()->getCollect().data();
-        auto reduced = solver2_kernel->getRuleSet()->getReduced().data();
-        for (int i = 0; i < collect.size(); ++i) {
-            auto [key1, from_data, type1, size1, nframe1] = collect[i];
-            auto [key2, to_data, type2, size2, nframe2]   = reduced[i];
-            MPI_Guard::reduce(std::make_tuple(type1, from_data, to_data, size1));
-        }
-        // RuleSet::flush_all(solver2_kernel->directory, utils::concat(".mpi",
-        // MPI_Guard::rank), 1);
-        if (MPI_Guard::isroot) { RuleSet::flush_all(solver2_kernel->directory, "", 2); }
+        guard.reduceResults();
+        if (guard.isroot) { RuleSet::flush_all(solver2_kernel->directory, "", 2); }
     }
     auto   end        = std::chrono::steady_clock::now();
     double total_time = static_cast<std::chrono::duration<double>>(end - begin).count();
 
-    if (MPI_Guard::isroot) {
+    if (guard.isroot) {
         std::cout << solver2_kernel->generateInformationString(total_time);
         std::cout << "Using total time " << total_time << " s\n";
     }

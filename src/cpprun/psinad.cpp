@@ -4,6 +4,7 @@
 #include "defined_gflags.h"
 #include "psnd/Exception.h"
 #include "psnd/Kernel.h"
+#include "psnd/Kernel_Random.h"
 #include "psnd/Model.h"
 #include "psnd/ModelFactory.h"
 #include "psnd/Param.h"
@@ -41,8 +42,6 @@ int main(int argc, char* argv[]) {
     ////////////////////////////////////////////////////////////////////////////////////////
 
     /* PSND simulation */
-    Status stat;
-
     std::shared_ptr<Param> PM = std::shared_ptr<Param>(new Param(FLAGS_p, Param::fromFile));
     check_and_sync_from_gflags(PM);
 
@@ -59,9 +58,7 @@ int main(int argc, char* argv[]) {
     }
 
     // apply_scheme(PM, solver_scheme);
-    std::ofstream ofs(utils::concat(FLAGS_d, "/", "input.json"));
-    ofs << PM->repr();
-    ofs.close();
+    write_run_input(*PM);
 
     std::shared_ptr<Model>   model          = defaultModelFactory(model_name);
     std::shared_ptr<Solver>  solver1        = defaultSolverFactory("Sampling", model);
@@ -85,7 +82,9 @@ int main(int argc, char* argv[]) {
         for (int icalc = guard.istart; icalc < guard.iend; ++icalc) {
             auto mid1 = std::chrono::steady_clock::now();
 
+            Status stat;
             stat.icalc = icalc;
+            Kernel_Random::beginTrajectory(icalc);
 
             solver1_kernel->initializeKernel(stat);
             solver1_kernel->executeKernel(stat);

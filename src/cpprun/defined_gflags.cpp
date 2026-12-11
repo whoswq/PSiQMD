@@ -1,10 +1,12 @@
 #include "defined_gflags.h"
 
-#include "ghc/filesystem.hpp"
+#include <filesystem>
+#include <fstream>
+
 #include "psnd/concat.h"
 
 using namespace PROJECT_NS;
-namespace fs = ghc::filesystem;
+namespace fs = std::filesystem;
 
 DEFINE_bool(w, false, "Enables rewritting the output");
 DEFINE_string(p, "param.json", "paramemter inputs");
@@ -41,16 +43,18 @@ void check_and_sync_from_gflags(std::shared_ptr<Param> PM) {
     if (FLAGS_exchange_root >= FLAGS_BGIDX) { PM->set_int("exchange_root", FLAGS_exchange_root); }
     if (FLAGS_exchange_num > 0) PM->set_int("exchange_num", FLAGS_exchange_num);
     if (FLAGS_exchange_time > 0) PM->set_real("exchange_time", FLAGS_exchange_time);
+}
 
-    /* creat directory for simulation */
-    if (fs::exists(FLAGS_d) && FLAGS_w == false) {
+void write_run_input(Param& param) {
+    const fs::path directory(FLAGS_d);
+    if (!fs::create_directory(directory) && !FLAGS_w) {
         throw std::runtime_error(
-            utils::concat("Working directory = [", FLAGS_d, "] already exists. Please specify -w to force start.\n"));
+            utils::concat("Working directory = [", FLAGS_d, "] already exists. Please specify -w to force start."));
     }
-    try {
-        fs::create_directory(FLAGS_d);  // sometime it raise bugs
-    } catch (std::runtime_error& e) {
-        throw std::runtime_error("create_directory failed");
-        std::cout << "some error!!!\n";
-    }
+
+    const auto path = directory / "input.json";
+    std::ofstream output(path);
+    output << param.repr();
+    output.close();
+    if (!output) throw std::runtime_error(utils::concat("Cannot write ", path.string()));
 }

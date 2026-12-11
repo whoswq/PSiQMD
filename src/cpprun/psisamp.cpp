@@ -3,6 +3,7 @@
 
 #include "defined_gflags.h"
 #include "psnd/Kernel.h"
+#include "psnd/Kernel_Random.h"
 #include "psnd/Model.h"
 #include "psnd/ModelFactory.h"
 #include "psnd/Param.h"
@@ -39,15 +40,11 @@ int main(int argc, char* argv[]) {
     ////////////////////////////////////////////////////////////////////////////////////////
 
     /* PSND simulation */
-    Status stat;
-
     std::shared_ptr<Param> PM = std::shared_ptr<Param>(new Param(FLAGS_p, Param::fromFile));
     check_and_sync_from_gflags(PM);
     PM->set_string("dump", "samp");
     PM->set_string("solver.dump", "samp");
-    std::ofstream ofs(utils::concat(FLAGS_d, "/", "input.json"));
-    ofs << PM->repr();
-    ofs.close();
+    write_run_input(*PM);
 
     std::string model_name = PM->get_string({"model.name"}, LOC());
     std::size_t BGIDX      = PM->get_int({"BGIDX"}, LOC(), 0);
@@ -63,7 +60,9 @@ int main(int argc, char* argv[]) {
         solver_kernel->setInputDataSet(DS);
         Simple_Guard guard(BGIDX, solver_kernel->montecarlo);
         for (int icalc = guard.istart; icalc < guard.iend; ++icalc) {
+            Status stat;
             stat.icalc = icalc;
+            Kernel_Random::beginTrajectory(icalc);
             solver_kernel->initializeKernel(stat);
             solver_kernel->executeKernel(stat);
             solver_kernel->finalizeKernel(stat);

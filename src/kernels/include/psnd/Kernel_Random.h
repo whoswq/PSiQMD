@@ -52,6 +52,7 @@ class Kernel_Random : public Kernel {
     virtual int getType() const;
 
     static void setSeed(int* seed);
+    static void beginTrajectory(int trajectory);
 
     static int rand_catalog(int* res_arr, int N = 1, bool reset = false, int begin = 0, int end = 1);
 
@@ -68,6 +69,7 @@ class Kernel_Random : public Kernel {
     static int rand_sphere(psnd_real* res_arr, int N = 1, psnd_real constr = 1.0);
 
    private:
+    static int run_seed;
     span<psnd_int> seed;
 
     virtual void setInputDataSet_impl(std::shared_ptr<DataSet> DS);

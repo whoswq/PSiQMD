@@ -1,5 +1,7 @@
 #include "psnd/Kernel_Random.h"
 
+#include <cstdint>
+
 #include "psnd/hash_fnv1a.h"
 #include "psnd/macro_utils.h"
 #include "psnd/vars_list.h"
@@ -7,6 +9,7 @@
 namespace PROJECT_NS {
 
 Kernel_Random::rng_t                      Kernel_Random::rand_rng;
+int                                       Kernel_Random::run_seed = 0;
 std::uniform_int_distribution<int>        Kernel_Random::rand_uid{0, 1};     ///< catalog distribution
 std::uniform_real_distribution<psnd_real> Kernel_Random::rand_udd{0, 1};     ///< uniform distribution
 std::normal_distribution<psnd_real>       Kernel_Random::rand_nd{0.0, 1.0};  ///< normal distribution
@@ -15,11 +18,26 @@ std::poisson_distribution<int>            Kernel_Random::rand_pd{1.0};       ///
 const std::string Kernel_Random::getName() { return "Kernel_Random"; }
 
 void Kernel_Random::setSeed(int* seed) {
-    auto             rand_rng_linear = std::minstd_rand(seed[0]);
-    std::vector<int> seed_new(rng_t::state_size, 0);
-    for (int i = 0; i < rng_t::state_size; ++i) seed_new[i] = rand_rng_linear();
-    std::seed_seq sseq(seed_new.data(), seed_new.data() + rng_t::state_size);
-    rand_rng = rng_t(sseq);
+    run_seed = seed[0];
+    beginTrajectory(0);
+}
+
+void Kernel_Random::beginTrajectory(int trajectory) {
+    if (trajectory == 0) {
+        // Keep the stream used by existing single-trajectory calculations.
+        std::minstd_rand linear(run_seed);
+        std::vector<int> seeds(rng_t::state_size);
+        for (auto& value : seeds) value = linear();
+        std::seed_seq stream(seeds.begin(), seeds.end());
+        rand_rng.seed(stream);
+    } else {
+        std::seed_seq stream{static_cast<std::uint32_t>(run_seed), static_cast<std::uint32_t>(trajectory)};
+        rand_rng.seed(stream);
+    }
+    // A normal distribution can retain a second draw from the previous trajectory.
+    rand_nd.reset();
+    rand_pd.reset();
+    rand_uid.param(uid_range{0, 1});
 }
 
 int Kernel_Random::getType() const { return utils::hash(FUNCTION_NAME); }
