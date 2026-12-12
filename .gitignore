@@ -1,6 +1,7 @@
 generate
 build
 build*
+/.cache/
 .log
 .DS_Store
 .ipynb_checkpoints/
