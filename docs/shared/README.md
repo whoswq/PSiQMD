@@ -16,3 +16,8 @@ These rules apply to project-owned code and scientific work in both modules. Cho
 | Run or analyze trajectories | [Run evidence](scientific-computing.md#run-evidence) | [Analysis and uncertainty](scientific-computing.md#analysis-and-uncertainty) |
 
 Open [code examples](code-examples.md) only for the convention under review. For module-specific checks use the [NAD validation guide](../modules/nad/doc_develop/runbooks/validation.md) or [PIMD procedures](../modules/pimd/README.md#development-procedures). Follow the [documentation policy](../README.md#documentation-maintenance) when publishing results or changing a contract.
+
+## Cross-module proposals
+
+- The [approved PSiQMD architecture (original Chinese Markdown)](doc_proposals/psiqmd-pimd-architecture-approved.markdown) preserves the target directory tree, dependency diagrams and phased roadmap.
+- The [PIMD migration guide and progress record (Chinese)](doc_proposals/psiqmd-pimd-migration-zh.md) maps the source files to their destinations and tracks implementation and verification.

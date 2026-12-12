@@ -32,4 +32,6 @@ Keep local review and measurement evidence in [working records](../../README.md#
 
 ## Proposals
 
+See the [approved PSiQMD architecture (Chinese)](../../shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) for the target module structure and the [PIMD migration guide (Chinese)](../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) for the proposed `psipimd` startup sequence, MPI layouts, test cases and progress.
+
 Record the proposed input, reference result, tolerance and convergence test with the [acceptance criteria](../../README.md#evidence-and-acceptance). Link the verified cases from the implementation page as they become available.
