@@ -54,16 +54,16 @@ void validate_progress(const Schedule& schedule, const RunState& run) {
 }
 
 void run_trajectory(const Schedule& schedule, RunState& run, const Operations& operations) {
-    schedule.validate();
-    validate_operations(schedule, operations);
     const bool fresh = run.phase == Phase::initial;
     if (fresh) {
+        schedule.validate();
         if (run.next_step != 1 || run.output.samples || run.output.last_sample) {
             throw std::invalid_argument("initial run must have empty output and next_step 1");
         }
     } else {
         validate_progress(schedule, run);
     }
+    validate_operations(schedule, operations);
 
     try {
         if (fresh) {

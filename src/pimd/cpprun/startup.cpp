@@ -1,4 +1,4 @@
-#include "startup.h"
+#include "cpprun/startup.h"
 
 #include <glog/logging.h>
 
@@ -6,13 +6,48 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 
+#include "core/input/layout.h"
 #include "version.h"
 
 namespace psiqmd::pimd {
 namespace {
 namespace fs = std::filesystem;
+
+// Validated values shared by all ranks. Ranks per trajectory determines the group layout.
+struct RunConfig {
+    int  ntraj                = 1;
+    int  nbead                = 1;
+    int  ranks_per_trajectory = 1;
+    bool verbose              = false;
+};
+
+int ranks_per_trajectory(std::optional<int> ranks, const std::string& mode, int world_size) {
+    if (mode == "hybrid_para") {
+        if (!ranks) { throw std::invalid_argument("hybrid_para requires ranks_per_trajectory"); }
+        return *ranks;
+    }
+    if (ranks) { throw std::invalid_argument("ranks_per_trajectory is only valid with hybrid_para"); }
+    if (mode == "calc_para") { return world_size; }
+    if (mode == "no_para" && world_size != 1) { throw std::invalid_argument("no_para requires one MPI process"); }
+    if (mode != "no_para" && mode != "traj_para") { throw std::invalid_argument("unknown -para_flag '" + mode + "'"); }
+    return 1;
+}
+
+RunConfig read_input(const Options& options, int world_size, std::string& snapshot, std::string& mode) {
+    std::ifstream input(options.input, std::ios::binary);
+    if (!input) { throw std::runtime_error("cannot open " + options.input); }
+    try {
+        snapshot.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        mode              = options.mode.value_or(world_size == 1 ? "no_para" : "calc_para");
+        const auto counts = parse_layout(snapshot);
+        const int  ranks  = ranks_per_trajectory(counts.ranks_per_trajectory, mode, world_size);
+        checked_group_count(world_size, ranks, counts.ntraj);
+        return {counts.ntraj, counts.nbead, ranks, options.verbose};
+    } catch (const std::exception& error) { throw std::runtime_error(options.input + ": " + error.what()); }
+}
 
 // WORLD rank zero retains the raw input, paths and logging options. Broadcast only
 // the fields that control group membership, allocation and collective order.

@@ -6,17 +6,17 @@
 | --- | --- | --- |
 | 3.1 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/system/system.h) | [data.cpp](../../../../tests/pimd/data.cpp) 检查连续布局、借用、越界、乘法溢出、质量与拓扑 |
 | 3.2 | [相空间](../../../../src/pimd/core/data/state.h)和[力计算结果](../../../../src/pimd/core/data/force_frame.h)分开持有 | [data.cpp](../../../../tests/pimd/data.cpp) 检查原始梯度、失效顺序与成组提交 |
-| 3.3 | [单构型势能](../../../../src/pimd/model/potential.h)和[本地求值](../../../../src/pimd/core/evaluation.cpp) | [evaluation.cpp](../../../../tests/pimd/evaluation.cpp) 替换两个无继承关系的对象，检查可选输出、能力、别名与非有限值 |
+| 3.3 | [单构型势能](../../../../src/pimd/model/potential.h)和[本地求值](../../../../src/pimd/core/evaluation/local.cpp) | [evaluation.cpp](../../../../tests/pimd/evaluation.cpp) 替换两个无继承关系的对象，检查可选输出、能力、别名与非有限值 |
 | 3.4 | [完整更新函数](../../../../src/pimd/solver/update.h)与[控制流程](../../../../src/pimd/core/control/trajectory.cpp) | [control.cpp](../../../../tests/pimd/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
 | 3.5 | [原始输入解析](../../../../src/pimd/core/input/run_input.cpp)与[组件选择](../../../../src/pimd/core/control/setup.h) | [control.cpp](../../../../tests/pimd/control.cpp) 从 JSON 到绑定，验证单位、种子、组合和拒绝路径 |
-| 3.6 | [轨迹组求值服务](../../../../src/pimd/core/parallel/evaluation.cpp) | [六种布局](../../../../tests/pimd/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/group_evaluation.cpp) |
+| 3.6 | [轨迹组求值服务](../../../../src/pimd/core/evaluation/group.cpp) | [六种布局](../../../../tests/pimd/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/group_evaluation.cpp) |
 | 3.7 | [随机流](../../../../src/pimd/core/random/engine.h)、[输出进度](../../../../src/pimd/core/data/run_state.h)与[两种恢复入口](../../../../src/pimd/core/io/restart.h) | [restart.cpp](../../../../tests/pimd/restart.cpp) 比较连续与分段运行，验证初态导入和不完整状态的拒绝 |
 
 [构建与测试命令](runtime.md#failure-handling-and-checks)覆盖以上接口。所有具体势能、演化、作用量和观测函数均为测试替身，位于 `tests/pimd/`。生产库没有注册物理方法。[psipimd](../doc_guide/startup.md)只检查布局、保存快照和日志。当前没有科学轨迹文件、HDF5 读写或命令行续算。
 
 ## 输入与组装
 
-[启动计数](../../../../src/pimd/core/parameters.cpp)可读取旧的 `solver_parm` 或新分区的布局字段。启动路径使用的 `count_input` 会改写某些数字标记，结果仅供计数。[parse_run_input](../../../../src/pimd/core/input/run_input.h) 是独立的库入口，从原始 JSON 字节构造强类型参数。它使用仓库递归子模块中附带的 nlohmann JSON 头文件，拒绝重复键、未知字段和类型错误。下面是这个入口当前支持的范围。
+[启动计数](../../../../src/pimd/core/input/layout.cpp)可读取旧的 `solver_parm` 或新分区的布局字段。启动路径使用的 `count_input` 会改写某些数字标记，结果仅供计数。[parse_run_input](../../../../src/pimd/core/input/run_input.h) 是独立的库入口，从原始 JSON 字节构造强类型参数。它使用仓库递归子模块中附带的 nlohmann JSON 头文件，拒绝重复键、未知字段和类型错误。下面是这个入口当前支持的范围。
 
 | 字段 | 约定 |
 | --- | --- |
@@ -39,7 +39,7 @@
 
 `ParticleState` 只含长度为 $D$ 的坐标与动量。`RingPolymerState` 的 `q`、`p` 形状为 `[B,D]`，表示由具体方法固定。方法自行组合晶胞、力计算结果和专用状态。临时数组由独立工作区持有。工作区的类型随方法确定。
 
-[求值请求](../../../../src/pimd/core/evaluation.h)对全部珠子指定同一组输出和同一可选晶胞。每次单构型调用只看到一个珠子。能量必须写入，空的可选视图表示未请求。输出须覆盖写入，彼此及与输入之间均不得重叠。失败时整次结果作废。
+[求值请求](../../../../src/pimd/core/evaluation/local.h)对全部珠子指定同一组输出和同一可选晶胞。每次单构型调用只看到一个珠子。能量必须写入，空的可选视图表示未请求。输出须覆盖写入，彼此及与输入之间均不得重叠。失败时整次结果作废。
 
 | 输出 | 汇总形状 | 定义与单位 |
 | --- | --- | --- |
@@ -49,19 +49,19 @@
 | `virial` | `[B,d,d]` | 仿射应变导数，hartree。是否支持由模型单独声明 |
 | `cell_derivative` | `[B,d,d]` | 固定笛卡尔位置时对晶胞的显式导数，hartree/bohr。要求给出晶胞 |
 
-`bind_potential` 持有传入的普通模型对象，复制绑定时共享该对象。每个进程单独构造本地实例。模型不保留调用者的视图。组装时校验固定形状和能力，求值时检查输入输出大小、重叠和有限性。特定模型的动态几何限制由其求值函数检查。
+`bind_potential` 持有传入的普通模型对象，复制绑定时共享该对象。每个进程单独构造本地实例。模型不保留调用者的视图。`LocalEvaluator` 在构造时校验模型能力，并用 `EvaluationSizes` 保存本地分片的各字段长度。多进程组的组根另存整条路径的字段长度。每次调用都先核对实际缓冲区的大小、重叠情况和输入的有限性，检查失败时不调用模型。各进程在返回或收集前检查本地结果的有限性。特定模型的动态几何限制由其求值函数检查。
 
 `ForceFrame` 依次通过 `update_position`、`evaluate`、`update_sampling`、`update_integration` 填写实空间位置、原始物理结果、修正后的实空间梯度和传播梯度。后两者分别保存，均为 `[B,D]`。刷新前先使依赖结果失效，异常后读取未完成的阶段会报错。改变 `q` 前由更新函数调用 `invalidate`，只改晶胞时调用 `invalidate_evaluation`。这要求方法显式管理刷新点，数组写入不会自动触发求值。
 
 ## 一条轨迹的提交顺序
 
-[run_trajectory](../../../../src/pimd/core/control/trajectory.h) 接收已绑定的完整操作。新段可先执行准备与初始求值，再按需记录第 0 步。完整续算跳过这两项。从 `next_step` 起，每次完整更新后按需检查，检查通过才推进步号。随后依次采样、在完整块末尾交换、标记为已提交并按需写检查点。各间隔都以全局步号为准。尾块不足指定长度时不交换。
+[run_trajectory](../../../../src/pimd/core/control/trajectory.h) 接收已绑定的完整操作。新段直接检查时间表，续算由 `validate_progress` 一并检查时间表和已提交的进度。检查失败时保留原状态。新段可先执行准备与初始求值，再按需记录第 0 步。完整续算跳过这两项。从 `next_step` 起，每次完整更新后按需检查，检查通过才推进步号。随后依次采样、在完整块末尾交换、标记为已提交并按需写检查点。各间隔都以全局步号为准。尾块不足指定长度时不交换。
 
 `make_recorder` 先求样本，再把步号和已算好的样本交给写出函数。写入成功返回后才增加有效记录数。`attempt_trial` 让试探函数只读已接受状态，在独立缓冲区构造候选状态。接受时用一次不抛异常的交换提交，拒绝时保留已消耗的随机数。操作抛出异常时，控制流程将本次运行标记为失败，禁止复用或另存为有效检查点。已经写出的记录不会被自动回滚。
 
 ## 并行求值和随机流
 
-[run_trajectories](../../../../src/pimd/core/parallel/evaluation.h) 沿用[现有分组和批次](runtime.md#communicators-and-batches)。准备时核对组内请求是否相同，在 WORLD 上协调准备结果。多进程执行要求后端支持各进程独立求值，包括每组只有一个进程的轨迹并行。
+[run_trajectories](../../../../src/pimd/core/evaluation/group.h) 沿用[现有分组和批次](runtime.md#communicators-and-batches)。准备时核对组内请求是否相同，在 WORLD 上协调准备结果。多进程执行要求后端支持各进程独立求值，包括每组只有一个进程的轨迹并行。
 
 每个活跃组只有组根调用轨迹函数，独占完整状态、随机流和输出进度。单进程组直接调用本地求值器。多进程组每次在 `bead_comm` 内广播请求和可选晶胞，通过 `Scatterv` 分发坐标，各进程计算本地构型。组内归约成功状态后，才用 `Gatherv` 按珠子顺序收集各字段。分到零个珠子的进程参加通信但不调用模型。组根正常返回或抛出异常时都会通知工作进程结束。各组可以发起不同次数的求值。每批结束时包含空闲组在内的全部进程协调状态，失败则不启动下一批。此机制要求进程及 MPI 通信仍正常。
 

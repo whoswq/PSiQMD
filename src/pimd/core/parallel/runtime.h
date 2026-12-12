@@ -11,6 +11,9 @@
 
 namespace psiqmd::pimd {
 
+// Check the layout without MPI calls. Every group must have work in the first batch.
+int checked_group_count(int world_size, int ranks_per_trajectory, int ntraj);
+
 // Counts and offsets in MPI datatype elements, indexed by rank within a trajectory.
 // Components belonging to the same bead are contiguous.
 struct BeadPartition {

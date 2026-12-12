@@ -1,9 +1,24 @@
-#include "parallel.h"
+#include "core/parallel/runtime.h"
 
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace psiqmd::pimd {
+
+int checked_group_count(int world_size, int ranks_per_trajectory, int ntraj) {
+    if (world_size < 1) { throw std::invalid_argument("MPI process count must be positive"); }
+    if (ranks_per_trajectory < 1) { throw std::invalid_argument("ranks_per_trajectory must be positive"); }
+    if (world_size % ranks_per_trajectory != 0) {
+        throw std::invalid_argument("ranks_per_trajectory must divide the MPI process count");
+    }
+    const int groups = world_size / ranks_per_trajectory;
+    if (ntraj < groups) {
+        throw std::invalid_argument("ntraj must be at least the trajectory group count (" + std::to_string(groups) +
+                                    ")");
+    }
+    return groups;
+}
 
 BeadPartition::BeadPartition(int beads, int ranks, int components) {
     if (beads < 1 || ranks < 1 || components < 1) {
@@ -46,14 +61,7 @@ MpiSession::~MpiSession() {
 }
 
 TrajectoryGroups::TrajectoryGroups(const MpiSession& session, int ranks_per_trajectory, int trajectories)
-    : trajectories_(trajectories) {
-    if (ranks_per_trajectory < 1 || session.size() % ranks_per_trajectory != 0) {
-        throw std::invalid_argument("ranks_per_trajectory must be positive and divide the WORLD size");
-    }
-    groups_ = session.size() / ranks_per_trajectory;
-    if (trajectories < groups_) {
-        throw std::invalid_argument("ntraj must be at least the number of trajectory groups");
-    }
+    : groups_(checked_group_count(session.size(), ranks_per_trajectory, trajectories)), trajectories_(trajectories) {
     batches_   = 1 + (trajectories - 1) / groups_;
     group_     = session.rank() / ranks_per_trajectory;
     bead_rank_ = session.rank() % ranks_per_trajectory;

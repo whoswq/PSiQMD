@@ -171,6 +171,12 @@ void failures() {
     RunState       run(9, 1);
     Operations     ops;
     ops.advance = [](StepInfo) {};
+    reject("control.nstep", [&] { run_trajectory({}, run, ops); });
+    check(run.phase == Phase::initial, "invalid schedule changed initial state");
+    run.phase = Phase::committed;
+    reject("control.nstep", [&] { run_trajectory({}, run, ops); });
+    check(run.phase == Phase::committed && run.next_step == 1, "invalid schedule changed committed state");
+    run.phase = Phase::initial;
     reject("check", [&] { run_trajectory(schedule, run, ops); });
     ops.check = [](StepInfo) {};
     reject("record", [&] { run_trajectory(schedule, run, ops); });

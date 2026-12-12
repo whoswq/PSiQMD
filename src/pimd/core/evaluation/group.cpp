@@ -1,4 +1,4 @@
-#include "core/parallel/evaluation.h"
+#include "core/evaluation/group.h"
 
 #include <algorithm>
 #include <array>
@@ -45,13 +45,11 @@ class EvaluationService {
         : comm_(groups.bead_comm()),
           rank_(groups.bead_rank()),
           ranks_(group_size(comm_)),
-          beads_(beads),
           layout_(layout),
           scalar_(beads, ranks_),
-          local_(potential, layout, scalar_.counts[rank_]) {
-        // Even one-rank bead groups can run several trajectory leaders concurrently.
-        validate_potential(potential, layout, ranks_ > 1 || groups.groups() > 1);
+          local_(potential, layout, scalar_.counts[rank_], ranks_ > 1 || groups.groups() > 1) {
         if (ranks_ > 1) {
+            if (groups.is_leader()) { path_sizes_.emplace(layout, beads); }
             coordinates_.emplace(beads, ranks_, mpi_count(layout.ndof));
             if (layout.request.hessian) {
                 hessian_.emplace(beads, ranks_, mpi_count(checked_product(layout.ndof, layout.ndof)));
@@ -62,7 +60,7 @@ class EvaluationService {
                 if (layout.has_cell) { cell_.resize(tensor); }
             }
             position_.resize(coordinates_->counts[rank_]);
-            results_.emplace(layout_, scalar_.counts[rank_]);
+            results_.emplace(local_.sizes());
         }
     }
 
@@ -94,7 +92,7 @@ class EvaluationService {
         if (ranks_ == 1) {
             local_.evaluate(position, cell, output);
         } else {
-            validate_buffers(layout_, beads_, position, cell, output);
+            validate_buffers(*path_sizes_, position, cell, output);
             command(true);
             if (!evaluate_partition(position, cell, output)) {
                 throw std::runtime_error("bead evaluation failed in trajectory group");
@@ -137,7 +135,6 @@ class EvaluationService {
     MPI_Comm         comm_;
     int              rank_;
     int              ranks_;
-    int              beads_;
     EvaluationLayout layout_;
     bool             failed_ = false;
 
@@ -147,7 +144,8 @@ class EvaluationService {
     std::optional<BeadPartition> hessian_;
     std::optional<BeadPartition> tensor_;  // strain and explicit cell derivatives
 
-    LocalEvaluator local_;
+    LocalEvaluator                 local_;
+    std::optional<EvaluationSizes> path_sizes_;  // whole path on a multi-rank group's leader only
 
     // No extra copies for a one-rank group.
     Array                            position_;  // [local beads,D] bohr

@@ -16,7 +16,7 @@ See the [project map](../../../PSiQMD.md) for source and test entry points and t
 
 ### Models
 
-The [single-configuration binding](../../../src/pimd/model/potential.h) supplies energy and requested derivatives. The [evaluator](../../../src/pimd/core/evaluation.h) schedules configurations. A model must specify units, sign, supported geometries and output capabilities. No force fields are registered yet.
+The [single-configuration binding](../../../src/pimd/model/potential.h) supplies energy and requested derivatives. The [evaluator](../../../src/pimd/core/evaluation/local.h) schedules configurations. A model must specify units, sign, supported geometries and output capabilities. No force fields are registered yet.
 
 ### Solvers
 

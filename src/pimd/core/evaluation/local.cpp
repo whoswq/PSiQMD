@@ -1,4 +1,4 @@
-#include "core/evaluation.h"
+#include "core/evaluation/local.h"
 
 #include <cmath>
 #include <functional>
@@ -19,61 +19,7 @@ void validate_layout(const EvaluationLayout& layout) {
     }
 }
 
-// Element counts for the whole local partition. The cell is shared across beads.
-struct Sizes {
-    std::size_t position;
-    std::size_t cell;
-    std::size_t gradient;
-    std::size_t hessian;
-    std::size_t virial;
-    std::size_t cell_derivative;
-};
-
-Sizes sizes(const EvaluationLayout& layout, std::size_t beads) {
-    validate_layout(layout);
-    const auto& request     = layout.request;
-    const auto  coordinates = checked_product(beads, layout.ndof);
-    const auto  tensor = layout.has_cell || request.virial ? checked_product(layout.dimension, layout.dimension) : 0;
-    return {coordinates,
-            layout.has_cell ? tensor : 0,
-            request.gradient ? coordinates : 0,
-            request.hessian ? checked_product(coordinates, layout.ndof) : 0,
-            request.virial ? checked_product(beads, tensor) : 0,
-            request.cell_derivative ? checked_product(beads, tensor) : 0};
-}
-
-void require_size(ConstView view, std::size_t expected, const char* name) {
-    if (view.size() != expected) {
-        throw std::invalid_argument(std::string(name) + " has " + std::to_string(view.size()) + " elements, expected " +
-                                    std::to_string(expected));
-    }
-}
-
-bool overlaps(ConstView a, ConstView b) {
-    // std::less gives a total order even for pointers into unrelated arrays.
-    const std::less<const Real*> before;
-    return !a.empty() && !b.empty() && before(a.begin(), b.end()) && before(b.begin(), a.end());
-}
-
-void require_finite(ConstView view, const char* name) {
-    for (Real value : view) {
-        if (!std::isfinite(value)) { throw std::domain_error(std::string("nonfinite evaluation ") + name); }
-    }
-}
-
-}  // namespace
-
-EvaluationBuffers::EvaluationBuffers(const EvaluationLayout& layout, std::size_t beads) {
-    const auto n = sizes(layout, beads);
-    energy.resize(beads);
-    gradient.resize(n.gradient);
-    hessian.resize(n.hessian);
-    virial.resize(n.virial);
-    cell_derivative.resize(n.cell_derivative);
-}
-
-void validate_potential(const Potential& potential, const EvaluationLayout& layout, bool distributed) {
-    validate_layout(layout);
+void validate_capabilities(const Potential& potential, const EvaluationLayout& layout, bool distributed) {
     if (!potential.evaluate) { throw std::invalid_argument("missing potential evaluation function"); }
     const auto& caps = potential.capabilities;
     if (caps.max_derivative_order < 0) { throw std::invalid_argument("negative max_derivative_order"); }
@@ -97,12 +43,56 @@ void validate_potential(const Potential& potential, const EvaluationLayout& layo
     }
 }
 
-void validate_buffers(const EvaluationLayout& layout, std::size_t beads, ConstView position, ConstView cell,
-                      ResultsView results) {
-    const auto n = sizes(layout, beads);
+void require_size(ConstView view, std::size_t expected, const char* name) {
+    if (view.size() != expected) {
+        throw std::invalid_argument(std::string(name) + " has " + std::to_string(view.size()) + " elements, expected " +
+                                    std::to_string(expected));
+    }
+}
+
+bool overlaps(ConstView a, ConstView b) {
+    // std::less gives a total order even for pointers into unrelated arrays.
+    const std::less<const Real*> before;
+    return !a.empty() && !b.empty() && before(a.begin(), b.end()) && before(b.begin(), a.end());
+}
+
+void require_finite(ConstView view, const char* name) {
+    for (Real value : view) {
+        if (!std::isfinite(value)) { throw std::domain_error(std::string("nonfinite evaluation ") + name); }
+    }
+}
+
+}  // namespace
+
+EvaluationSizes::EvaluationSizes(const EvaluationLayout& layout, std::size_t beads) {
+    validate_layout(layout);
+    const auto& request = layout.request;
+    const auto  tensor  = layout.has_cell || request.virial ? checked_product(layout.dimension, layout.dimension) : 0;
+    position            = checked_product(beads, layout.ndof);
+    cell                = layout.has_cell ? tensor : 0;
+    energy              = beads;
+    gradient            = request.gradient ? position : 0;
+    hessian             = request.hessian ? checked_product(position, layout.ndof) : 0;
+    virial              = request.virial ? checked_product(beads, tensor) : 0;
+    cell_derivative     = request.cell_derivative ? checked_product(beads, tensor) : 0;
+}
+
+EvaluationBuffers::EvaluationBuffers(const EvaluationSizes& n)
+    : energy(n.energy),
+      gradient(n.gradient),
+      hessian(n.hessian),
+      virial(n.virial),
+      cell_derivative(n.cell_derivative) {}
+
+void validate_potential(const Potential& potential, const EvaluationLayout& layout, bool distributed) {
+    validate_layout(layout);
+    validate_capabilities(potential, layout, distributed);
+}
+
+void validate_buffers(const EvaluationSizes& n, ConstView position, ConstView cell, ResultsView results) {
     require_size(position, n.position, "position");
     require_size(cell, n.cell, "cell");
-    require_size(results.energy, beads, "energy");
+    require_size(results.energy, n.energy, "energy");
     require_size(results.gradient, n.gradient, "gradient");
     require_size(results.hessian, n.hessian, "hessian");
     require_size(results.virial, n.virial, "virial");
@@ -122,24 +112,24 @@ void validate_buffers(const EvaluationLayout& layout, std::size_t beads, ConstVi
     require_finite(cell, "cell");
 }
 
-LocalEvaluator::LocalEvaluator(Potential potential, EvaluationLayout layout, std::size_t beads)
-    : potential_(std::move(potential)), layout_(layout), beads_(beads) {
-    validate_potential(potential_, layout_);
-    sizes(layout_, beads_);
+LocalEvaluator::LocalEvaluator(Potential potential, const EvaluationLayout& layout, std::size_t beads, bool distributed)
+    : potential_(std::move(potential)), sizes_(layout, beads), ndof_(layout.ndof) {
+    validate_capabilities(potential_, layout, distributed);
 }
 
 void LocalEvaluator::evaluate(ConstView position, ConstView cell, ResultsView results) const {
-    validate_buffers(layout_, beads_, position, cell, results);
-    if (!beads_) { return; }
+    validate_buffers(sizes_, position, cell, results);
+    const auto beads = sizes_.energy;
+    if (!beads) { return; }
 
     // Empty optional fields have zero-width rows. Each model call sees just one bead.
-    const MatrixView<const Real> positions(position, beads_, layout_.ndof);
-    const auto rows        = [this](View field) { return MatrixView<Real>(field, beads_, field.size() / beads_); };
+    const MatrixView<const Real> positions(position, beads, ndof_);
+    const auto rows        = [beads](View field) { return MatrixView<Real>(field, beads, field.size() / beads); };
     const auto gradients   = rows(results.gradient);
     const auto hessians    = rows(results.hessian);
     const auto virials     = rows(results.virial);
     const auto derivatives = rows(results.cell_derivative);
-    for (std::size_t i = 0; i < beads_; ++i) {
+    for (std::size_t i = 0; i < beads; ++i) {
         potential_.evaluate({positions.row(i), cell},
                             {results.energy[i], gradients.row(i), hessians.row(i), virials.row(i), derivatives.row(i)});
     }

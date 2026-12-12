@@ -1,10 +1,9 @@
 // Interface tests only. Distinct numeric tags expose layout, optional-output and binding errors.
-#include "core/evaluation.h"
-
 #include <limits>
 #include <memory>
 
 #include "check.h"
+#include "core/evaluation/local.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -108,15 +107,18 @@ void check_setup() {
     limited.capabilities = {2, true, true, false};
     reject("cell_derivative", [&] { LocalEvaluator(limited, full, 2); });
     limited.capabilities = {2, true, true, true, false};
-    validate_potential(limited, full);
-    reject("ranks", [&] { validate_potential(limited, full, true); });
+    LocalEvaluator(limited, full, 2);
+    reject("ranks", [&] { LocalEvaluator(limited, full, 2, true); });
     const auto maximum = std::numeric_limits<std::size_t>::max();
     reject<std::overflow_error>("shape", [&] { LocalEvaluator(energy, isolated, maximum); });
     reject<std::overflow_error>("shape", [&] { EvaluationBuffers(full, maximum / 8); });
 }
 
 void check_requests() {
-    const LocalEvaluator local(bind_potential(Tagger{}), full, 2);
+    int  calls     = 0;
+    auto model     = bind_potential(Tagger{});
+    model.evaluate = [&](ConfigurationView, PotentialResult) { ++calls; };
+    const LocalEvaluator local(model, full, 2);
     EvaluationBuffers    buffers(full, 2);
     auto                 out = buffers.view();
     reject("position", [&] { local.evaluate(cell, cell, out); });
@@ -132,13 +134,14 @@ void check_requests() {
     out.hessian = {};
     reject("hessian", [&] { local.evaluate(positions, cell, out); });
     out = buffers.view();
-    reject("gradient", [&] { LocalEvaluator(bind_potential(EnergyOnly{}), isolated, 2).evaluate(positions, {}, out); });
+    reject("gradient", [&] { LocalEvaluator(model, isolated, 2).evaluate(positions, {}, out); });
     auto invalid   = positions;
     invalid.back() = std::numeric_limits<Real>::infinity();
     reject<std::domain_error>("position", [&] { local.evaluate(invalid, cell, out); });
     invalid         = cell;
     invalid.front() = std::numeric_limits<Real>::quiet_NaN();
     reject<std::domain_error>("cell", [&] { local.evaluate(positions, invalid, out); });
+    check(calls == 0, "invalid request reached the model");
     check(buffers.energy == Array{0, 0}, "wrote output before validating request");
 
     auto broken     = bind_potential(Tagger{});

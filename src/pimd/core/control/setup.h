@@ -2,7 +2,7 @@
 // The caller supplies registries for one method family. No global mutable registry.
 #pragma once
 
-#include "core/evaluation.h"
+#include "core/evaluation/local.h"
 #include "core/input/run_input.h"
 
 namespace psiqmd::pimd {

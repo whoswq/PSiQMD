@@ -1,8 +1,8 @@
 // Trajectory-group service for complete, independently scheduled leader updates.
 #pragma once
 
-#include "core/evaluation.h"
-#include "core/parallel.h"
+#include "core/evaluation/local.h"
+#include "core/parallel/runtime.h"
 
 namespace psiqmd::pimd {
 

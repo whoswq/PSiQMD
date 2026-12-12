@@ -53,16 +53,15 @@ PSiQMD/
 │       │   ├── types/       连续数组和视图
 │       │   ├── system/      体系与初始构型
 │       │   ├── data/        传播状态、求值结果和运行进度
-│       │   ├── input/       结构化输入
+│       │   ├── input/       启动布局计数与结构化输入
 │       │   ├── control/     组件选择和单条轨迹的控制流程
 │       │   ├── random/      按全局轨迹编号初始化随机流
 │       │   ├── io/          内存检查点、完整续算和初态导入
-│       │   ├── parallel/    轨迹批次与组内求值
-│       │   ├── evaluation.cpp
-│       │   ├── parallel.cpp
-│       │   ├── parameters.cpp
-│       │   └── startup.cpp
-│       └── cpprun/psipimd.cpp
+│       │   ├── parallel/    MPI 会话、轨迹分组、批次与珠子分片
+│       │   └── evaluation/  本地求值与组内求值调度
+│       └── cpprun/
+│           ├── psipimd.cpp
+│           └── startup.cpp
 ├── tests/
 │   ├── CMakeLists.txt
 │   ├── nad/
@@ -90,8 +89,8 @@ PSiQMD/
 
 | 目录 | 当前内容 |
 | --- | --- |
-| [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 解析启动选项、创建 MPI 会话并调用 `initialize`。写完快照和日志后退出 |
-| [core/](../../../src/pimd/core/) | 负责启动和并行布局。库接口另行提供体系、状态、输入、求值、轨迹控制、随机流和内存恢复 |
+| [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 解析命令行、创建 MPI 会话、读取输入并确定并行模式。写完快照和日志后退出 |
+| [core/](../../../src/pimd/core/) | 提供布局校验、并行运行、体系、状态、输入、求值、轨迹控制、随机流和内存恢复接口 |
 | [model/](../../../src/pimd/model/potential.h) | 绑定单构型势能与导数函数，尚无具体力场 |
 | [solver/](../../../src/pimd/solver/update.h) | 定义完整更新、求值刷新和试探态提交接口，尚无具体演化方法 |
 
@@ -119,10 +118,10 @@ PIMD 的 `solver/` 和 `model/` 用单数。NAD 沿用原来的 `solvers/` 和 `
 
 | 目标 | 职责 | 主要依赖 |
 | --- | --- | --- |
-| `psipimd` | 通过 `core/parameters.cpp` 读取布局计数，调用 `core/startup.cpp` 完成启动 | `pimd_parallel`、configor 头文件、gflags、glog 和仓库版本信息 |
-| `pimd_parallel` | `core/parallel.cpp` 管理 MPI 会话、通信域和珠子分片 | MPI |
+| `psipimd` | 通过 `core/input/layout.cpp` 读取布局计数，调用 `cpprun/startup.cpp` 完成启动 | `pimd_parallel`、configor 头文件、gflags、glog 和仓库版本信息 |
+| `pimd_parallel` | `core/parallel/runtime.cpp` 管理 MPI 会话、通信域和珠子分片 | MPI |
 | `pimd_core` | 解析原始输入，构造体系，执行本地求值和单条轨迹控制 | 不依赖 MPI。结构化输入解析器使用 toml11 子模块中随附的 nlohmann JSON 头文件 |
-| `pimd_evaluation` | `core/parallel/evaluation.cpp` 按批调度轨迹，协调组根与工作进程 | `pimd_core`、`pimd_parallel` |
+| `pimd_evaluation` | `core/evaluation/group.cpp` 按批调度轨迹，协调组根与工作进程 | `pimd_core`、`pimd_parallel` |
 
 ## 四、测试与脚本
 

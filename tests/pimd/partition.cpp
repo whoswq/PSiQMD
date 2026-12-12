@@ -4,10 +4,11 @@
 #include <stdexcept>
 #include <vector>
 
-#include "parallel.h"
+#include "core/parallel/runtime.h"
 
 namespace {
 using psiqmd::pimd::BeadPartition;
+using psiqmd::pimd::checked_group_count;
 
 void check(int beads, int components, const std::vector<int>& counts, const std::vector<int>& offsets) {
     const BeadPartition partition(beads, counts.size(), components);
@@ -36,6 +37,12 @@ void reject(Operation operation) {
 
 int main() {
     try {
+        if (checked_group_count(4, 2, 2) != 2) { throw std::runtime_error("incorrect group count at minimum ntraj"); }
+        reject<std::invalid_argument>([] { checked_group_count(0, 1, 1); });
+        reject<std::invalid_argument>([] { checked_group_count(4, 0, 1); });
+        reject<std::invalid_argument>([] { checked_group_count(4, 3, 1); });
+        reject<std::invalid_argument>([] { checked_group_count(4, 2, 1); });
+
         check(7, 1, {3, 2, 2}, {0, 3, 5});
         check(7, 3, {9, 6, 6}, {0, 9, 15});
         check(3, 1, {1, 1, 1, 0}, {0, 1, 2, 3});

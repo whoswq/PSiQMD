@@ -85,9 +85,9 @@ git diff --name-status 6dd5a32 4ed0fb9
 
 | opendf 对照位置 | PSiQMD 入口 | 当前行为 |
 | --- | --- | --- |
-| `utils/commonflags.cpp`、`utils/param_wrapper.h` | [parameters.cpp](../../../src/pimd/core/parameters.cpp) | 解析命令行、读取原始 JSON、提取并校验布局计数 |
-| `utils/mpi_utils.cpp`、`solvers/pimd_execution_context.cpp`、`common/pimd/bead_parallel_data.h` | [parallel.cpp](../../../src/pimd/core/parallel.cpp) | 管理 MPI 会话和派生通信域，计算批次、轨迹编号与珠子区间 |
-| `main.cc` 中的日志设置、`common/pimd/pimd_collective.h` | [startup.cpp](../../../src/pimd/core/startup.cpp) 与[集合操作](../../../src/pimd/core/parallel.h) | 各进程协调准备状态，WORLD 根进程写入快照并核验日志 |
+| `utils/commonflags.cpp`、`utils/param_wrapper.h` | [psipimd.cpp](../../../src/pimd/cpprun/psipimd.cpp)、[startup.cpp](../../../src/pimd/cpprun/startup.cpp) 与 [layout.cpp](../../../src/pimd/core/input/layout.cpp) | 入口解析命令行，启动程序读取原始 JSON 并确定并行模式，`parse_layout` 提取布局计数 |
+| `utils/mpi_utils.cpp`、`solvers/pimd_execution_context.cpp`、`common/pimd/bead_parallel_data.h` | [runtime.cpp](../../../src/pimd/core/parallel/runtime.cpp) | 校验分组，管理 MPI 会话和派生通信域，计算批次、轨迹编号与珠子区间 |
+| `main.cc` 中的日志设置、`common/pimd/pimd_collective.h` | [startup.cpp](../../../src/pimd/cpprun/startup.cpp) 与[集合操作](../../../src/pimd/core/parallel/runtime.h) | 各进程协调准备状态，WORLD 根进程写入快照并核验日志 |
 
 ### 第三阶段的库接口
 
@@ -96,8 +96,8 @@ git diff --name-status 6dd5a32 4ed0fb9
 | opendf 对照位置 | PSiQMD 入口 | 已核对的行为 |
 | --- | --- | --- |
 | `Task.h`、`common/pimd/pimd_state.h` | [结构化输入](../../../src/pimd/core/input/run_input.cpp)、[体系](../../../src/pimd/core/system/system.h)与[组件选择](../../../src/pimd/core/control/setup.h) | 从原始输入解析方法参数和单位，独立读取体系与初始构型，汇总所需导数并检查模型能力 |
-| `common/pimd/pimd_state.h`、`common/pimd/bead_parallel_data.h` | [传播状态](../../../src/pimd/core/data/state.h)、[力计算结果](../../../src/pimd/core/data/force_frame.h)与[本地求值](../../../src/pimd/core/evaluation.cpp) | 分别保存传播坐标、实空间坐标、原始物理梯度、采样梯度和传播梯度。单构型接口只写入请求的输出 |
-| `solvers/pimd_execution_context.cpp`、`common/pimd/pimd_collective.h` | [run_trajectories](../../../src/pimd/core/parallel/evaluation.cpp) | 库内执行批次循环，组根推进轨迹，工作进程按请求计算本地分片。各组在批次结束时协调状态 |
+| `common/pimd/pimd_state.h`、`common/pimd/bead_parallel_data.h` | [传播状态](../../../src/pimd/core/data/state.h)、[力计算结果](../../../src/pimd/core/data/force_frame.h)与[本地求值](../../../src/pimd/core/evaluation/local.cpp) | 分别保存传播坐标、实空间坐标、原始物理梯度、采样梯度和传播梯度。单构型接口只写入请求的输出 |
+| `solvers/pimd_execution_context.cpp`、`common/pimd/pimd_collective.h` | [run_trajectories](../../../src/pimd/core/evaluation/group.cpp) | 库内执行批次循环，组根推进轨迹，工作进程按请求计算本地分片。各组在批次结束时协调状态 |
 | `solvers/solver.cpp`、`common/pimd/pimd_run_control.cpp` | [run_trajectory](../../../src/pimd/core/control/trajectory.cpp) 与[完整更新接口](../../../src/pimd/solver/update.h) | 安排准备、完整更新、检查、采样、交换和检查点。具体更新函数决定内部子步及求值时刻 |
 | `utils/random_utils.cpp`、`common/pimd/pimd_lifecycle.cpp` | [随机引擎](../../../src/pimd/core/random/engine.h)和[运行进度](../../../src/pimd/core/data/run_state.h) | 沿用 `trajectory_seeded_engine` 的播种顺序，由运行种子和全局轨迹编号决定初始随机流 |
 | `common/pimd/pimd_output.cpp`、`common/pimd/pimd_checkpoint.cpp` | [样本写出回调](../../../src/pimd/core/control/trajectory.h)与[恢复入口](../../../src/pimd/core/io/restart.h) | 写入成功后才更新样本进度。完整续算核对状态和已有输出，初态导入按指定字段创建新段 |

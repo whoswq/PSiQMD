@@ -1,12 +1,12 @@
 // Exercise the real communicator handles, including zero-count workers and idle groups.
-#include "parallel.h"
-
 #include <algorithm>
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
+
+#include "core/parallel/runtime.h"
 
 bool check_evaluation(const psiqmd::pimd::TrajectoryGroups& groups, int beads, int trajectories, int expected_local);
 bool check_evaluation_errors(const psiqmd::pimd::TrajectoryGroups& groups);
@@ -82,11 +82,26 @@ void round_trip(const Case& test, const TrajectoryGroups& group, int trajectory,
     if (group.is_leader()) { check(result == source, "group gather"); }
 }
 
+// Use the same four-rank inputs and diagnostics as the executable startup test.
+void reject_layout(const MpiSession& session, int ranks, int ntraj, std::string_view diagnostic) {
+    try {
+        const TrajectoryGroups invalid(session, ranks, ntraj);
+        check(false, "invalid trajectory layout accepted");
+    } catch (const std::invalid_argument& error) {
+        check(error.what() == diagnostic, "unexpected trajectory layout diagnostic");
+    }
+}
+
 void check_layout(const Case& test, const MpiSession& session) {
+    if (session.size() == 4) {
+        reject_layout(session, 3, 1, "ranks_per_trajectory must divide the MPI process count");
+        reject_layout(session, 2, 1, "ntraj must be at least the trajectory group count (2)");
+    }
     const int              ranks = test.counts.size();
     const TrajectoryGroups group(session, ranks, test.ntraj);
-    const int              id    = session.rank() / ranks;
-    const int              local = session.rank() % ranks;
+    check(checked_group_count(session.size(), ranks, test.ntraj) == test.groups, "checked group count");
+    const int id    = session.rank() / ranks;
+    const int local = session.rank() % ranks;
     check(group.group() == id && group.bead_rank() == local, "group identity");
     check(group.groups() == test.groups && group.batches() == test.batches, "schedule");
     check_comm(group.bead_comm(), local, ranks);

@@ -1,9 +1,11 @@
 // Run each layout through the real worker service. Only test doubles assign numeric tags.
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
+#include <string_view>
 
 #include "core/control/trajectory.h"
-#include "core/parallel/evaluation.h"
+#include "core/evaluation/group.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -60,6 +62,31 @@ void run_leader(int trajectory, int beads, EvaluationLayout layout, const Evalua
     run_trajectory(schedule, run, operations);
 }
 
+// A leader must reject aliasing before dispatch, even after a successful request.
+bool reject_overlap(const TrajectoryGroups& groups, int beads, int expected_local) {
+    const EvaluationLayout layout{1, 1, false, {}};
+    int                    calls      = 0;
+    const auto             count_call = [&](ConfigurationView, PotentialResult result) {
+        ++calls;
+        result.energy = 2;
+    };
+    const Potential model{{}, count_call};
+
+    bool       rejected = false;
+    const bool ok       = run_trajectories(groups, beads, layout, model, [&](int, const EvaluateBeads& evaluate) {
+        Array position(beads, 1);
+        Array energy(beads);
+        evaluate(position, {}, {energy, {}, {}, {}, {}});
+        try {
+            evaluate(position, {}, {position, {}, {}, {}, {}});
+        } catch (const std::invalid_argument& error) {
+            rejected =
+                std::string_view(error.what()).find("overlap") != std::string_view::npos && position == Array(beads, 1);
+        }
+    });
+    return !ok && rejected == groups.is_leader() && calls == expected_local;
+}
+
 // A callback that catches the request error must not turn the batch into a success.
 // Exercise this even with one rank, where no worker can report the error on its behalf.
 bool caught_failure(const TrajectoryGroups& groups) {
@@ -107,17 +134,17 @@ bool check_evaluation(const psiqmd::pimd::TrajectoryGroups& groups, int beads, i
         expected_calls += expected_local * (2 + id % 3);
         if (groups.is_leader()) { ++expected_runs; }
     }
-    bool compatible = true;
-    if (groups.groups() > 1) {
-        auto restricted                           = potential;
-        restricted.capabilities.independent_ranks = false;
-        bool       entered                        = false;
-        const bool allowed =
-            run_trajectories(groups, beads, layout, restricted, [&](int, const EvaluateBeads&) { entered = true; });
-        compatible = !allowed && !entered;
-    }
-    const bool stopped = caught_failure(groups);
-    return ok && compatible && stopped && calls == expected_calls && runs == expected_runs;
+    int world_size;
+    MPI_Comm_size(MPI_COMM_WORLD, &world_size);
+    auto restricted                           = potential;
+    restricted.capabilities.independent_ranks = false;
+    bool       entered                        = false;
+    const bool allowed =
+        run_trajectories(groups, beads, layout, restricted, [&](int, const EvaluateBeads&) { entered = true; });
+    const bool compatible = allowed == (world_size == 1) && entered == (world_size == 1);
+    const bool rejected   = reject_overlap(groups, beads, expected_local);
+    const bool stopped    = caught_failure(groups);
+    return ok && compatible && rejected && stopped && calls == expected_calls && runs == expected_runs;
 }
 
 bool check_evaluation_errors(const psiqmd::pimd::TrajectoryGroups& groups) {
@@ -125,16 +152,20 @@ bool check_evaluation_errors(const psiqmd::pimd::TrajectoryGroups& groups) {
     // Six trajectories on four groups. Fail on trajectory 5 while groups 2 and 3 wait.
     const EvaluationLayout layout{1, 1, false, {}};
     bool                   passed = true;
-    enum class Fault { worker, before_request, after_request, layout };
-    for (auto fault : {Fault::worker, Fault::before_request, Fault::after_request, Fault::layout}) {
-        bool            injected = false;
-        const Potential potential{{}, [&](ConfigurationView input, PotentialResult output) {
-                                      if (fault == Fault::worker && input.position[0] == 51) {
-                                          injected = true;
-                                          throw std::runtime_error("injected worker failure");
-                                      }
-                                      output.energy = input.position[0];
-                                  }};
+    enum class Fault { worker, nonfinite, before_request, after_request, layout };
+    for (auto fault : {Fault::worker, Fault::nonfinite, Fault::before_request, Fault::after_request, Fault::layout}) {
+        const bool worker_fault  = fault == Fault::worker || fault == Fault::nonfinite;
+        bool       injected      = false;
+        const auto evaluate_bead = [&](ConfigurationView input, PotentialResult output) {
+            if (worker_fault && input.position[0] == 51) {
+                injected = true;
+                if (fault == Fault::worker) { throw std::runtime_error("injected worker failure"); }
+                output.energy = std::numeric_limits<Real>::quiet_NaN();
+                return;
+            }
+            output.energy = input.position[0];
+        };
+        const Potential potential{{}, evaluate_bead};
         auto            request = layout;
         if (fault == Fault::layout && groups.group() == 1 && !groups.is_leader()) { request.ndof = 2; }
         const bool ok = run_trajectories(groups, 2, request, potential, [&](int id, const EvaluateBeads& evaluate) {
@@ -159,9 +190,8 @@ bool check_evaluation_errors(const psiqmd::pimd::TrajectoryGroups& groups) {
                 throw std::runtime_error("leader exit after request");
             }
         });
-        const bool expected =
-            groups.group() == 1 && fault != Fault::layout && (groups.is_leader() == (fault != Fault::worker));
-        passed = passed && !ok && injected == expected;
+        const bool expected = groups.group() == 1 && fault != Fault::layout && groups.is_leader() != worker_fault;
+        passed              = passed && !ok && injected == expected;
     }
     return passed;
 }

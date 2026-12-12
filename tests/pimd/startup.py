@@ -73,7 +73,9 @@ def reject(work, text, error, *args, ranks=1):
 
 def serial(work):
     version = run(work, "--version")
-    assert "para_flag" in run(work, "--help")
+    help_text = run(work, "--help")
+    for flag in ("p", "d", "w", "verbose", "timing", "para_flag"):
+        assert f"-{flag} (" in help_text, help_text
     run(work, error="param.json")
     assert not list(work.iterdir())
 
@@ -158,7 +160,9 @@ def parallel(work):
 
     reject(work, "{}", "no_para", "-para_flag=no_para", ranks=2)
     reject(work, "{}", "ntraj", "-para_flag=traj_para", ranks=2)
-    reject(work, '{"solver_parm":{"ranks_per_trajectory":3}}', "ranks_per_trajectory",
+    reject(work, '{"solver_parm":{"ranks_per_trajectory":3}}', "ranks_per_trajectory must divide the MPI process count",
+           "-para_flag=hybrid_para", ranks=4)
+    reject(work, '{"parallel":{"ranks_per_trajectory":2}}', "ntraj must be at least the trajectory group count (2)",
            "-para_flag=hybrid_para", ranks=4)
     reject(work, "{", "param.json", ranks=2)
 

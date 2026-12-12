@@ -1,43 +1,12 @@
-#include "parameters.h"
-
-#include <gflags/gflags.h>
+#include "core/input/layout.h"
 
 #include <algorithm>
-#include <fstream>
-#include <iterator>
 #include <limits>
 #include <stdexcept>
 
 #include "configor/json.hpp"
-#include "version.h"
-
-DECLARE_bool(help);
-DEFINE_string(p, "param.json", "JSON input file");
-DEFINE_string(d, "default", "Directory for input.json and the startup log");
-DEFINE_bool(w, false, "Allow reuse of an existing directory and update input.json");
-DEFINE_bool(verbose, false, "Log each rank's trajectory group and bead interval");
-DEFINE_bool(timing, false, "Report initialization time in seconds");
-DEFINE_string(para_flag, "", "no_para, traj_para, calc_para or hybrid_para (default depends on MPI size)");
 
 namespace psiqmd::pimd {
-
-std::optional<Options> parse_options(int& argc, char**& argv) {
-    gflags::SetVersionString(repo_version);
-    gflags::SetUsageMessage(
-        "[-p param.json] [-d directory] [-para_flag=mode] [-w] [-verbose] [-timing]\n"
-        "Initialize PIMD and report the planned layout. No trajectories are propagated.");
-    gflags::ParseCommandLineNonHelpFlags(&argc, &argv, true);
-    if (FLAGS_help) {
-        gflags::ShowUsageWithFlagsRestrict(argv[0], "parameters.cpp");
-        return std::nullopt;
-    }
-    gflags::HandleCommandLineHelpFlags();
-    if (argc != 1) { throw std::invalid_argument(std::string("unexpected argument ") + argv[1]); }
-    Options options{FLAGS_p, FLAGS_d, std::nullopt, FLAGS_w, FLAGS_verbose, FLAGS_timing};
-    if (!gflags::GetCommandLineFlagInfoOrDie("para_flag").is_default) { options.mode = FLAGS_para_flag; }
-    return options;
-}
-
 namespace {
 using Json = configor::json;
 
@@ -131,46 +100,16 @@ std::optional<int> layout_count(const Json& input, const char* section, const ch
     return static_cast<int>(value.as_integer());
 }
 
-int ranks_per_trajectory(std::optional<int> ranks, const std::string& mode, int world_size) {
-    if (mode == "hybrid_para") {
-        if (!ranks) { throw std::invalid_argument("hybrid_para requires ranks_per_trajectory"); }
-        if (world_size % *ranks != 0) {
-            throw std::invalid_argument("ranks_per_trajectory must divide the MPI process count");
-        }
-        return *ranks;
-    }
-    if (ranks) { throw std::invalid_argument("ranks_per_trajectory is only valid with hybrid_para"); }
-    if (mode == "calc_para") { return world_size; }
-    if (mode == "no_para" && world_size != 1) { throw std::invalid_argument("no_para requires one MPI process"); }
-    if (mode != "no_para" && mode != "traj_para") { throw std::invalid_argument("unknown -para_flag '" + mode + "'"); }
-    return 1;
-}
+}  // namespace
 
-RunConfig parse_config(const std::string& text, const std::string& mode, int world_size, bool verbose) {
-    const auto input = count_input(text);
+LayoutCounts parse_layout(const std::string& snapshot) {
+    const auto input = count_input(snapshot);
     if (!input.is_object()) { throw std::invalid_argument("expected a JSON object"); }
     if (input.count("solver_parm") && !input.at("solver_parm").is_object()) {
         throw std::invalid_argument("solver_parm must be a JSON object");
     }
-    const int ntraj = layout_count(input, "control", "ntraj").value_or(1);
-    const int nbead = layout_count(input, "solver", "nbead").value_or(1);
-    const int ranks = ranks_per_trajectory(layout_count(input, "parallel", "ranks_per_trajectory"), mode, world_size);
-    if (ntraj < world_size / ranks) {
-        throw std::invalid_argument("ntraj must be at least the trajectory group count (" +
-                                    std::to_string(world_size / ranks) + ")");
-    }
-    return {ntraj, nbead, ranks, verbose};
-}
-}  // namespace
-
-RunConfig read_input(const Options& options, int world_size, std::string& snapshot, std::string& mode) {
-    std::ifstream input(options.input, std::ios::binary);
-    if (!input) { throw std::runtime_error("cannot open " + options.input); }
-    try {
-        snapshot.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
-        mode = options.mode.value_or(world_size == 1 ? "no_para" : "calc_para");
-        return parse_config(snapshot, mode, world_size, options.verbose);
-    } catch (const std::exception& error) { throw std::runtime_error(options.input + ": " + error.what()); }
+    return {layout_count(input, "control", "ntraj").value_or(1), layout_count(input, "solver", "nbead").value_or(1),
+            layout_count(input, "parallel", "ranks_per_trajectory")};
 }
 
 }  // namespace psiqmd::pimd
