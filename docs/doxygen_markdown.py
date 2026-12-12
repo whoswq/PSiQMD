@@ -1,4 +1,4 @@
-"""Resolve checkout links, section references, figures and inline math for Doxygen."""
+"""Resolve checkout links, section references, figures and math for Doxygen."""
 
 from html import escape
 from os.path import relpath
@@ -13,6 +13,7 @@ html_dir = docs_dir / "html"
 # Match code spans first so link examples stay literal.
 link = re.compile(r"(?P<ticks>`+).*?(?P=ticks)|(?P<image>!?)\[(?P<label>[^\[\]]*)\]\((?P<url>[^()\s]+)\)")
 heading = re.compile(r"^#{2,6} ([A-Za-z0-9][A-Za-z0-9 -]*)$")
+display_math = re.compile(r"^\s*\$\$\s*(.+?)\s*\$\$\s*$")
 code_or_math = re.compile(r"`[^`]*`|(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\$)")
 
 
@@ -72,6 +73,10 @@ def checkout_link(page, match):
 def render(page):
     for line, prose in markdown_lines(page):
         if prose:
+            equation = display_math.match(line)
+            if equation:
+                print(rf"\f[{equation[1]}\f]")
+                continue
             slug = section_slug(line)
             if slug:
                 line = f"{line.rstrip()} {{#{section_id(page, slug)}}}\n"

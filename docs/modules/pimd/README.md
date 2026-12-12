@@ -8,15 +8,19 @@ Follow the [startup guide](doc_guide/startup.md) to build and install `psipimd`,
 
 ## Implementation
 
-The [runtime contract](doc_design/runtime.md) describes input validation, MPI ownership, trajectory batches, bead partitions and failure handling. See the [project map](../../../PSiQMD.md) for source and test entry points and the [shared standards](../../shared/README.md) for scientific checks.
+- The [design principles (Chinese)](doc_design/architecture-zh.md) explain where to put new physics, which state each method owns and how to keep scheduling independent of the update rule.
+- The [stage 3 contracts and tests (Chinese)](doc_design/contracts-zh.md) map stages 3.1 through 3.7 to code, acceptance tests and remaining limits. The library uses test doubles to exercise execution and in-memory restart.
+- The [runtime contract](doc_design/runtime.md) covers executable startup, MPI ownership, trajectory groups, bead evaluation and the [test command](doc_design/runtime.md#failure-handling-and-checks).
+
+See the [project map](../../../PSiQMD.md) for source and test entry points and the [shared standards](../../shared/README.md) for scientific checks.
 
 ### Models
 
-Specify which coordinates the model receives and which energies, forces and derivatives it supplies. Give units, dimensions and supported configurations, including how quantities are indexed by bead where applicable.
+The [single-configuration binding](../../../src/pimd/model/potential.h) supplies energy and requested derivatives. The [evaluator](../../../src/pimd/core/evaluation.h) schedules configurations. A model must specify units, sign, supported geometries and output capabilities. No force fields are registered yet.
 
 ### Solvers
 
-Give the propagation or sampling sequence, the state carried between steps and the tests for each supported scheme. Distinguish physical and spring contributions when describing ring-polymer dynamics.
+A [complete update](../../../src/pimd/solver/update.h) controls its internal stages and evaluation points. The [trajectory controller](../../../src/pimd/core/control/trajectory.h) schedules checks, sampling, exchange and checkpoints. New methods need their own validation of update order, carried state and the physical and spring contributions.
 
 ## Theory
 
@@ -34,6 +38,8 @@ Keep local review and measurement evidence in [working records](../../README.md#
 
 ## Proposals
 
-See the [PSiQMD module architecture (Chinese)](../../shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) for the four PIMD directories and the [migration plan (Chinese)](../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) for the source comparison, acceptance results and next steps on state, random streams, HDF5 and restart.
+The [approved stage 3 plan (Chinese, original text)](doc_proposals/solvers/stage-3-approved-zh.md) preserves the decisions, proposed interfaces and future examples for comparison with the implementation.
+
+See the [PSiQMD module architecture (Chinese)](../../shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) for the source tree and build targets. The [migration record (Chinese)](../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) tracks the opendf source comparison, acceptance results and remaining work on file formats and physical methods.
 
 Record the proposed input, reference result, tolerance and convergence test with the [acceptance criteria](../../README.md#evidence-and-acceptance). Link the verified cases from the implementation page as they become available.

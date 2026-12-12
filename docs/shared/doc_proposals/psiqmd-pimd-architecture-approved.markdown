@@ -1,6 +1,6 @@
 # PSiQMD 模块与目录架构
 
-**2026-12-12 已实施目录调整、NAD MPI 恢复与 PIMD 启动。** 本文规定各模块的目录、依赖和构建产物。具体的源码对照、迁移顺序和验收方法见[迁移方案](psiqmd-pimd-migration-zh.md)。当前仓库的实际路径见[项目地图](../../../PSiQMD.md)。
+**截至 2026-12-13，NAD 已完成目录迁移和 MPI 恢复，PIMD 已实现启动程序与第三阶段的通用接口。** 本文记录各模块的目录、依赖和构建产物。[迁移记录](psiqmd-pimd-migration-zh.md)列出源码对照、验收结果和剩余工作。查找具体入口与测试可用[项目地图](../../../PSiQMD.md)。
 
 ## 一、模块边界
 
@@ -9,7 +9,7 @@ PSiQMD 在同一仓库中维护多个独立模块。每个模块在 `src/` 下�
 | 模块 | 当前实现 | 迁移范围 |
 | --- | --- | --- |
 | [NAD](../../modules/nad/README.md) | 六个程序支持采样与非绝热动力学 | 原有源码及测试已整体搬移，保留内部组织，恢复原分支创建时的 MPI 和采样行为 |
-| [PIMD](../../modules/pimd/README.md) | `psipimd` 校验启动参数，划分轨迹组和珠子区间，写入快照和日志 | 计划从 opendf 继续迁入状态、模型、随机流和重启，再接入经典 MD、常规 PIMD、MT-PIMD 和 Gibbs 系综等方法 |
+| [PIMD](../../modules/pimd/README.md) | `psipimd` 检查并行布局并写入输入快照和日志。库中的轨迹控制、组内求值和内存续算已用测试替身验证 | 文件输出与续算、具体模型和求解器待接入 |
 
 全同粒子路径积分（identical-particle PIMD）和多电子态 PIMD 暂不纳入 `pimd`。两者的模块归属以后再定，当前不预建目录、适配器或耦合目标。这个范围调整不影响 NAD 已有的多电子态计算。
 
@@ -31,7 +31,7 @@ flowchart LR
 
 ## 二、迁移后的目录
 
-以下列出第一、二阶段涉及的目录。`build/` 表示配置时指定的构建目录，图中省略了与迁移无关的现有文件。
+以下列出前三个阶段涉及的目录和主要接口。`build/` 表示配置时指定的构建目录，图中省略了与迁移无关的现有文件。
 
 ```text
 PSiQMD/
@@ -47,10 +47,22 @@ PSiQMD/
 │   │   ├── solvers/
 │   │   └── cpprun/
 │   └── pimd/
-│       ├── solver/
-│       ├── model/
+│       ├── solver/update.h
+│       ├── model/potential.h
 │       ├── core/
-│       └── cpprun/
+│       │   ├── types/       连续数组和视图
+│       │   ├── system/      体系与初始构型
+│       │   ├── data/        传播状态、求值结果和运行进度
+│       │   ├── input/       结构化输入
+│       │   ├── control/     组件选择和单条轨迹的控制流程
+│       │   ├── random/      按全局轨迹编号初始化随机流
+│       │   ├── io/          内存检查点、完整续算和初态导入
+│       │   ├── parallel/    轨迹批次与组内求值
+│       │   ├── evaluation.cpp
+│       │   ├── parallel.cpp
+│       │   ├── parameters.cpp
+│       │   └── startup.cpp
+│       └── cpprun/psipimd.cpp
 ├── tests/
 │   ├── CMakeLists.txt
 │   ├── nad/
@@ -72,18 +84,18 @@ PSiQMD/
 
 原有 NAD 源码已整体下移一级。例如，模型工厂位于 [ModelFactory.cpp](../../../src/nad/models/src/ModelFactory.cpp)，MPI 入口之一位于 [psinad_mpi.cpp](../../../src/nad/cpprun/psinad_mpi.cpp)。保留现有目录名、文件名、头文件层次和 `PROJECT_NS`。入口使用的辅助文件也随整个 `cpprun/` 目录一起移动。
 
-搬移后已撤销原分支首个提交 `4ed0fb9` 引入的 NAD MPI 改动及相关适配，恢复分支创建时（`6dd5a32`）的实现。恢复范围见[迁移方案](psiqmd-pimd-migration-zh.md)第三节。即使恢复后 NAD 单元测试失败，也不为通过测试重新引入这些改动。
+搬移后已撤销原分支首个提交 `4ed0fb9` 引入的 NAD MPI 改动及相关适配，恢复分支创建时（`6dd5a32`）的实现。恢复范围见[迁移记录](psiqmd-pimd-migration-zh.md)第三节。即使恢复后 NAD 单元测试失败，也不为通过测试重新引入这些改动。
 
 ### PIMD 的四个一级目录
 
 | 目录 | 当前内容 |
 | --- | --- |
-| [cpprun/](../../../src/pimd/cpprun/) | `psipimd.cpp` 解析启动选项、创建 MPI 会话并调用 `initialize` |
-| [core/](../../../src/pimd/core/) | `parameters.cpp` 解析输入，`parallel.cpp` 和 `parallel.h` 管理通信与分片，`startup.cpp` 协调启动和输出 |
-| [model/](../../../src/pimd/model/) | 预留给物理模型和力场 |
-| [solver/](../../../src/pimd/solver/) | 预留给动力学传播和采样 |
+| [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 解析启动选项、创建 MPI 会话并调用 `initialize`。写完快照和日志后退出 |
+| [core/](../../../src/pimd/core/) | 负责启动和并行布局。库接口另行提供体系、状态、输入、求值、轨迹控制、随机流和内存恢复 |
+| [model/](../../../src/pimd/model/potential.h) | 绑定单构型势能与导数函数，尚无具体力场 |
+| [solver/](../../../src/pimd/solver/update.h) | 定义完整更新、求值刷新和试探态提交接口，尚无具体演化方法 |
 
-PIMD 的 `solver/` 和 `model/` 用单数。NAD 沿用原来的 `solvers/` 和 `models/`。[PIMD 构建文件](../../../src/pimd/CMakeLists.txt)将并行代码编译为静态库 `pimd_parallel`，供 `psipimd` 和[分片及通信测试](../../../tests/pimd/CMakeLists.txt)共用。
+PIMD 的 `solver/` 和 `model/` 用单数。NAD 沿用原来的 `solvers/` 和 `models/`。PIMD 内部如何分配状态所有权、求值时机和采样职责，见[设计原则](../../modules/pimd/doc_design/architecture-zh.md)。
 
 ### 新增模块
 
@@ -101,28 +113,44 @@ PIMD 的 `solver/` 和 `model/` 用单数。NAD 沿用原来的 `solvers/` 和 `
 
 源码移动后，原有六个 NAD 程序的调用路径保持不变。单独构建 `psipimd` 时只编译 PIMD 及其所需依赖。选用其他构建目录时同样直接在该目录下生成程序。安装时仍使用安装前缀下的 `bin/`。默认同时启用两个模块。[仅构建 NAD](../../modules/nad/doc_guide/installation.md) 时可设 `PSIPIMD_BUILD=OFF`。[单独安装 PIMD](../../modules/pimd/doc_guide/startup.md#build-and-install) 时使用 `--component pimd`。
 
+### PIMD 的构建目标
+
+[PIMD 构建文件](../../../src/pimd/CMakeLists.txt)定义一个可执行程序和三个静态库。单独构建 `psipimd` 不会编译或链接 `pimd_core` 和 `pimd_evaluation`。`pimd` 安装组件只安装 `bin/psipimd`。
+
+| 目标 | 职责 | 主要依赖 |
+| --- | --- | --- |
+| `psipimd` | 通过 `core/parameters.cpp` 读取布局计数，调用 `core/startup.cpp` 完成启动 | `pimd_parallel`、configor 头文件、gflags、glog 和仓库版本信息 |
+| `pimd_parallel` | `core/parallel.cpp` 管理 MPI 会话、通信域和珠子分片 | MPI |
+| `pimd_core` | 解析原始输入，构造体系，执行本地求值和单条轨迹控制 | 不依赖 MPI。结构化输入解析器使用 toml11 子模块中随附的 nlohmann JSON 头文件 |
+| `pimd_evaluation` | `core/parallel/evaluation.cpp` 按批调度轨迹，协调组根与工作进程 | `pimd_core`、`pimd_parallel` |
+
 ## 四、测试与脚本
 
-- `tests/` 下的子目录与 `src/` 的模块一一对应。现有 NAD 测试、样例输入及辅助文件归入 `tests/nad/`，PIMD 的启动、MPI 和后续科学测试归入 `tests/pimd/`。各模块自行组织端到端测试。顶层 `tests/CMakeLists.txt` 负责注册，不另建公共测试或集成测试目录。
+- `tests/` 下的子目录与 `src/` 的模块一一对应。现有 NAD 测试、样例输入及辅助文件归入 `tests/nad/`。各模块自行组织端到端测试。顶层 `tests/CMakeLists.txt` 负责注册，不另建公共测试或集成测试目录。
+- 启用 `BUILD_TESTS` 后，[pimd_tests](../../../tests/pimd/CMakeLists.txt) 汇总构建启动、分片、并行求值和本地接口测试所需的程序。测试替身保留在 `tests/pimd/`，验收命令见[运行时设计](../../modules/pimd/doc_design/runtime.md#failure-handling-and-checks)。
 - `scripts/` 只新增 `scripts/pimd/` 存放 PIMD 脚本。其他脚本及子目录保持原有路径、名称和内容，不集中搬入 `scripts/nad/`。
 
 ## 五、迁移范围
 
 NAD 的工作限于整体搬移、恢复分支创建时的 MPI 行为，以及必要的构建和路径调整。PIMD 的并行方案独立保留。首个程序 `psipimd` 只准备运行环境、写入参数快照和日志，随后退出。此时还不调用模型或求解器。
 
-同一个 `psipimd` 入口支持串行（`no_para`）、轨迹并行（`traj_para`）、单条轨迹内并行（`calc_para`）和混合并行（`hybrid_para`）。四种布局都由 PIMD 自行管理通信域、轨迹分组和珠子分片。已验证的用法见[启动指南](../../modules/pimd/doc_guide/startup.md)，实现边界见[运行时设计](../../modules/pimd/doc_design/runtime.md)。
+同一个 `psipimd` 入口支持串行（`no_para`）、轨迹并行（`traj_para`）、单条轨迹内并行（`calc_para`）和混合并行（`hybrid_para`）。已验证的用法见[启动指南](../../modules/pimd/doc_guide/startup.md)。第三阶段的库沿用相同的分组和分片规则，由测试程序组装和调用。
+
+下图表示迁移进度。实线连接已完成的工作，虚线指向待迁入的功能。
 
 ```mermaid
 flowchart TD
     N1["NAD 整体移入 src/nad"] --> N2["恢复分支创建时的 MPI 实现和配套行为"]
     N2 --> N3["核对六个 NAD 程序的构建位置"]
-    P1["已完成 psipimd 启动与 MPI"] -.-> P2["状态、模型、随机数、输出与重启"]
-    P2 --> P3["经典 MD"]
-    P3 --> P4["常规 PIMD"]
-    P4 --> P5["MT-PIMD、Gibbs 等方法"]
+    P1["阶段 1 启动与 MPI 分组"] --> P2["阶段 3.1 至 3.5 数据、函数绑定、控制与输入"]
+    P2 --> P3["阶段 3.6 至 3.7 组内求值、随机流、输出进度与内存恢复"]
+    P3 -.-> F["HDF5 输出与文件续算"]
+    P3 -.-> P4["阶段 4 经典 MD 与基础力场"]
+    P4 -.-> P5["阶段 5 常规 PIMD"]
+    P5 -.-> P6["阶段 6 MT-PIMD、Gibbs 等方法"]
 ```
 
-从虚线箭头指向的第三阶段起，PIMD 各项工作仍在规划中。启动流程、并行布局、输入输出示例与测试矩阵见[迁移方案](psiqmd-pimd-migration-zh.md)第五至八节。
+对照[第三阶段批准方案原文](../../modules/pimd/doc_proposals/solvers/stage-3-approved-zh.md)时，可按阶段编号在[接口与验证范围](../../modules/pimd/doc_design/contracts-zh.md)中查找实现和测试。启动流程、并行布局、输入输出示例与测试矩阵见[迁移记录](psiqmd-pimd-migration-zh.md)第五至八节。
 
 原始批准稿保存在提交 `fc96932`。要对照修订前的完整目录树和设计图，可在仓库根目录运行以下命令。
 

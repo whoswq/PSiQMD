@@ -108,6 +108,10 @@ def serial(work):
     for text in ("", "{", "{} {}", "[]", '{"a":1,}', '{"x"}', '{"a":[1,]}', '{} /*', '{"n":+1}',
                  '{"a":01}', '{"x":1e+}', '{"a":"incomplete'):
         reject(work, text, "param.json")
+    reject(work, '{"solver_parm":{},"control":{"ntraj":3}}', "cannot combine")
+    reject(work, '{"control":{"ntraj":false}}', "control.ntraj")
+    reject(work, '{"solver":{"nbead":2e0}}', "solver.nbead")
+    reject(work, '{"parallel":{"ranks_per_trajectory":0}}', "parallel.ranks_per_trajectory")
     reject(work, '{"solver_parm":{"nbead":18446744073709551617}}', "nbead")
     reject(work, '{"solver_parm":{"ntraj":1e0}}', "ntraj")
     reject(work, '{"solver_parm":[]}', "solver_parm")
@@ -141,6 +145,16 @@ def parallel(work):
         run(work, "-para_flag=" + mode, "-d", mode, "-verbose", "-timing", ranks=ranks)
         check_output(work / mode, data, mode, [per_group] * (ranks // len(per_group)),
                      ntraj=ntraj, nbead=7, batches=batches, verbose=True, timing=True)
+
+    structured = {
+        "control": {"ntraj": 3}, "solver": {"nbead": 7, "dt": 1.5e-14},
+        "parallel": {"ranks_per_trajectory": 2}, "random": {"seed": 18446744073709551615},
+    }
+    config.write_text(json.dumps(structured))
+    run(work, "-para_flag=hybrid_para", "-d", "structured", "-verbose", ranks=4)
+    check_output(work / "structured", structured, "hybrid_para", [[(0, 4), (4, 7)]] * 2,
+                 ntraj=3, nbead=7, batches=2, verbose=True)
+    assert config.read_bytes() == (work / "structured" / "input.json").read_bytes()
 
     reject(work, "{}", "no_para", "-para_flag=no_para", ranks=2)
     reject(work, "{}", "ntraj", "-para_flag=traj_para", ranks=2)

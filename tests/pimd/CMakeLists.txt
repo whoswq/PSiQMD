@@ -6,8 +6,8 @@ set(startup "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/startup.py" "$<T
 add_test(NAME pimd_startup COMMAND ${startup})
 set_tests_properties(pimd_startup PROPERTIES TIMEOUT 120)
 
-add_executable(test_pimd_parallel parallel.cpp)
-target_link_libraries(test_pimd_parallel PRIVATE pimd_parallel)
+add_executable(test_pimd_parallel parallel.cpp group_evaluation.cpp)
+target_link_libraries(test_pimd_parallel PRIVATE pimd_evaluation)
 add_test(NAME pimd_no_para COMMAND test_pimd_parallel no_para)
 set_tests_properties(pimd_no_para PROPERTIES TIMEOUT 30)
 
@@ -29,3 +29,11 @@ if(MPIEXEC_EXECUTABLE)
 else()
     message(WARNING "MPI launcher missing. Multi-process PIMD tests cannot run.")
 endif()
+
+add_custom_target(pimd_tests DEPENDS psipimd test_pimd_partition test_pimd_parallel)
+foreach(case IN ITEMS evaluation data control restart)
+    add_executable(test_pimd_${case} ${case}.cpp)
+    target_link_libraries(test_pimd_${case} PRIVATE pimd_core)
+    add_test(NAME pimd_${case} COMMAND test_pimd_${case})
+    add_dependencies(pimd_tests test_pimd_${case})
+endforeach()

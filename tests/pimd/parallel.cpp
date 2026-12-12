@@ -8,6 +8,9 @@
 #include <string_view>
 #include <vector>
 
+bool check_evaluation(const psiqmd::pimd::TrajectoryGroups& groups, int beads, int trajectories, int expected_local);
+bool check_evaluation_errors(const psiqmd::pimd::TrajectoryGroups& groups);
+
 namespace {
 using namespace psiqmd::pimd;
 
@@ -94,6 +97,8 @@ void check_layout(const Case& test, const MpiSession& session) {
         check(group.leaders_comm() == MPI_COMM_NULL, "worker joined leaders");
     }
 
+    check(check_evaluation(group, test.nbead, test.ntraj, test.counts[local]), "group evaluation and random streams");
+
     std::vector<int> seen;  // trajectory IDs gathered once per active group
     for (int batch = 0; batch < test.batches; ++batch) {
         const auto trajectory = group.trajectory(batch);
@@ -126,8 +131,9 @@ void check_layout(const Case& test, const MpiSession& session) {
 void check_failures(const MpiSession& session) {
     // Six trajectories leave groups 2 and 3 idle. Group 1 still has a non-WORLD root.
     const TrajectoryGroups group(session, 2, 6);
-    const bool             active = group.trajectory(1).has_value();
-    const bool             ready  = on_each_rank(MPI_COMM_WORLD, "worker test", [&] {
+    check(check_evaluation_errors(group), "worker service shutdown or batch status");
+    const bool active = group.trajectory(1).has_value();
+    const bool ready  = on_each_rank(MPI_COMM_WORLD, "worker test", [&] {
         if (active && session.rank() == 3) { throw std::runtime_error("injected worker error"); }
     });
     check(!ready, "worker error did not reach WORLD");

@@ -51,14 +51,28 @@ Use `-p` to select the original JSON file. Only the layout counts below are inte
 
 ## Choose a layout
 
-The input must be a JSON object. Inside the optional `solver_parm` object, `ntraj` and `nbead` default to 1. All three counts must be positive integers in the MPI `int` range. Each group needs a trajectory in the first batch, so `ntraj` must be at least the group count. Fewer beads than ranks within a group are allowed.
+The input must be a JSON object. Use one of the following layouts. Combining `solver_parm` with a structured count is an error.
+
+| Count | Legacy input | Structured input |
+| --- | --- | --- |
+| Trajectories | `solver_parm.ntraj` | `control.ntraj` |
+| Beads per trajectory | `solver_parm.nbead` | `solver.nbead` |
+| Ranks per trajectory | `solver_parm.ranks_per_trajectory` | `parallel.ranks_per_trajectory` |
+
+For example, the following structured input gives the same layout as the four-rank hybrid example above.
+
+```json
+{"control":{"ntraj":3},"solver":{"nbead":7},"parallel":{"ranks_per_trajectory":2}}
+```
+
+Startup reads only these counts. It does not call the [typed library reader (Chinese)](../doc_design/contracts-zh.md) or check whether scientific components are available. Both `ntraj` and `nbead` default to 1. All three counts must be positive integers in the MPI `int` range. Each group needs a trajectory in the first batch, so `ntraj` must be at least the group count. Fewer beads than ranks within a group are allowed.
 
 | Mode selected by `-para_flag` | Ranks per trajectory | Number of groups for W ranks |
 | --- | --- | --- |
 | `no_para` | 1 | 1, requires W = 1 |
 | `traj_para` | 1 | W |
 | `calc_para` | W | 1 |
-| `hybrid_para` | R, given by `solver_parm.ranks_per_trajectory` | W / R, requires R to divide W |
+| `hybrid_para` | R, given by `ranks_per_trajectory` | W / R, requires R to divide W |
 
 Supply `ranks_per_trajectory` only in hybrid mode. The program chooses the single-process or multi-process default only when `-para_flag` is absent. An explicit `no_para` with several ranks is an error.
 

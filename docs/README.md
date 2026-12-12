@@ -4,9 +4,9 @@
 | --- | --- |
 | [Shared standards](shared/README.md) | Design decisions, coding and review, scientific checks, notation and worked examples |
 | [Nonadiabatic dynamics (NAD)](modules/nad/README.md) | Installation, trajectories, models, solver extension points, validation and proposals |
-| [Path integral molecular dynamics (PIMD)](modules/pimd/README.md) | Build and start psipimd, inspect MPI groups and bead ranges, and check proposed methods |
-| [PSiQMD module architecture (Chinese)](shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) | Directory tree, independent module implementations and executable locations |
-| [Migration plan and progress (Chinese)](shared/doc_proposals/psiqmd-pimd-migration-zh.md) | NAD relocation and MPI restoration, PIMD startup and acceptance tests |
+| [Path integral molecular dynamics (PIMD)](modules/pimd/README.md) | Build and start psipimd, inspect MPI layouts, and trace the model, state, update and recovery contracts |
+| [PSiQMD module architecture (Chinese)](shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) | Source tree, executable locations and dependencies of the PIMD libraries |
+| [Migration record (Chinese)](shared/doc_proposals/psiqmd-pimd-migration-zh.md) | NAD relocation and MPI restoration, opendf source comparison, PIMD stage 3 results and remaining work |
 
 Use the [project map](../PSiQMD.md) to find source files and tests.
 

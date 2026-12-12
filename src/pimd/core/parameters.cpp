@@ -110,25 +110,36 @@ Json count_input(std::string text) {
     return Json::parse(text);
 }
 
-int positive_count(const Json& solver, const char* key) {
-    const auto& value = solver.at(key);
+// The startup path understands both layouts but only these three counts.
+// Legacy opendf inputs can use a string for "solver".
+std::optional<int> layout_count(const Json& input, const char* section, const char* key) {
+    const bool legacy     = input.count("solver_parm");
+    const bool structured = input.count(section) && input.at(section).is_object() && input.at(section).count(key);
+    if (legacy && structured) {
+        throw std::invalid_argument(std::string("cannot combine solver_parm with ") + section + "." + key);
+    }
+    if (legacy) {
+        section = "solver_parm";
+        if (!input.at(section).count(key)) { return std::nullopt; }
+    } else if (!structured) {
+        return std::nullopt;
+    }
+    const auto& value = input.at(section).at(key);
     if (!value.is_integer() || value.as_integer() <= 0 || value.as_integer() > std::numeric_limits<int>::max()) {
-        throw std::invalid_argument(std::string("solver_parm.") + key + " must be a positive integer in MPI int range");
+        throw std::invalid_argument(std::string(section) + "." + key + " must be a positive integer in MPI int range");
     }
     return static_cast<int>(value.as_integer());
 }
 
-int ranks_per_trajectory(const Json& solver, const std::string& mode, int world_size) {
-    const bool has_ranks = solver.count("ranks_per_trajectory");
+int ranks_per_trajectory(std::optional<int> ranks, const std::string& mode, int world_size) {
     if (mode == "hybrid_para") {
-        if (!has_ranks) { throw std::invalid_argument("hybrid_para requires solver_parm.ranks_per_trajectory"); }
-        const int ranks = positive_count(solver, "ranks_per_trajectory");
-        if (world_size % ranks != 0) {
-            throw std::invalid_argument("solver_parm.ranks_per_trajectory must divide the MPI process count");
+        if (!ranks) { throw std::invalid_argument("hybrid_para requires ranks_per_trajectory"); }
+        if (world_size % *ranks != 0) {
+            throw std::invalid_argument("ranks_per_trajectory must divide the MPI process count");
         }
-        return ranks;
+        return *ranks;
     }
-    if (has_ranks) { throw std::invalid_argument("solver_parm.ranks_per_trajectory is only valid with hybrid_para"); }
+    if (ranks) { throw std::invalid_argument("ranks_per_trajectory is only valid with hybrid_para"); }
     if (mode == "calc_para") { return world_size; }
     if (mode == "no_para" && world_size != 1) { throw std::invalid_argument("no_para requires one MPI process"); }
     if (mode != "no_para" && mode != "traj_para") { throw std::invalid_argument("unknown -para_flag '" + mode + "'"); }
@@ -138,14 +149,14 @@ int ranks_per_trajectory(const Json& solver, const std::string& mode, int world_
 RunConfig parse_config(const std::string& text, const std::string& mode, int world_size, bool verbose) {
     const auto input = count_input(text);
     if (!input.is_object()) { throw std::invalid_argument("expected a JSON object"); }
-    const Json  empty(configor::config_value_type::object);
-    const auto& solver = input.count("solver_parm") ? input.at("solver_parm") : empty;
-    if (!solver.is_object()) { throw std::invalid_argument("solver_parm must be a JSON object"); }
-    const int ntraj = solver.count("ntraj") ? positive_count(solver, "ntraj") : 1;
-    const int nbead = solver.count("nbead") ? positive_count(solver, "nbead") : 1;
-    const int ranks = ranks_per_trajectory(solver, mode, world_size);
+    if (input.count("solver_parm") && !input.at("solver_parm").is_object()) {
+        throw std::invalid_argument("solver_parm must be a JSON object");
+    }
+    const int ntraj = layout_count(input, "control", "ntraj").value_or(1);
+    const int nbead = layout_count(input, "solver", "nbead").value_or(1);
+    const int ranks = ranks_per_trajectory(layout_count(input, "parallel", "ranks_per_trajectory"), mode, world_size);
     if (ntraj < world_size / ranks) {
-        throw std::invalid_argument("solver_parm.ntraj must be at least the trajectory group count (" +
+        throw std::invalid_argument("ntraj must be at least the trajectory group count (" +
                                     std::to_string(world_size / ranks) + ")");
     }
     return {ntraj, nbead, ranks, verbose};
