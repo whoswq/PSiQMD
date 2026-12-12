@@ -6,40 +6,47 @@
 - [Ab Initio Calculation](abinitio.md)
 - [QM/MM](qmmm.md)
 
-For a runnable input using the current executable and parameter names, see the [FMO trajectory](../../../../README.md). Some commands below use the earlier `psnd` interface.
-
 [TOC]
-
 
 ## Basic Usage
 
-This (cpp-)PSiNaD project comprises three standalone files: `psnd`, `libcpppsnd.so`, and `libpypsnd.so`. Detailed documentation for the backend functionality provided by `libcpppsnd.so` can be found in the [C++ APIs](../doc_design/cpp.md), while information regarding the frontend functionality of `libpypsnd.so` is available in the [Python APIs](../doc_design/python.md). This manual primarily focuses on the C++ executable `psnd`.
+Choose the executable for the task. The [NAD build](../../../../src/nad/CMakeLists.txt) places all six programs in the build directory and installs them under `bin/`.
 
-The psnd C++ frontend leverages MPI for parallel processing, a feature not available in Python. Consequently, the Python APIs are implemented natively in Python to provide similar functionality. The simulation is controlled by two primary sources of parameters. The first source is command-line arguments, parsed using gflags (more details at https://github.com/gflags/gflags), which are specific to the C++ frontend. The second source is user-defined custom JSON configuration files, commonly utilized in both the C++ and Python frontends.
+| Task | Serial | MPI |
+| --- | --- | --- |
+| Sample initial conditions and propagate | `psinad` | `psinad_mpi` |
+| Sample initial conditions only | `psisamp` | `psisamp_mpi` |
+| Run the selected solver without a separate sampling stage | `psidyn` | `psidyn_mpi` |
 
-Here's a quick(/basic) example demonstrating parallel simulation with MPI:
+After [building NAD](installation.md), run the [FMO input](../../../../tests/nad/resume_mode/fmo/param_seed.json) from the repository root with a new output directory.
+
 ```sh
-mpirun -np 32 ./psinad -w -d output_dir -dump final -p param.json
+./build/psinad -p tests/nad/resume_mode/fmo/param_seed.json -d fmo-run
 ```
 
-In this example, `mpirun -np 32 ...` specifies arguments passed to MPI. Depending on the queue system used, this format may vary; for instance, in Slurm, you might use `srun -N 32 ...`.
-
-On the other hand, `-w -d output_dir -dump final -p param.json` are gflags passed to psnd, the C++ executable. Here, `param.json` serves as the user's configuration file for parsing.
-
-(Note: gflags supports four types of formats for specifying flags: `-flag=value`, `-flag value`, `--flag=value`, and `--flag value`.)
-
-The task is managed by the parallel handler (it is the default handler), ensuring efficient parallel execution. All output results, including the final dumped file specified by `-dump`, can be found under the working directory `output_dir`.
-
+For MPI, follow the [two-rank example](../doc_develop/runbooks/validation.md#kernel-and-mpi-checks). Launching the serial binary with `mpiexec` starts independent copies that can write to the same files. The MPI programs also prepare output before MPI initialization. Pre-create an empty directory and use `-w` to avoid simultaneous directory creation. Review the [limits on sampling and reductions](../doc_design/overview.md#mpi-and-trajectory-state) before interpreting the results.
 
 ## Inputs
 
-To explore the full list of available command-line arguments enabled by gflags, execute:
+The [psinad entry point](../../../../src/nad/cpprun/psinad.cpp) reads `model.name` and `solver.name` from nested objects. In the FMO example these select `SystemBath` and `NAD`. The `record` array specifies the output rule and file name. See [model inputs](models.md), [solver settings](solvers.md) and the [command-line definitions](../../../../src/nad/cpprun/defined_gflags.cpp).
 
 ```sh
-./psinad --help # get help (something defined with gflags)
+./build/psinad --help
 ```
 
-This command will display:
+## Outputs
+
+For this input, inspect `fmo-run/input.json` for the parameters after command-line processing and `fmo-run/FMO_NAFTW1.dat` for the population record. The final dataset `fmo-run/record-dump0-200.ds` is used in the restart example.
+
+## Restart
+
+The serial `psinad` program always samples before propagation and rejects `:resume`, `:continue` and `:restart` loads. The [serial FMO restart test](../doc_develop/runbooks/validation.md#fmo-restart) runs `psidyn` with `-load=seed/record-dump0-200.ds:resume` and a longer end time. It compares the resumed population table with an uninterrupted run and checks rejection of an incompatible time grid or a missing record key. This check covers the supplied fixed-step case only.
+
+## Legacy psnd examples
+
+The remaining examples document the former `psnd` interface. They use handler-based dispatch, string-valued models and solvers, and `result` rules. The current executables select their task as shown [above](#basic-usage). Use the [FMO example](../../../../tests/nad/resume_mode/fmo/param_seed.json) when adapting an older input.
+
+### Historical command-line help
 
 ```
 psnd: Kernel Integrated Dynamics Simulator
@@ -76,12 +83,12 @@ These flags offer precise control over simulation parameters and behavior, givin
 
 |   Keyword     |   Type        |   Default     |   Command-line Arguments  |   Meaning                                 |
 |:--------------|:--------------|:--------------|:--------------------------|:------------------------------------------|
-|   handler     |   <string>    |   "parallel"  |   `-handler=...`          |   Specifies the handler type              |
-|   directory   |   <string>    |   "default"   |   `-d=...`                |   Specifies the output directory          |
-|   load        |   <string>    |   ""          |   `-load=...`             |   Specifies the dataset file to load      |
-|   dump        |   <string>    |   ""          |   `-dump=...`             |   Specifies the dataset file to dump      |
-|   backup_time |   <float>     |   -1          |   `-backup_time=...`      |   Specifies the timestep for backup (/1h) |
-|   timing      |   <bool>      |   false       |   `-timing`               |   Enables profiling for time costs        |
+|   handler     |   `string`    |   "parallel"  |   `-handler=...`          |   Specifies the handler type              |
+|   directory   |   `string`    |   "default"   |   `-d=...`                |   Specifies the output directory          |
+|   load        |   `string`    |   ""          |   `-load=...`             |   Specifies the dataset file to load      |
+|   dump        |   `string`    |   ""          |   `-dump=...`             |   Specifies the dataset file to dump      |
+|   backup_time |   `float`     |   -1          |   `-backup_time=...`      |   Specifies the timestep for backup (/1h) |
+|   timing      |   `bool`      |   false       |   `-timing`               |   Enables profiling for time costs        |
 
  
 Among the keywords (or gflags), one of the most crucial is the `handler` for the C++ frontend, which accepts the following possible values:
@@ -150,11 +157,9 @@ This command will generate a new `param_gen.json` file in your workspace directo
 }
 ```
 
-As demonstrated above, the `param.json` file should contain parameters describing models and solvers. You can find some typical example tests in the `example_parm/` directory. For detail paramemters of various models and solvers, please refer to [Models](models.md) and [Solvers](solvers.md), resplectively.
+The `result` field in this earlier format selected the outputs described below.
 
-Note there is another important field `result`, specifies the diverse quantities as outputs, which is discussed in the following subsection.
-
-## Outputs
+### Historical output rules
 
 The gflags `-d`, `-dump`, `-backup_time`, and the keyword result in the custom JSON configuration file determine the content of the outputs. These outputs consist of two types of file formats, both located under the working directory.
 
@@ -254,11 +259,6 @@ Full examples of different rules is shown as:
     ]
 }
 ```
-
-## Restart
-
-In certain scenarios, users may encounter situations where it becomes necessary to restart a simulation due to corruption or to continue from a specific point in the computation. In such cases, the `-load` flag in psnd proves invaluable. Whether it's to rectify errors or seamlessly resume an ongoing simulation, `-load=xxx.ds` empowers users to efficiently recalculate or restart their simulations with ease. This feature not only ensures data integrity but also provides a streamlined workflow, allowing users to pick up where they left off without unnecessary complications or delays.
-
 
 <div class="section_buttons">
 

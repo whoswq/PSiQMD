@@ -20,14 +20,16 @@ The build-tree executable is `build/psipimd`. To configure a separate PIMD-only 
 
 ## Try an input
 
-Keep the absolute path in `exe` and change to a fresh directory. The default input is `param.json` and the default output directory is `default`. Relative paths resolve from the working directory.
+Keep the absolute path in `exe` and use the launcher recorded by CMake. If the launcher is missing, configure with a matching MPI installation before running the multi-process examples. The default input is `param.json` and the default output directory is `default`. Relative paths resolve from the working directory.
 
 ```sh
+launcher=$(sed -n 's/^MPIEXEC_EXECUTABLE:FILEPATH=//p' build/CMakeCache.txt)
 work=$(mktemp -d) && cd "$work" || exit 1
 printf '{}\n' > param.json
 "$exe"
 cat default/psipimd.INFO
-mpiexec -n 4 "$exe" -d calc -verbose
+test -x "$launcher" || exit 1
+"$launcher" -n 4 "$exe" -d calc -verbose
 ```
 
 The empty object requests one trajectory with one bead. The first run selects `no_para`. The second selects `calc_para`, with bead interval `[0, 1)` on rank 0 and `[1, 1)` on the other three ranks.
@@ -36,12 +38,16 @@ For two concurrent trajectory groups, allocate two ranks per trajectory and requ
 
 ```sh
 printf '%s\n' '{"solver_parm":{"ntraj":3,"nbead":7,"ranks_per_trajectory":2}}' > hybrid.json
-mpiexec -n 4 "$exe" -p hybrid.json -d hybrid -para_flag=hybrid_para -verbose -timing
+"$launcher" -n 4 "$exe" -p hybrid.json -d hybrid -para_flag=hybrid_para -verbose -timing
 cmp hybrid.json hybrid/input.json
 cat hybrid/psipimd.INFO
 ```
 
 Expect two batches. Ranks 0 and 1 own trajectory 0 in the first batch and trajectory 2 in the second. Ranks 2 and 3 own trajectory 1 and then wait for the other group. Each pair splits the beads into `[0, 4)` and `[4, 7)`. The first rank of each pair is its leader. The log reports planned counts. No batch runs during startup.
+
+## Check an opendf input
+
+Use `-p` to select the original JSON file. Only the layout counts below are interpreted. Check the effective mode in the log, especially when omitting `-para_flag` on multiple ranks. The snapshot retains model and solver fields even if their values would be invalid for a calculation. It contains no trajectory state. See the [migration record (Chinese)](../../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) for the opendf source comparison.
 
 ## Choose a layout
 

@@ -2,6 +2,12 @@
 
 PSiQMD is a molecular dynamics project developed from PSiNaD. Its [nonadiabatic dynamics module (NAD)](docs/modules/nad/README.md) follows coupled electronic and nuclear motion. The [path integral molecular dynamics module (PIMD)](docs/modules/pimd/README.md) currently validates inputs and plans MPI trajectory groups and bead partitions. Models and propagation are pending.
 
+## Migrating to PSiQMD
+
+If you have a PSiNaD checkout, configure a fresh build directory. NAD sources and tests now live in [src/nad/](src/nad/) and [tests/nad/](tests/nad/). The six [NAD executables](docs/modules/nad/doc_guide/manual.md#basic-usage) keep their names. Read the [MPI and random stream limits](docs/modules/nad/doc_design/overview.md#mpi-and-trajectory-state) before comparing runs with different process counts.
+
+For opendf inputs, `psipimd` checks only the layout settings in `solver_parm`. It preserves other fields in the snapshot and exits before propagation. The [migration record (Chinese)](docs/shared/doc_proposals/psiqmd-pimd-migration-zh.md) maps the source files to their implementations and lists the remaining work.
+
 ## Getting started
 
 The CMake project is named `PSiQMD`. The NAD executables, library names and `PSINAD_*` build options retain their existing names so that current workflows keep working.

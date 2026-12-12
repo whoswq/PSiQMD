@@ -14,11 +14,13 @@ ctest --test-dir build -N -R "$cases"
 ctest --test-dir build --no-tests=error --output-on-failure -R "$cases"
 ```
 
-These three cases cover child management, parameter construction and dimension operations. For a two-rank MPI smoke check, use the launcher matching the compiler environment. Start with two empty output directories. The [restored NAD entry points](../../doc_design/overview.md#mpi-and-trajectory-state) create directories before MPI initialization, so simultaneous creation can fail even with `-w`.
+These three cases cover child management, parameter construction and dimension operations. For a two-rank MPI smoke check, use the launcher recorded by CMake for this build. Start with two empty output directories. The [restored NAD entry points](../../doc_design/overview.md#mpi-and-trajectory-state) create directories before MPI initialization, so simultaneous creation can fail even with `-w`.
 
 ```sh
 cmake --build build --parallel 4 --target psinad_mpi psisamp_mpi
 bin="$PWD/build"
+launcher=$(sed -n 's/^MPIEXEC_EXECUTABLE:FILEPATH=//p' build/CMakeCache.txt)
+test -x "$launcher" || exit 1
 work=$(mktemp -d) || exit 1
 python3 - "$work/param.json" <<'PY'
 import json
@@ -32,8 +34,8 @@ Path(sys.argv[1]).write_text(json.dumps(data))
 PY
 (
     cd "$work" && mkdir dynamics sampling || exit 1
-    timeout 30s mpiexec -n 2 "$bin/psinad_mpi" -d dynamics -w &&
-    timeout 30s mpiexec -n 2 "$bin/psisamp_mpi" -d sampling -w &&
+    timeout 30s "$launcher" -n 2 "$bin/psinad_mpi" -d dynamics -w &&
+    timeout 30s "$launcher" -n 2 "$bin/psisamp_mpi" -d sampling -w &&
     test -s dynamics/FMO_NAFTW1.dat && test -f sampling/samp2.ds
 )
 ```

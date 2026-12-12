@@ -76,7 +76,7 @@ For an isolated kernel test (without touching the built-in tests):
 - Prepare `Param` and `DataSet`; define all required `DATA::...` variables with `DS->def`
 - Create the kernel, `setInputParam(pm)`, `setInputDataSet(ds)`, and call `initializeKernel(stat)` or `executeKernel(stat)`
 
-A small example is provided in `test_kernel_naforce/` (independent mini CMake target) that validates `Kernel_NAForce` on a 2-level system.
+See the [kernel fixture](../../../../tests/nad/unittest/test_Kernel.cpp) and [targeted checks](../doc_develop/runbooks/validation.md#kernel-and-mpi-checks). The standalone NAForce example was removed. [test_Kernel_NAForce.cpp](../../../../tests/nad/unittest/test_Kernel_NAForce.cpp) is empty, so building that target provides no force validation.
 
 ## Typical kernel contract (simplified)
 

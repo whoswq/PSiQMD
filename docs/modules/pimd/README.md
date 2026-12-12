@@ -1,6 +1,6 @@
 # Path integral molecular dynamics (PIMD)
 
-The `psipimd` executable prepares a parallel run and reports its layout. The current release stops before constructing a model or solver.
+The `psipimd` executable prepares a parallel run and reports its layout. For an [opendf input](doc_guide/startup.md#check-an-opendf-input), it preserves the scientific fields and stops before constructing a model or solver.
 
 ## User guides
 
@@ -34,6 +34,6 @@ Keep local review and measurement evidence in [working records](../../README.md#
 
 ## Proposals
 
-See the [PSiQMD module architecture (Chinese)](../../shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) for the four PIMD directories and the [migration plan (Chinese)](../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) for acceptance results and remaining stages.
+See the [PSiQMD module architecture (Chinese)](../../shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) for the four PIMD directories and the [migration plan (Chinese)](../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) for the source comparison, acceptance results and next steps on state, random streams, HDF5 and restart.
 
 Record the proposed input, reference result, tolerance and convergence test with the [acceptance criteria](../../README.md#evidence-and-acceptance). Link the verified cases from the implementation page as they become available.

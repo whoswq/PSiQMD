@@ -6,6 +6,8 @@
 
 Build the nonadiabatic dynamics (NAD) module from the PSiQMD repository root. CMake reports the project name `PSiQMD` and keeps the existing NAD targets, including `PSiNaD_shared` and `psinad`.
 
+Start with a fresh build directory when moving from PSiNaD. The default configuration builds both NAD and `psipimd`. For NAD alone, add `-DPSIPIMD_BUILD=OFF` to the CMake configuration command. Keep `PSINAD_BUILD_SHARED_LIB=ON` for the six NAD programs. See the [PIMD startup guide](../../pimd/doc_guide/startup.md#build-and-install) to build and install `psipimd` separately.
+
 ### 1. Prerequisites
 
 Before proceeding, ensure that the following are installed on your system:
@@ -57,7 +59,7 @@ The `CMakeLists.txt` file offers several options to customize the build process.
     - **compile-time-perf**: CMake enables compilation measurements when it finds the package.
 
 - **Unit Testing**: Disabled by default (`BUILD_TESTS=OFF`).
-    - When enabled, it builds unit tests using `Catch2`.
+    - CTest registers the documentation check, [NAD Catch2 tests](../doc_develop/runbooks/validation.md) when the shared library is built and [PIMD checks](../../pimd/doc_design/runtime.md#failure-handling-and-checks) when `psipimd` is built.
 
 The [example inputs](../../../../tests/nad/example_parm/) run with the C++ executables.
 
@@ -136,11 +138,11 @@ CMake locates MPI through its MPI compiler wrappers. If you use Intel oneAPI, lo
             ```bash
             cmake -DCMAKE_INSTALL_PREFIX=/path/to/install ..
             ```
-        - For compatibility, a fresh configuration also accepts `PSINAD_INSTALL_PREFIX`. An explicit `CMAKE_INSTALL_PREFIX` takes precedence. Use a fresh build directory when moving from a PSiNaD checkout to PSiQMD.
+        - For compatibility, a fresh configuration also accepts `PSINAD_INSTALL_PREFIX`. An explicit `CMAKE_INSTALL_PREFIX` takes precedence.
 
 2. **Verify Installation**:
     - The library files (`libPSiNaD_shared.so` or `PSiNaD_shared.dll` / `libPSiNaD_static.a` or `PSiNaD_static.lib`) will be located in the `lib` directory.
-    - The header files will be located in the `include` directory.
+    - The [NAD install rules](../../../../src/nad/CMakeLists.txt) install libraries and executables only. The NAD headers remain in the source tree and its generated header directory.
     - Executables (`psinad`, `psidyn`, `psisamp`, etc.) will be located in the `bin` directory.
 
 ### 5. Post-Installation

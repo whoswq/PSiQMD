@@ -4,7 +4,7 @@ NAD follows coupled electronic and nuclear motion. Use the [project map](../../.
 
 ## User guides
 
-Start with [installation](doc_guide/installation.md) and [run the first FMO trajectory](../../../README.md). Some examples use earlier commands and parameter names. Use the [fixed-step FMO input](../../../tests/nad/resume_mode/fmo/param_seed.json) for current names.
+Start with [installation](doc_guide/installation.md) and [run the first FMO trajectory](../../../README.md). Choose a [serial or MPI executable](doc_guide/manual.md#basic-usage) and check the [restored MPI behavior](doc_design/overview.md#mpi-and-trajectory-state) before running multiple ranks. Some examples use earlier commands and parameter names. Use the [fixed-step FMO input](../../../tests/nad/resume_mode/fmo/param_seed.json) for current names.
 
 | Task | Read |
 | --- | --- |
