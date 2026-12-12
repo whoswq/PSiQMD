@@ -3,6 +3,7 @@ build
 build*
 .log
 .DS_Store
+.ipynb_checkpoints/
 .pyc
 wrappers/rustpsnd/target
 docs/html
