@@ -289,6 +289,7 @@ file(GLOB_RECURSE CORE_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/include/*.h)
 file(GLOB_RECURSE TOP_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/include/psnd/*.h)
 install(FILES ${CORE_HEADERS} DESTINATION include)
 install(FILES ${TOP_HEADERS} DESTINATION include/psnd)
+install(FILES LICENSE DESTINATION share/licenses/${PROJECT_NAME})
 
 ########################################################################################################################
 ## Build C++ backend

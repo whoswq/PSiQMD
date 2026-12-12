@@ -125,7 +125,7 @@ def build_setup_kwargs():
         "version": f"{MAJOR_VERSION_NUM}.{MINOR_VERSION_NUM}.{BUILD_INFO}",
         "author": "Liu-group  (Xin He et al.)",
         "author_email": "xshinhe@pku.edu.cn",
-        "license": "Python Software Foundation License (BSD-like)",
+        "license": "GPL-3.0-only",
         "packages": [
             "pyPSiNaD",
         ],

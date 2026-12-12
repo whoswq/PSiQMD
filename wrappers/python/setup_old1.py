@@ -117,7 +117,7 @@ def buildKeywordDictionary(major_version_num=MAJOR_VERSION_NUM,
                                                        minor_version_num,
                                                        build_info)
     setupKeywords["author"]            = "Xin He | Liu-group"
-    setupKeywords["license"]           = "Python Software Foundation License (BSD-like)"
+    setupKeywords["license"]           = "GPL-3.0-only"
     setupKeywords["url"]               = "https://github.com/xshinhe/PSND"
     setupKeywords["packages"]          = [
                                           "pypsnd",

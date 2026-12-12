@@ -21,6 +21,6 @@ Browse the [documentation index](docs/README.md) for guides, theory, implementat
 
 ## License
 
-PSiQMD core code is licensed under the [GNU Lesser General Public License, version 3](LICENSE) (`LGPL-3.0-only`). LGPLv3 incorporates the terms of the [GNU General Public License, version 3](COPYING).
+PSiQMD is licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
 
 Existing file and component notices take precedence. Scripts in [scripts](scripts/) and [scripts_old](scripts_old/) that specify GPL version 3 or later retain those terms. [Third-party libraries](thirdpart/) and the [Doxygen theme](docs/doxygen-awesome-css/LICENSE) retain their own licenses.

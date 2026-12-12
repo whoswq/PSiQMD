@@ -15,6 +15,7 @@ file(GLOB STAGING_INPUT_FILES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/MANIFEST.in"
 )
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/setup.py ${PSINAD_PYTHON_STAGING_DIR}/setup.py)
+configure_file("${PROJECT_SOURCE_DIR}/LICENSE" "${PSINAD_PYTHON_STAGING_DIR}/LICENSE" COPYONLY)
 
 ###########################################################
 

@@ -10,15 +10,14 @@
  * @author      Xin He
  * @date        2024-03
  * @version     1.0
- * @copyright   GNU Lesser General Public License (LGPL)
- *
- *              Copyright (c) 2024 Xin He, Liu-Group
+ * @copyright   Copyright (c) 2024 Xin He, Liu-Group
+ *              SPDX-License-Identifier: GPL-3.0-only
  *
  *  This software is a product of academic research conducted by Professor Liu's
  *  Group at the College of Chemistry and Molecular Engineering, Peking University.
  *  All rights are reserved by Peking University.
- *  You should have received a copy of the GNU Lesser General Public License along
- *  with this software. If not, see <https://www.gnu.org/licenses/lgpl-3.0.en.html>
+ *  You should have received a copy of the GNU General Public License along
+ *  with this software. If not, see <https://www.gnu.org/licenses/gpl-3.0.html>
  **********************************************************************************
  *
  *  Due to this limitation, storage is managed manually in current version. Copying
