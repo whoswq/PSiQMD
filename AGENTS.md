@@ -12,3 +12,7 @@ Use the [shared index](docs/shared/README.md) to read only the sections relevant
 - For simulations and analysis, check [restart and parallel execution](docs/shared/scientific-computing.md#restart-and-parallel-execution) and [data and uncertainty](docs/shared/scientific-computing.md#analysis-and-uncertainty). Use the established analysis tools and error method. Report any gap before proposing an alternative.
 
 Update affected contracts and tests with the change. Follow the [documentation policy](docs/README.md#documentation-maintenance) for ownership, acceptance, indexes and working records. Maintain shared rules once in `docs/shared/`. Link new pages from their owning index and run `python3 docs/check_docs.py`.
+
+## When to delegate
+
+Handle routine fixes, documentation and explanations alone. Delegate for independent scientific checks, complex implementation, run analysis or requested review. Seek independent review for changes to MPI, random streams, restart or output semantics. Only when delegating, read the [collaboration guide](docs/shared/agent-collaboration.md) and assign disjoint files. Use one specialist when possible, at most two by default. Subagents never delegate.

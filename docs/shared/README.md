@@ -4,6 +4,7 @@ These rules apply to project-owned code and scientific work in both modules. Cho
 
 | Task | Read first | Check next |
 | --- | --- | --- |
+| Delegate part of a task | [Agent collaboration](agent-collaboration.md) | [File ownership and integration](agent-collaboration.md#file-ownership-and-integration) |
 | Add a model, solver or observable | [Design principles](design-principles.md) | [Reference results and limits](scientific-computing.md#independent-checks) |
 | Reject an input or handle a failed step | [Scientific fail-fast rules](design-principles.md#scientific-failures) | [Error handling](coding-style.md#error-handling) |
 | Change a force or an integrator | [Responsibility boundaries](design-principles.md#responsibility-boundaries) | [Checks by change](scientific-computing.md#checks-by-change) |
