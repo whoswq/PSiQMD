@@ -1,6 +1,6 @@
 # Path integral molecular dynamics (PIMD)
 
-Classical molecular dynamics, ring-polymer propagation, and ensemble sampling.
+Classical molecular dynamics, path-integral propagation, and ensemble sampling.
 
 This module currently describes how to specify and validate proposed methods. It has no published implementation pages or runnable guides yet. Use the [shared standards](../../shared/README.md) for design, coding and scientific checks.
 
@@ -32,6 +32,6 @@ Keep local review and measurement evidence in [working records](../../README.md#
 
 ## Proposals
 
-See the [approved PSiQMD architecture (Chinese)](../../shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) for the target module structure and the [PIMD migration guide (Chinese)](../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) for the proposed `psipimd` startup sequence, MPI layouts, test cases and progress.
+See the [PSiQMD module architecture (Chinese)](../../shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) for the four proposed PIMD directories and the [migration plan (Chinese)](../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) for `psipimd` startup, MPI layouts, test cases and progress.
 
 Record the proposed input, reference result, tolerance and convergence test with the [acceptance criteria](../../README.md#evidence-and-acceptance). Link the verified cases from the implementation page as they become available.

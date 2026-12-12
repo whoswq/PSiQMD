@@ -19,5 +19,5 @@ Open [code examples](code-examples.md) only for the convention under review. For
 
 ## Cross-module proposals
 
-- The [approved PSiQMD architecture (original Chinese Markdown)](doc_proposals/psiqmd-pimd-architecture-approved.markdown) preserves the target directory tree, dependency diagrams and phased roadmap.
-- The [PIMD migration guide and progress record (Chinese)](doc_proposals/psiqmd-pimd-migration-zh.md) maps the source files to their destinations and tracks implementation and verification.
+- The [PSiQMD module architecture (Chinese)](doc_proposals/psiqmd-pimd-architecture-approved.markdown) describes the proposed source tree, module dependencies, entry points and build outputs.
+- The [migration plan and progress record (Chinese)](doc_proposals/psiqmd-pimd-migration-zh.md) covers the planned NAD move, restoration of its earlier MPI behavior and the steps to bring up PIMD independently.

@@ -1,6 +1,6 @@
 # PSiQMD
 
-PSiQMD is a molecular dynamics project organized into two scientific modules. **Nonadiabatic dynamics (NAD)** follows coupled electronic and nuclear motion. **Path integral molecular dynamics (PIMD)** covers ring-polymer and classical molecular dynamics and ensemble sampling.
+PSiQMD is a molecular dynamics project organized into two scientific modules. **Nonadiabatic dynamics (NAD)** follows coupled electronic and nuclear motion. **Path integral molecular dynamics (PIMD)** covers path-integral and classical molecular dynamics and ensemble sampling.
 
 ## Getting started
 
