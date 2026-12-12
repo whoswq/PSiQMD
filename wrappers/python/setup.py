@@ -5,7 +5,6 @@ import functools
 import warnings
 import platform
 import numpy
-from glob import glob
 from setuptools import setup, Extension
 from pybind11.setup_helpers import Pybind11Extension
 from Cython.Build import cythonize
@@ -71,7 +70,7 @@ PSINAD_library_path = r'{os.getenv('PSINAD_LIB_PATH')}'
 if "LD_LIBRARY_PATH" in os.environ:
     os.environ["LD_LIBRARY_PATH"] = f"{{PSINAD_library_path}}:{{os.environ['LD_LIBRARY_PATH']}}"
 else:
-    os.environ["LD_LIBRARY_PATH"] = version.PSINAD_library_path
+    os.environ["LD_LIBRARY_PATH"] = PSINAD_library_path
 
 """)
 
@@ -127,7 +126,6 @@ def build_setup_kwargs():
         "author": "Liu-group  (Xin He et al.)",
         "author_email": "xshinhe@pku.edu.cn",
         "license": "Python Software Foundation License (BSD-like)",
-        "url": "https://github.com/liugroup/PSiNaD",
         "packages": [
             "pyPSiNaD",
         ],
@@ -135,21 +133,17 @@ def build_setup_kwargs():
             "pyPSiNaD": ["libpyPSiNaD_v1.so"],
         },
         "platforms": ["Linux"],
-        "description": "Python wrapper for PSiNaD (Phase Space Integrated Nonadiabatic Dynamics)",
-        "long_description": """
-        PSINAD (Phase Space Integrated Nonadiabatic Dynamics) offers an open-source framework tailored for simulating 
-        nonadiabatic dynamics based quantum phase space and advanced trajectory-based approximations.
-        """,
+        "description": "Python bindings for the nonadiabatic dynamics module of PSiQMD",
         "ext_modules" : [
             Extension(**extension_args),
             Pybind11Extension(
                 "pyPSiNaD.libpyPSiNaD_v2",
-                sorted(glob("pybind11/libpyPSiNaD_v2.cpp")),
+                ["pybind11/libpyPSiNad_v2.cpp"],
                 include_dirs=include_dirs,
                 library_dirs=library_dirs,
                 libraries=libraries,
                 extra_compile_args=['-std=c++17'],
-                extra_link_args=['-lPSiNaD_shared', '-Wl,-rpath,/usr/local/psinad/lib'],
+                runtime_library_dirs=library_dirs,
             ),
             Extension(
                 "pyPSiNaD.ext.examples",

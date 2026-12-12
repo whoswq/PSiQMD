@@ -12,22 +12,20 @@ endif()
 ########################################################################################################################
 ## Program Information
 
-# Define library name & version
+project(PSiQMD VERSION 0.1.1 LANGUAGES C CXX)
+message(STATUS "Configuring ${PROJECT_NAME} ${PROJECT_VERSION}")
+
+# Keep the NAD library targets and wrapper version variables compatible.
 set(PSINAD_LIBRARY_NAME PSiNaD)
-if(NOT PROJECT_NAME)
-    project(${PSINAD_LIBRARY_NAME} LANGUAGES C CXX)
-endif()
-set(PSINAD_MAJOR_VERSION 0)
-set(PSINAD_MINOR_VERSION 1)
-set(PSINAD_BUILD_VERSION 1)
-set(PSINAD_VERSION "${PSINAD_MAJOR_VERSION}.${PSINAD_MINOR_VERSION}.${PSINAD_BUILD_VERSION}"
-     CACHE STRING "This is the version of PSiNaD which will be built." FORCE)
+set(PSINAD_MAJOR_VERSION ${PROJECT_VERSION_MAJOR})
+set(PSINAD_MINOR_VERSION ${PROJECT_VERSION_MINOR})
+set(PSINAD_BUILD_VERSION ${PROJECT_VERSION_PATCH})
+set(PSINAD_VERSION "${PROJECT_VERSION}" CACHE STRING "Version of the NAD library" FORCE)
 mark_as_advanced(PSINAD_VERSION)
 add_definitions(-DPSINAD_LIBRARY_NAME=${PSINAD_LIBRARY_NAME}
                 -DPSINAD_MAJOR_VERSION=${PSINAD_MAJOR_VERSION}
                 -DPSINAD_MINOR_VERSION=${PSINAD_MINOR_VERSION}
                 -DPSINAD_BUILD_VERSION=${PSINAD_BUILD_VERSION})
-message(STATUS "======== Configuring PROGRAM: ${PSINAD_LIBRARY_NAME} ver-${PSINAD_VERSION} ========")
 
 ########################################################################################################################
 ## Configure C++ & Python
@@ -76,19 +74,18 @@ if(NOT CMAKE_CXX_FLAGS_RELEASE)
     set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG" CACHE STRING "Flags for Release build" FORCE)
 endif()
 
-# Set default installation prefix if not provided
-if(NOT DEFINED PSINAD_INSTALL_PREFIX)
-    if(WIN32)
-        set(PSINAD_INSTALL_PREFIX "$ENV{ProgramFiles}/PSiNaD")
-    else()
-        set(PSINAD_INSTALL_PREFIX "/usr/local/psinad")
-    endif()
-endif()
-# Set CMAKE_INSTALL_PREFIX if it has not been initialized by the user
+# Respect an explicit CMAKE_INSTALL_PREFIX and the legacy NAD override.
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-    set(CMAKE_INSTALL_PREFIX ${PSINAD_INSTALL_PREFIX} CACHE PATH "Where to install PSiNaD" FORCE)
+    if(DEFINED PSINAD_INSTALL_PREFIX)
+        set(_default_prefix "${PSINAD_INSTALL_PREFIX}")
+    elseif(WIN32)
+        set(_default_prefix "$ENV{ProgramFiles}/PSiQMD")
+    else()
+        set(_default_prefix "/usr/local/psiqmd")
+    endif()
+    set(CMAKE_INSTALL_PREFIX "${_default_prefix}" CACHE PATH "Where to install PSiQMD" FORCE)
+    unset(_default_prefix)
 endif()
-
 
 ########################################################################################################################
 ## Configure cmake modules & some compile-time packages
@@ -128,10 +125,7 @@ endif()
 
 ########################################################################################################################
 ## Configure git metadata information
-# Collect up information about the version of the PSINAD library we're building
-# and make it available to the code so it can be built into the binaries.
-
-# Processing repository fingerprint
+# Embed the PSiQMD revision in the executables.
 include(repo)
 get_repo_info(GIT_BRANCH GIT_DATE GIT_HASH GIT_STATUS)
 configure_file(

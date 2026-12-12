@@ -8,7 +8,7 @@ import importlib
 from . import version
 from . import inpdata
 
-import pyPSiNad.libpyPSiNad_v1 as lib
+from . import libpyPSiNaD_v1 as lib
 
 # 合并命名空间
 for attr in dir(lib):
@@ -16,8 +16,8 @@ for attr in dir(lib):
     if not attr.startswith('_'):
         setattr(sys.modules[__name__], attr, getattr(lib, attr))
 
-# 删除对 lib 和 libpyPSiNad_v1 的引用
-modules_to_delete = ['pyPSiNad.lib', 'pyPSiNad.libpyPSiNad_v1']
+# 删除对 lib 和 libpyPSiNaD_v1 的引用
+modules_to_delete = [f'{__name__}.lib', lib.__name__]
 for module_name in modules_to_delete:
     if module_name in sys.modules:
         del sys.modules[module_name]

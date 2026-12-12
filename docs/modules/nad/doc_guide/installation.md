@@ -4,7 +4,7 @@
 
 ## Basic Installation
 
-This document provides a comprehensive guide for compiling and installing the PSiNaD library using CMake, covering essential configuration options, build types, and installation procedures.
+Build the nonadiabatic dynamics (NAD) module from the PSiQMD repository root. CMake reports the project name `PSiQMD` and keeps the existing NAD targets, including `PSiNaD_shared` and `psinad`.
 
 ### 1. Prerequisites
 
@@ -103,7 +103,7 @@ The `-j$(nproc)` flag utilizes all available CPU cores for faster compilation.
 ```bash
 make PythonInstall  # optional, after configuring with -DBUILD_PYTHONLIB=ON
 ```
-This will build python wrapper for the libPSiNaD.
+The optional Python bindings retain the `pyPSiNaD` package name.
 
 5. **Run Tests (Optional)**: If unit tests are enabled:
 ```bash
@@ -130,14 +130,13 @@ CMake locates MPI through its MPI compiler wrappers. If you use Intel oneAPI, lo
     make install
     ```
     - **Default Installation Path**:
-        - **Windows**: `%ProgramFiles%\PSINAD`
-        - **Linux/macOS**: `/usr/local/psinad`
+        - **Linux/macOS**: `/usr/local/psiqmd`
     - **Custom Installation Path**: 
         - Set the `CMAKE_INSTALL_PREFIX` option during configuration.
             ```bash
             cmake -DCMAKE_INSTALL_PREFIX=/path/to/install ..
             ```
-        - Alternatively, set the `PSINAD_INSTALL_PREFIX` variable if `CMAKE_INSTALL_PREFIX` is not initialized.
+        - For compatibility, a fresh configuration also accepts `PSINAD_INSTALL_PREFIX`. An explicit `CMAKE_INSTALL_PREFIX` takes precedence. Use a fresh build directory when moving from a PSiNaD checkout to PSiQMD.
 
 2. **Verify Installation**:
     - The library files (`libPSiNaD_shared.so` or `PSiNaD_shared.dll` / `libPSiNaD_static.a` or `PSiNaD_static.lib`) will be located in the `lib` directory.
@@ -151,7 +150,7 @@ CMake locates MPI through its MPI compiler wrappers. If you use Intel oneAPI, lo
     - For Python wrappers, ensure that the Python `site-packages` directory is in your `PYTHONPATH`.
 
 - **Documentation**: 
-    - Refer to the official PSiNaD documentation for detailed information on using the library and its features.
+    - See the [PSiQMD documentation](../../../README.md) for the module guides and development standards.
 
 ### 6. Additional Notes
 
@@ -162,11 +161,6 @@ CMake locates MPI through its MPI compiler wrappers. If you use Intel oneAPI, lo
 - **Dependencies**:  The build system uses `find_package` to locate dependencies.  If dependencies are not found, ensure they are installed and accessible to CMake.
 
 - **Customization**:  Advanced users can modify the `CMakeLists.txt` file to customize the build process further, such as adding new source directories, enabling additional features, or integrating with other tools.
-
-By following this guide, you should be able to successfully compile and install the PSiNaD library with the desired configuration.
-
-## Benchmark Test
-
 
 <div class="section_buttons">
 

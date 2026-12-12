@@ -18,7 +18,7 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/setup.py ${PSINAD_PYTHON_STAGING_DIR}
 
 ###########################################################
 
-set(SUBDIRS pyPSiNaD pybind11 swig ext plugin tests)
+set(SUBDIRS pyPSiNad pybind11 swig ext plugin tests)
 foreach(SUBDIR ${SUBDIRS})
     file(GLOB_RECURSE STAGING_INPUT_FILES1 RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/${SUBDIR}/*README.txt"
@@ -41,7 +41,9 @@ foreach(SUBDIR ${SUBDIRS})
 endforeach(SUBDIR ${SUBDIRS})
 foreach(INIT_FILE ${STAGING_INPUT_FILES})
     set(infile "${CMAKE_CURRENT_SOURCE_DIR}/${INIT_FILE}")
-    set(outfile "${PSINAD_PYTHON_STAGING_DIR}/${INIT_FILE}")
+    # The source directory and the public package differ in case.
+    string(REGEX REPLACE "^pyPSiNad/" "pyPSiNaD/" staged_path "${INIT_FILE}")
+    set(outfile "${PSINAD_PYTHON_STAGING_DIR}/${staged_path}")
     add_custom_command(
         OUTPUT "${outfile}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${infile}" "${outfile}"
@@ -148,7 +150,7 @@ set (STAGING_OUTPUT_FILES ${STAGING_OUTPUT_FILES}
 # add_subdirectory(pybind11)
 # set(CMAKE_CXX_FLAGS "-Os -fopenmp -march=native -fPIC")
 
-add_library(pyPSiNaD_v1 SHARED pybind11/libpyPSiNaD_v1.cpp)
+add_library(pyPSiNaD_v1 SHARED pybind11/libpyPSiNad_v1.cpp)
 if(APPLE)
     set(COMPILE_FLAGS_USED "-Os -march=native -fPIC")
 else()

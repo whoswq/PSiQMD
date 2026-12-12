@@ -2,7 +2,7 @@
 # Process this file with autoconf to produce a configure script.
 
 AC_PREREQ(2.69)
-AC_INIT([BAGEL], 1.2.0, [xshinhe@pku.edu.cn], [], [http://psinad.github.io])
+AC_INIT([PSiQMD], [0.1.1], [xshinhe@pku.edu.cn])
 AM_INIT_AUTOMAKE
 AM_PATH_PYTHON
 AC_CONFIG_SRCDIR([src/cpprun/psinad_mpi.cpp])
@@ -10,7 +10,7 @@ AC_CONFIG_HEADERS([version/version.h])
 # since pyconfig.h sometimes needs to be compiled by the C compiler
 AC_LANG([C])
 
-AC_PREFIX_DEFAULT(["/usr/local/psinad"])
+AC_PREFIX_DEFAULT([/usr/local/psiqmd])
 
 m4_include([m4/acx_mpi.m4])
 

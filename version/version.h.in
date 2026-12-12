@@ -1,8 +1,7 @@
 #pragma once
 
-// #include <string>
-
-#define @PROJECT_NAME@ psnd
+// The legacy NAD alias stays independent of the repository name.
+#define @PSINAD_LIBRARY_NAME@ psnd
 
 constexpr char repo_name[] = "@PROJECT_NAME@";
 constexpr char repo_version[] = "@GIT_BRANCH@-(@GIT_DATE@)-@GIT_HASH@";

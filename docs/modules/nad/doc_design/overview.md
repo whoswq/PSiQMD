@@ -1,6 +1,6 @@
-# PSiNad Overview
+# Nonadiabatic dynamics in PSiQMD
 
-PSiNad is a kernel-tree based framework for nonadiabatic molecular dynamics. Algorithms are implemented as composable Kernels, assembled by Solvers, with Models providing the underlying physics. All runtime data is stored in a central DataSet; configuration comes from Param.
+The NAD module retains the kernel tree from PSiNaD. Solvers assemble kernels to implement an algorithm. Models supply the physical quantities used by the kernels. A `DataSet` holds the runtime data and a `Param` supplies the configuration.
 
 ## Architecture
 
