@@ -1,0 +1,157 @@
+#include "startup.h"
+
+#include <glog/logging.h>
+
+#include <array>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+
+#include "version.h"
+
+namespace psiqmd::pimd {
+namespace {
+namespace fs = std::filesystem;
+
+// WORLD rank zero retains the raw input, paths and logging options. Broadcast only
+// the fields that control group membership, allocation and collective order.
+void broadcast_config(RunConfig& config) {
+    int values[] = {config.ntraj, config.nbead, config.ranks_per_trajectory, config.verbose};
+    MPI_Bcast(values, 4, MPI_INT, 0, MPI_COMM_WORLD);
+    config = {values[0], values[1], values[2], values[3] != 0};
+}
+
+// Five MPI_INT elements per WORLD rank in group, local rank, leader, begin, end order.
+using RankLayout = std::array<int, 5>;
+static_assert(sizeof(RankLayout) == 5 * sizeof(int));
+
+bool prepare_layout(const MpiSession& session, const RunConfig& config, const TrajectoryGroups& groups,
+                    std::vector<RankLayout>& layouts) {
+    RankLayout local;
+    const bool ready = on_each_rank(MPI_COMM_WORLD, "bead partition", [&] {
+        const BeadPartition partition(config.nbead, config.ranks_per_trajectory);
+        const auto [begin, end] = partition.range(groups.bead_rank());
+        local                   = {groups.group(), groups.bead_rank(), groups.is_leader(), begin, end};
+        if (config.verbose && session.rank() == 0) { layouts.resize(session.size()); }
+    });
+    if (ready && config.verbose) {
+        MPI_Gather(local.data(), local.size(), MPI_INT, layouts.data(), local.size(), MPI_INT, 0, MPI_COMM_WORLD);
+    }
+    return ready;
+}
+
+void write_snapshot(const Options& options, const std::string& snapshot) {
+    const fs::path directory(options.directory);
+    if (!fs::create_directories(directory) && !options.overwrite) {
+        throw std::runtime_error("directory " + options.directory + " already exists, use -w to reuse it");
+    }
+    const auto path   = directory / "input.json";
+    const auto status = fs::symlink_status(path);
+    if (fs::exists(status) && !fs::is_regular_file(status)) {
+        throw std::runtime_error("expected a regular file at " + path.string());
+    }
+    std::ofstream output(path, std::ios::binary);
+    output << snapshot;
+    output.close();
+    if (!output) { throw std::runtime_error("cannot write " + path.string()); }
+}
+
+// Own glog on WORLD rank zero until the final output status has been broadcast.
+class StartupLog {
+   public:
+    StartupLog() { google::InitGoogleLogging("psipimd"); }
+    ~StartupLog() { google::ShutdownGoogleLogging(); }
+    StartupLog(const StartupLog&)            = delete;
+    StartupLog& operator=(const StartupLog&) = delete;
+
+    void open(const fs::path& directory) {
+        info_             = directory / "psipimd.INFO";
+        const auto status = fs::symlink_status(info_);
+        if (fs::exists(status) && !fs::is_symlink(status)) {
+            throw std::runtime_error("cannot create log link " + info_.string());
+        }
+        // glog otherwise inherits GLOG_log_link and can replace a file outside -d.
+        FLAGS_log_link.clear();
+        FLAGS_minloglevel               = google::GLOG_INFO;
+        FLAGS_stop_logging_if_full_disk = false;
+        FLAGS_alsologtostderr           = false;
+        FLAGS_logtostderr               = false;
+        FLAGS_logtostdout               = false;
+        FLAGS_logbufsecs                = 0;
+        FLAGS_timestamp_in_logfile_name = true;
+        google::SetLogDestination(google::GLOG_INFO, (directory / "").string().c_str());
+        google::SetLogFilenameExtension(".log");
+        google::SetStderrLogging(google::GLOG_INFO);
+    }
+
+    void flush() const {
+        // glog does not propagate file or symlink creation failures through LOG().
+        google::FlushLogFiles(google::GLOG_INFO);
+        const auto bytes = google::base::GetLogger(google::GLOG_INFO)->LogSize();
+        if (!bytes || !fs::is_symlink(info_) || fs::file_size(info_) != bytes) {
+            throw std::runtime_error("cannot write startup log " + info_.string());
+        }
+    }
+
+   private:
+    fs::path info_;
+};
+
+void log_layout(const MpiSession& session, const std::string& mode, const RunConfig& config,
+                const TrajectoryGroups& groups, const std::vector<RankLayout>& layouts) {
+    LOG(INFO) << "PSiQMD - Path Integral Molecular Dynamics";
+    LOG(INFO) << "Executable                psipimd";
+    LOG(INFO) << "Version                   " << repo_version;
+    LOG(INFO) << "Parallel mode             " << mode;
+    LOG(INFO) << "MPI processes             " << session.size();
+    LOG(INFO) << "Trajectory groups         " << groups.groups();
+    LOG(INFO) << "Ranks per trajectory      " << config.ranks_per_trajectory;
+    LOG(INFO) << "Number of trajectories    " << config.ntraj;
+    LOG(INFO) << "Number of beads           " << config.nbead;
+    LOG(INFO) << "Trajectory batches        " << groups.batches();
+    for (std::size_t rank = 0; rank < layouts.size(); ++rank) {
+        const auto& [group, bead_rank, leader, begin, end] = layouts[rank];
+        LOG(INFO) << "World rank " << rank << " group " << group << " bead rank " << bead_rank << " leader "
+                  << (leader ? "yes" : "no") << " beads [" << begin << ", " << end << ")";
+    }
+}
+}  // namespace
+
+bool initialize(const MpiSession& session, const Options& options, std::chrono::steady_clock::time_point start) {
+    RunConfig   config;
+    std::string snapshot;
+    std::string mode;
+    if (!on_root(MPI_COMM_WORLD, "input", [&] { config = read_input(options, session.size(), snapshot, mode); })) {
+        return false;
+    }
+    broadcast_config(config);
+
+    const TrajectoryGroups  groups(session, config.ranks_per_trajectory, config.ntraj);
+    std::vector<RankLayout> layouts;  // [WORLD size] on the verbose root, empty otherwise
+    if (!prepare_layout(session, config, groups, layouts)) { return false; }
+    if (!on_root(MPI_COMM_WORLD, "snapshot", [&] { write_snapshot(options, snapshot); })) { return false; }
+
+    std::optional<StartupLog> log;
+    const bool                ready = on_root(MPI_COMM_WORLD, "log initialization", [&] {
+        log.emplace();
+        log->open(options.directory);
+        log_layout(session, mode, config, groups, layouts);
+        if (options.timing) {
+            const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+            LOG(INFO) << "Initialization time       " << elapsed.count() << " s";
+        }
+        log->flush();
+    });
+    if (!ready) { return false; }
+    return on_root(MPI_COMM_WORLD, "log completion", [&] {
+        // Announce success on the terminal only after verifying the final file write.
+        constexpr char message[] = "Runtime initialization completed.\nPIMD solver integration pending.";
+        google::SetStderrLogging(google::GLOG_ERROR);
+        LOG(INFO) << message;
+        log->flush();
+        std::fprintf(stderr, "%s\n", message);
+    });
+}
+
+}  // namespace psiqmd::pimd

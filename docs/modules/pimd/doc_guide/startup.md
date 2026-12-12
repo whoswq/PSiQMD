@@ -1,0 +1,66 @@
+# Start psipimd and inspect a parallel layout
+
+Use `psipimd` to check an input and see which MPI ranks would own each trajectory and bead. A successful run writes an input snapshot and a startup log, releases MPI resources and exits. It evaluates no forces and produces no trajectories, HDF5 files or restart data.
+
+## Build and install
+
+Use CMake 3.22 or newer for the bundled glog, a C++17 compiler, Python 3 and an MPI installation with its matching launcher. Run these commands from the repository root. The `pimd` install component works with just the `psipimd` target built.
+
+```sh
+git submodule update --init --recursive
+cmake -S . -B build -DBUILD_TESTS=ON
+cmake --build build --target psipimd --parallel 4
+cmake --install build --prefix "$PWD/build/stage" --component pimd
+exe="$PWD/build/stage/bin/psipimd"
+"$exe" --version
+"$exe" --help
+```
+
+The build-tree executable is `build/psipimd`. To configure a separate PIMD-only tree, add `-DPSINAD_BUILD_CXX_BACKENDS=OFF -DPSINAD_BUILD_SHARED_LIB=OFF` with the default static NAD library option left off. Set `-DPSIPIMD_BUILD=OFF` to omit PIMD from an NAD build.
+
+## Try an input
+
+Keep the absolute path in `exe` and change to a fresh directory. The default input is `param.json` and the default output directory is `default`. Relative paths resolve from the working directory.
+
+```sh
+work=$(mktemp -d) && cd "$work" || exit 1
+printf '{}\n' > param.json
+"$exe"
+cat default/psipimd.INFO
+mpiexec -n 4 "$exe" -d calc -verbose
+```
+
+The empty object requests one trajectory with one bead. The first run selects `no_para`. The second selects `calc_para`, with bead interval `[0, 1)` on rank 0 and `[1, 1)` on the other three ranks.
+
+For two concurrent trajectory groups, allocate two ranks per trajectory and request three trajectories.
+
+```sh
+printf '%s\n' '{"solver_parm":{"ntraj":3,"nbead":7,"ranks_per_trajectory":2}}' > hybrid.json
+mpiexec -n 4 "$exe" -p hybrid.json -d hybrid -para_flag=hybrid_para -verbose -timing
+cmp hybrid.json hybrid/input.json
+cat hybrid/psipimd.INFO
+```
+
+Expect two batches. Ranks 0 and 1 own trajectory 0 in the first batch and trajectory 2 in the second. Ranks 2 and 3 own trajectory 1 and then wait for the other group. Each pair splits the beads into `[0, 4)` and `[4, 7)`. The first rank of each pair is its leader. The log reports planned counts. No batch runs during startup.
+
+## Choose a layout
+
+The input must be a JSON object. Inside the optional `solver_parm` object, `ntraj` and `nbead` default to 1. All three counts must be positive integers in the MPI `int` range. Each group needs a trajectory in the first batch, so `ntraj` must be at least the group count. Fewer beads than ranks within a group are allowed.
+
+| Mode selected by `-para_flag` | Ranks per trajectory | Number of groups for W ranks |
+| --- | --- | --- |
+| `no_para` | 1 | 1, requires W = 1 |
+| `traj_para` | 1 | W |
+| `calc_para` | W | 1 |
+| `hybrid_para` | R, given by `solver_parm.ranks_per_trajectory` | W / R, requires R to divide W |
+
+Supply `ranks_per_trajectory` only in hybrid mode. The program chooses the single-process or multi-process default only when `-para_flag` is absent. An explicit `no_para` with several ranks is an error.
+
+## Read the output
+
+- `-p` selects the input file. `input.json` preserves the original bytes, including any model, solver and nested fields. The effective defaults appear in the log.
+- `-d` selects the output directory. An existing directory requires `-w`. Reuse updates the snapshot and points `psipimd.INFO` to a new timestamped log ending in `.<pid>.log`. Keep separate directories for independent runs.
+- `-verbose` adds each WORLD rank, group, group-local rank, leader status and half-open bead interval. `-timing` reports elapsed startup time on rank zero in seconds.
+- `--version` and `--help` need no input. Scientific output, restart and seed options (`-s`, `-r`, `-read_seed`) are unavailable.
+
+Check for a zero exit status and `Runtime initialization completed.` in the current log. On failure, read the diagnostic for the stage, rank and offending field or path. An output error can leave files behind. Use a fresh directory after correcting the cause. See the [runtime contract](../doc_design/runtime.md) for synchronization and tests.

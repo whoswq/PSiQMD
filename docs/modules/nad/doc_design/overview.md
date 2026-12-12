@@ -4,17 +4,17 @@ The NAD module retains the kernel tree from PSiNaD. Solvers assemble kernels to 
 
 ## Architecture
 
-- Kernel ([Kernel.h](../../../../src/core/include/psnd/Kernel.h))
+- Kernel ([Kernel.h](../../../../src/nad/core/include/psnd/Kernel.h))
   - Non-virtual entry points: `initializeKernel(stat)`, `executeKernel(stat)`, `finalizeKernel(stat)`
   - Virtual hooks: `*_impl(stat)`; the entry points call the corresponding hook and then (if enabled) call child kernels in order
   - Supports a tree of child kernels (composition over inheritance)
-- DataSet ([DataSet.h](../../../../src/core/include/psnd/DataSet.h))
+- DataSet ([DataSet.h](../../../../src/nad/core/include/psnd/DataSet.h))
   - Tree-structured container of tensors; variables defined via `DS->def(DATA::...)` returning `span<T>` views
-- Param ([Param.h](../../../../src/core/include/psnd/Param.h))
+- Param ([Param.h](../../../../src/nad/core/include/psnd/Param.h))
   - Parameter store (JSON today), load from file or string
-- Status ([Status.h](../../../../src/core/include/psnd/Status.h))
+- Status ([Status.h](../../../../src/nad/core/include/psnd/Status.h))
   - Execution flags and counters (first_step, frozen, istep, icalc, etc.)
-- Dimensions ([vars_list.h](../../../../src/core/include/psnd/vars_list.h) + `src/core/src/vars_list.cpp`)
+- Dimensions ([vars_list.h](../../../../src/nad/core/include/psnd/vars_list.h) + `src/nad/core/src/vars_list.cpp`)
   - Global sizes `Dimension::M/P/N/F` and derived sizes (FF, NFF, ...)
   - `Kernel_Read_Dimensions` reads sizes from Param and calls `Dimension::static_build_shapes()`
 
@@ -28,6 +28,14 @@ The NAD module retains the kernel tree from PSiNaD. Solvers assemble kernels to 
    - Each entry calls its `*_impl` then, if enabled, recurses to children
 
 Note: Many kernels perform a one-off compute in `initializeKernel_impl` (sometimes calling `executeKernel(stat)` once).
+
+## MPI and trajectory state
+
+The six [NAD programs](../../../../src/nad/CMakeLists.txt) use the trajectory and sampling behavior from `6dd5a32`. In [psinad_mpi](../../../../src/nad/cpprun/psinad_mpi.cpp), each process handles its own [directory setup](../../../../src/nad/cpprun/defined_gflags.cpp) and writes the same snapshot path before constructing the MPI guard. A failure at this stage can leave partial files and other processes waiting. Use a fresh, pre-created directory and `-w` for the [MPI smoke check](../doc_develop/runbooks/validation.md#kernel-and-mpi-checks).
+
+The [guard](../../../../src/nad/cpprun/mpi_guard.cpp) gives every rank the integer quotient of trajectory count divided by WORLD size and assigns the entire remainder to the last rank. Its single-record reduction sums over WORLD and divides by the process count. This can give incorrect sums or averages when work is uneven. Idle ranks can lack record buffers. The [random kernel](../../../../src/nad/kernels/src/Kernel_Random.cpp) seeds a process-local stream during dataset binding. Processes given the same seed can repeat initial samples. The trajectory loop reuses `Status`, so flags such as `frozen` can persist across trajectories. Changing the process count can change initial samples and output.
+
+The [sampling assembly](../../../../src/nad/solvers/src/Sampling_Kernel.cpp) and [electronic observables](../../../../src/nad/kernels/src/Kernel_Elec_Functions.cpp) use the same historical initialization order. The validation of fixed-step serial FMO restart applies only to the documented input. It does not establish serial and MPI equivalence or independent random streams.
 
 ## Representation & transforms
 

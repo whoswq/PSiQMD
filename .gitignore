@@ -15,9 +15,9 @@ _scripts
 # don't include scripts/examples in repository!!!
 examples 
 # thirdpart
-tests/solver_compare_universal/runs/
-tests/resume_mode/*/runs/
-tests/resume_mode/sharc_molcas_h2s/MOLCAS.resources
+tests/nad/solver_compare_universal/runs/
+tests/nad/resume_mode/*/runs/
+tests/nad/resume_mode/sharc_molcas_h2s/MOLCAS.resources
 tools
 AGENTS.md
 !/AGENTS.md

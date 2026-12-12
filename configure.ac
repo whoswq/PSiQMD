@@ -5,7 +5,7 @@ AC_PREREQ(2.69)
 AC_INIT([PSiQMD], [0.1.1], [xshinhe@pku.edu.cn])
 AM_INIT_AUTOMAKE
 AM_PATH_PYTHON
-AC_CONFIG_SRCDIR([src/cpprun/psinad_mpi.cpp])
+AC_CONFIG_SRCDIR([src/nad/cpprun/psinad_mpi.cpp])
 AC_CONFIG_HEADERS([version/version.h])
 # since pyconfig.h sometimes needs to be compiled by the C compiler
 AC_LANG([C])
@@ -120,10 +120,10 @@ if test "x${with_mpi}" != xno; then
 fi
 
 AC_CONFIG_FILES([Makefile
-                 src/Makefile
-                 src/core/src/Makefile
-                 src/kernels/src/Makefile
-                 src/models/src/Makefile
-                 src/solvers/src/Makefile
-                 src/cpprun/Makefile])
+                 src/nad/Makefile
+                 src/nad/core/src/Makefile
+                 src/nad/kernels/src/Makefile
+                 src/nad/models/src/Makefile
+                 src/nad/solvers/src/Makefile
+                 src/nad/cpprun/Makefile])
 AC_OUTPUT

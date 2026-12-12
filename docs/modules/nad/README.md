@@ -4,7 +4,7 @@ NAD follows coupled electronic and nuclear motion. Use the [project map](../../.
 
 ## User guides
 
-Start with [installation](doc_guide/installation.md) and [run the first FMO trajectory](../../../README.md). Some examples use earlier commands and parameter names. Use the [fixed-step FMO input](../../../tests/resume_mode/fmo/param_seed.json) for current names.
+Start with [installation](doc_guide/installation.md) and [run the first FMO trajectory](../../../README.md). Some examples use earlier commands and parameter names. Use the [fixed-step FMO input](../../../tests/nad/resume_mode/fmo/param_seed.json) for current names.
 
 | Task | Read |
 | --- | --- |
@@ -19,11 +19,11 @@ The [architecture overview](doc_design/overview.md) follows a calculation throug
 
 ### Models
 
-Check the [model interface](../../../src/core/include/psnd/Model.h) and [factory](../../../src/models/src/ModelFactory.cpp) for the data and input names the executable accepts. The [Python extension example](doc_design/model/dev_models.md) illustrates how a kernel supplies model data.
+Check the [model interface](../../../src/nad/core/include/psnd/Model.h) and [factory](../../../src/nad/models/src/ModelFactory.cpp) for the data and input names the executable accepts. The [Python extension example](doc_design/model/dev_models.md) illustrates how a kernel supplies model data.
 
 ### Solvers
 
-The [solver guide](doc_design/solvers/dev_solvers.md) identifies the factory, fixed-step propagation sequence and trajectory test. Check [initial sampling](../../../src/solvers/src/Sampling_Kernel.cpp) as well as [propagation](../../../src/solvers/src/NAD_Kernel.cpp) when changing a force or electronic state update.
+The [solver guide](doc_design/solvers/dev_solvers.md) identifies the factory, fixed-step propagation sequence and trajectory test. Check [initial sampling](../../../src/nad/solvers/src/Sampling_Kernel.cpp) as well as [propagation](../../../src/nad/solvers/src/NAD_Kernel.cpp) when changing a force or electronic state update.
 
 ## Theory
 
@@ -32,8 +32,8 @@ Use the [shared notation](../../shared/symbols.md) for electronic states, basis 
 ## Development procedures
 
 - [NAD validation](doc_develop/runbooks/validation.md) covers targeted kernel and MPI tests, the FMO restart comparison, new physics and kernel timing.
-- [Parameter loading](doc_develop/dev_basic.md) and the [developer guide](doc_develop/development.md) sketch the core types. Check the [kernel implementation](../../../src/core/src/Kernel.cpp) for the current hooks.
-- For C++ API comments use the [Doxygen template](../../../src/core/include/psnd/doxygen_template.h) and [shared comment rules](../../shared/coding-style.md#comments). Keep local review and measurement evidence in [working records](../../README.md#working-records).
+- [Parameter loading](doc_develop/dev_basic.md) and the [developer guide](doc_develop/development.md) sketch the core types. Check the [kernel implementation](../../../src/nad/core/src/Kernel.cpp) for the current hooks.
+- For C++ API comments use the [Doxygen template](../../../src/nad/core/include/psnd/doxygen_template.h) and [shared comment rules](../../shared/coding-style.md#comments). Keep local review and measurement evidence in [working records](../../README.md#working-records).
 
 ## Technical notes
 

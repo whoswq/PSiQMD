@@ -173,7 +173,7 @@ target_link_libraries(
 ### Run python setup.py indirectly, so we can set environment variables ###
 ###########################################################################
 
-SET(WRAPPER_BASE_SUBDIRS src/core src/kernels src/models src/solvers)
+SET(WRAPPER_BASE_SUBDIRS src/nad/core src/nad/kernels src/nad/models src/nad/solvers)
 SET(WRAPPER_INCLUDE_DIRS)
 FOREACH(subdir ${WRAPPER_BASE_SUBDIRS})
     SET(WRAPPER_INCLUDE_DIRS ${WRAPPER_INCLUDE_DIRS}

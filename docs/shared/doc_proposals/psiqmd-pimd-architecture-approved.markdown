@@ -1,6 +1,6 @@
 # PSiQMD 模块与目录架构
 
-**修订于 2026-12-12，尚未实施。** 本文规定各模块的目录、依赖和构建产物。具体的源码对照、迁移顺序和验收方法见[迁移方案](psiqmd-pimd-migration-zh.md)。当前仓库的实际路径见[项目地图](../../../PSiQMD.md)。
+**2026-12-12 已实施目录调整、NAD MPI 恢复与 PIMD 启动。** 本文规定各模块的目录、依赖和构建产物。具体的源码对照、迁移顺序和验收方法见[迁移方案](psiqmd-pimd-migration-zh.md)。当前仓库的实际路径见[项目地图](../../../PSiQMD.md)。
 
 ## 一、模块边界
 
@@ -70,9 +70,9 @@ PSiQMD/
 
 ### NAD 保留现有结构
 
-现有 `src/` 的内容整体下移一级。例如，`src/models/src/ModelFactory.cpp` 将成为 `src/nad/models/src/ModelFactory.cpp`，`src/cpprun/psinad_mpi.cpp` 将成为 `src/nad/cpprun/psinad_mpi.cpp`。保留现有目录名、文件名、头文件层次和 `PROJECT_NS`。入口使用的辅助文件也随整个 `cpprun/` 目录一起移动。
+原有 NAD 源码已整体下移一级。例如，模型工厂位于 [ModelFactory.cpp](../../../src/nad/models/src/ModelFactory.cpp)，MPI 入口之一位于 [psinad_mpi.cpp](../../../src/nad/cpprun/psinad_mpi.cpp)。保留现有目录名、文件名、头文件层次和 `PROJECT_NS`。入口使用的辅助文件也随整个 `cpprun/` 目录一起移动。
 
-完成搬移后，撤销本分支首个提交 `4ed0fb9` 引入的 NAD MPI 改动及相关适配，恢复分支创建时（`6dd5a32`）的实现。恢复范围见[迁移方案](psiqmd-pimd-migration-zh.md)第三节。即使恢复后 NAD 单元测试失败，也不为通过测试重新引入这些改动。
+搬移后已撤销原分支首个提交 `4ed0fb9` 引入的 NAD MPI 改动及相关适配，恢复分支创建时（`6dd5a32`）的实现。恢复范围见[迁移方案](psiqmd-pimd-migration-zh.md)第三节。即使恢复后 NAD 单元测试失败，也不为通过测试重新引入这些改动。
 
 ### PIMD 只确定四个一级目录
 
@@ -91,7 +91,7 @@ PIMD 的 `solver/` 和 `model/` 用单数。NAD 沿用原来的 `solvers/` 和 `
 
 ## 三、程序入口与构建产物
 
-每个模块维护自己的 `main()`。迁移完成后，不再保留顶层 `src/cpprun/`。CMake 沿用 C++17，按各模块的入口路径注册程序，将所有可执行文件输出到构建目录根部。
+每个模块维护自己的 `main()`。当前不再保留顶层 `src/cpprun/`。CMake 沿用 C++17，按各模块的入口路径注册程序，将所有可执行文件输出到构建目录根部。
 
 | 入口所在目录 | 使用 `cmake -S . -B build` 时的可执行文件 |
 | --- | --- |
@@ -110,7 +110,7 @@ PIMD 的 `solver/` 和 `model/` 用单数。NAD 沿用原来的 `solvers/` 和 `
 
 NAD 的工作限于整体搬移、恢复分支创建时的 MPI 行为，以及必要的构建和路径调整。PIMD 的并行方案独立保留。首个程序 `psipimd` 只准备运行环境、写入参数快照和日志，随后退出。此时还不调用模型或求解器。
 
-同一个 `psipimd` 入口支持串行（`no_para`）、轨迹并行（`traj_para`）、单条轨迹内并行（`calc_para`）和混合并行（`hybrid_para`）。四种布局都由 PIMD 自行管理通信域、轨迹分组和珠子分片。
+同一个 `psipimd` 入口支持串行（`no_para`）、轨迹并行（`traj_para`）、单条轨迹内并行（`calc_para`）和混合并行（`hybrid_para`）。四种布局都由 PIMD 自行管理通信域、轨迹分组和珠子分片。已验证的用法见[启动指南](../../modules/pimd/doc_guide/startup.md)，实现边界见[运行时设计](../../modules/pimd/doc_design/runtime.md)。
 
 ```mermaid
 flowchart TD

@@ -1,2 +1,2 @@
-SUBDIRS = src
+SUBDIRS = src/nad
 ACLOCAL_AMFLAGS = -I m4

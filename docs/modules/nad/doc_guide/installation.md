@@ -11,7 +11,7 @@ Build the nonadiabatic dynamics (NAD) module from the PSiQMD repository root. CM
 Before proceeding, ensure that the following are installed on your system:
 
 - **Unix-like OS**. (Win platform is not supported now)
-- **CMake**: Version **3.17** or higher.
+- **CMake**: Version **3.22** or higher for the bundled glog.
 - **C++ Compiler** with C++17 support.
     - **GCC** (Linux/macOS)
     - **Clang** (Linux/mOS)
@@ -59,7 +59,7 @@ The `CMakeLists.txt` file offers several options to customize the build process.
 - **Unit Testing**: Disabled by default (`BUILD_TESTS=OFF`).
     - When enabled, it builds unit tests using `Catch2`.
 
-The [example inputs](../../../../tests/example_parm/) run with the C++ executables.
+The [example inputs](../../../../tests/nad/example_parm/) run with the C++ executables.
 
 
 ### 3. Compilation Instructions

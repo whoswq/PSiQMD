@@ -1,12 +1,14 @@
 # Path integral molecular dynamics (PIMD)
 
-Classical molecular dynamics, path-integral propagation, and ensemble sampling.
+The `psipimd` executable prepares a parallel run and reports its layout. The current release stops before constructing a model or solver.
 
-This module currently describes how to specify and validate proposed methods. It has no published implementation pages or runnable guides yet. Use the [shared standards](../../shared/README.md) for design, coding and scientific checks.
+## User guides
+
+Follow the [startup guide](doc_guide/startup.md) to build and install `psipimd`, run a minimal input, and inspect the snapshot and log.
 
 ## Implementation
 
-Link each verified method here and add its source and test entry points to the [project map](../../../PSiQMD.md). Follow the [documentation policy](../../README.md#documentation-maintenance) for page locations and acceptance.
+The [runtime contract](doc_design/runtime.md) describes input validation, MPI ownership, trajectory batches, bead partitions and failure handling. See the [project map](../../../PSiQMD.md) for source and test entry points and the [shared standards](../../shared/README.md) for scientific checks.
 
 ### Models
 
@@ -32,6 +34,6 @@ Keep local review and measurement evidence in [working records](../../README.md#
 
 ## Proposals
 
-See the [PSiQMD module architecture (Chinese)](../../shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) for the four proposed PIMD directories and the [migration plan (Chinese)](../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) for `psipimd` startup, MPI layouts, test cases and progress.
+See the [PSiQMD module architecture (Chinese)](../../shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) for the four PIMD directories and the [migration plan (Chinese)](../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) for acceptance results and remaining stages.
 
 Record the proposed input, reference result, tolerance and convergence test with the [acceptance criteria](../../README.md#evidence-and-acceptance). Link the verified cases from the implementation page as they become available.

@@ -19,7 +19,7 @@
   cmake --build build2 --target psinad -j4
 
   # S0 ANALYTICAL: IBr 3-state, 2 fs BO, eig 稳定在 -0.067/0.026/0.097 Ha
-  cd tests/example_parm/SHARC/S0_analytical
+  cd tests/nad/example_parm/SHARC/S0_analytical
   SHARC=/home/lhc/sharc4 /home/lhc/PSiNad/build2/psinad -p input.json
 
   # S0 LVC: SO2 13-state (4 singlets + 3 triplets * 3), 50 fs BO, FC 几何,
@@ -95,9 +95,9 @@
 
 **改动：**
 
-- `src/models/src/Model_SHARC_Interface.cpp` 去掉 `py::cpp_function` monkey patch；setup_interface_calls 改为手动递增。
-- `tests/example_parm/SHARC/S1_mndo/{input.json, QM.in, MNDO.template, MNDO.resources}`.
-- [BAGEL 接口说明](../../../../../tests/example_parm/SHARC/S1_bagel/README.md) 留一个"为啥不行"的说明。
+- `src/nad/models/src/Model_SHARC_Interface.cpp` 去掉 `py::cpp_function` monkey patch；setup_interface_calls 改为手动递增。
+- `tests/nad/example_parm/SHARC/S1_mndo/{input.json, QM.in, MNDO.template, MNDO.resources}`.
+- [BAGEL 接口说明](../../../../../tests/nad/example_parm/SHARC/S1_bagel/README.md) 留一个"为啥不行"的说明。
 
 **决策/理由：**
 
@@ -107,8 +107,8 @@
 
 **相关：**
 
-- `src/models/src/Model_SHARC_Interface.cpp` initializeKernel_impl（`py::cpp_function` 块删除）
-- `tests/example_parm/SHARC/S1_mndo/` 四件套
+- `src/nad/models/src/Model_SHARC_Interface.cpp` initializeKernel_impl（`py::cpp_function` 块删除）
+- `tests/nad/example_parm/SHARC/S1_mndo/` 四件套
 - [SHARC 接口方案](../../doc_proposals/model/sharc_interface_plan.md) § 4
 - memory: 无新增（#14 `feedback_no_silent_catch.md` 的设计哲学继承到这里）
 
@@ -126,7 +126,7 @@
 
 **动作：**
 
-1. 新建 `tests/example_parm/SHARC/S2_lvc_soc/`，复用 `S0_lvc` 的 `LVC.template / LVC.resources / V0.txt`，写新 QM.in（`## Requests: h, soc, grad, nacdr`）+ input.json（`representation_flag / inp_repr_flag / ele_repr_flag / nuc_repr_flag` 全 `General_soc`，`naforce: BO`）。
+1. 新建 `tests/nad/example_parm/SHARC/S2_lvc_soc/`，复用 `S0_lvc` 的 `LVC.template / LVC.resources / V0.txt`，写新 QM.in（`## Requests: h, soc, grad, nacdr`）+ input.json（`representation_flag / inp_repr_flag / ele_repr_flag / nuc_repr_flag` 全 `General_soc`，`naforce: BO`）。
 2. 确认 `Kernel_NAForce.cpp:114-148` —— General_soc + BO 合法，等价于"在 SO-耦合的 adiabatic 本征态上跑 BO"：`rho_Q1 = Tc |occ><occ| Tc^†` 被送到 `f[j] = Re[Tr(rho_Q1 · dEc_j)]`。
 3. **第一次跑（FC 几何）**：Etot 完全 constant。调查发现 FC 点 Q=0 → LVC kappa·Q = 0 → grad = 0 → 原子不动。**正常但无法验证**。于是把 S 沿 z 方向位移 +0.1 Bohr 生成有限梯度。
 4. **第二次跑（位移后）**：Etot 仍然 constant（1.89426e-3 Eh 一直不变），eig 跨 50 fs 也完全不变。原子被判定"不动"。
@@ -158,9 +158,9 @@
 
 **相关：**
 
-- `src/models/include/psnd/Model_SHARC_Interface.h` 新增 `dVc` 成员声明
-- `src/models/src/Model_SHARC_Interface.cpp` `setInputDataSet_impl` + executeKernel General_soc 分支大改
-- `tests/example_parm/SHARC/S2_lvc_soc/{input.json, QM.in, LVC.template, LVC.resources, V0.txt}`
+- `src/nad/models/include/psnd/Model_SHARC_Interface.h` 新增 `dVc` 成员声明
+- `src/nad/models/src/Model_SHARC_Interface.cpp` `setInputDataSet_impl` + executeKernel General_soc 分支大改
+- `tests/nad/example_parm/SHARC/S2_lvc_soc/{input.json, QM.in, LVC.template, LVC.resources, V0.txt}`
 - [SHARC 接口方案](../../doc_proposals/model/sharc_interface_plan.md) § 6（S2 计划原文）
 - memory: 新增 `feedback_general_soc_model_contract.md`
 
@@ -200,8 +200,8 @@
 - 永远绑定 Vc/Ec/Tc/dEc 换 has_soc timing 简化 —— tradeoff 是 ~KB 内存；代码干净
 
 **相关：**
-- `src/models/src/Model_SHARC_Interface.cpp` {setInputParam, setInputDataSet, initializeKernel}
-- `tests/example_parm/SHARC/S0_{analytical,lvc}/{input.json, QM.in}`
+- `src/nad/models/src/Model_SHARC_Interface.cpp` {setInputParam, setInputDataSet, initializeKernel}
+- `tests/nad/example_parm/SHARC/S0_{analytical,lvc}/{input.json, QM.in}`
 - memory: （无新增，沿用 `feedback_no_silent_catch.md` 的设计哲学）
 
 **回溯提示：**
@@ -246,7 +246,7 @@
 - feature-conditional unpack（`if (have_nacdr) ...`）不是静默隐藏错误，而是**响应配置**。两者要区分：配置驱动的选择 vs. 吞掉异常。
 
 **相关：**
-- `src/models/src/Model_SHARC_Interface.cpp` executeKernel_impl
+- `src/nad/models/src/Model_SHARC_Interface.cpp` executeKernel_impl
 - memory: `feedback_no_silent_catch.md`
 
 **回溯提示：**
@@ -270,7 +270,7 @@
 **起点：** S0 ANALYTICAL 通过，按计划 § 3.1 做第二个 FAST 后端（LVC）的通路验证。
 
 **动作：**
-1. 复制 sharc4 shipped example：`sharc4/examples/SHARC_LVC/{LVC.template, LVC.resources, V0.txt}` → `tests/example_parm/SHARC/S0_lvc/`
+1. 复制 sharc4 shipped example：`sharc4/examples/SHARC_LVC/{LVC.template, LVC.resources, V0.txt}` → `tests/nad/example_parm/SHARC/S0_lvc/`
 2. 写 `QM.in`：
    - 3 原子（SO2），坐标取自 V0.txt 的 reference geometry（FC 点）
    - `unit bohr`
@@ -302,7 +302,7 @@
 - 三态简并（无 SOC）当作正确性自检：如果出现 Ms 分裂，说明 SOC 部分无意中漏了。
 
 **相关：**
-- `tests/example_parm/SHARC/S0_lvc/` 五件套
+- `tests/nad/example_parm/SHARC/S0_lvc/` 五件套
 - [SHARC 接口方案](../../doc_proposals/model/sharc_interface_plan.md) § 3.1
 
 **回溯提示：**
@@ -319,7 +319,7 @@
 
 **失败现象：** x[t=0] 正确，x[t=0.1] 变 NaN / Inf，全部原子飞走。
 
-**根因：** `src/kernels/src/Kernel_Update_x.cpp:25-34` 在它自己的 `setInputDataSet_impl` 里就读 `mass` 并预计算 `minv = 1/mass`。mass 零 → minv = inf → 第一步 `x += p * minv * dt` 爆炸。
+**根因：** `src/nad/kernels/src/Kernel_Update_x.cpp:25-34` 在它自己的 `setInputDataSet_impl` 里就读 `mass` 并预计算 `minv = 1/mass`。mass 零 → minv = inf → 第一步 `x += p * minv * dt` 爆炸。
 
 **第二次（成功）：** 按**数据依赖**切分，不是按文件顺序：
 
@@ -354,7 +354,7 @@
 - RHS `rep.eig{M}<mi>` → 读 `model.rep.eig`，同下标，trivial copy
 - `<mi>`：m 对应 P 维（swarm），i 对应 F 维（state）；eig shape = PF
 
-**回溯提示：** 想记其他量用同样套路，先在 `src/core/src/vars_list.cpp` 找注册名，冒号变点号。
+**回溯提示：** 想记其他量用同样套路，先在 `src/nad/core/src/vars_list.cpp` 找注册名，冒号变点号。
 
 ---
 
@@ -366,7 +366,7 @@
 
 **判断：** sharc4 自带的那份 QM.in 看起来只是"结构模板"、不是"可跑"的初始构型。
 
-**改动：** `tests/example_parm/SHARC/S0_analytical/QM.in` 中 `Br -4.66600 Bohr`（= `-r1`），让 `xbr - xi = -r1 → Morse 位移 = 0 → state 0 在势阱最低点`。
+**改动：** `tests/nad/example_parm/SHARC/S0_analytical/QM.in` 中 `Br -4.66600 Bohr`（= `-r1`），让 `xbr - xi = -r1 → Morse 位移 = 0 → state 0 在势阱最低点`。
 
 **验证：** eig 稳定在 -0.067 / 0.0260 / 0.0969 Ha，物理上合理的 IBr 能谱。
 
@@ -472,7 +472,7 @@ else                              req[py::str(f)] = true;
 
 **#3d 加 occ = 1：** `Kernel_Elec_Functions.cpp:44` 和 `Sampling_Elec.cpp:29` 要求 `occ0 >= 0`。
 
-**回溯提示：** 未来加 test 前先看 `src/kernels/include/psnd/Policy.h` 里的枚举。
+**回溯提示：** 未来加 test 前先看 `src/nad/kernels/include/psnd/Policy.h` 里的枚举。
 
 ---
 
@@ -485,10 +485,10 @@ else                              req[py::str(f)] = true;
 | 文件 | 动作 |
 |---|---|
 | `CMakeLists.txt:387-411` | `option(PSND_ENABLE_SHARC OFF)`；开启时 find Python3 + pybind11，给 shared/static target 加 `PSND_WITH_SHARC` 宏和链接 |
-| `src/models/include/psnd/Model_SHARC_Interface.h` | `DEFINE_POLICY(SHARCBackend, ...)` 22 个后端枚举 + 类骨架 |
-| `src/models/src/Model_SHARC_Interface.cpp` | `std::once_flag` 守住进程级 `py::scoped_interpreter`；sharc_backend_is_fast() 判断 FAST 子类用 persistent=True；initialize/execute/finalize 三件套 |
-| `src/models/src/ModelFactory.cpp:10,33-34` | 注册 `"SHARC"` |
-| `tests/example_parm/SHARC/S0_analytical/` | `input.json / ANALYTICAL.template / ANALYTICAL.resources / QM.in` |
+| `src/nad/models/include/psnd/Model_SHARC_Interface.h` | `DEFINE_POLICY(SHARCBackend, ...)` 22 个后端枚举 + 类骨架 |
+| `src/nad/models/src/Model_SHARC_Interface.cpp` | `std::once_flag` 守住进程级 `py::scoped_interpreter`；sharc_backend_is_fast() 判断 FAST 子类用 persistent=True；initialize/execute/finalize 三件套 |
+| `src/nad/models/src/ModelFactory.cpp:10,33-34` | 注册 `"SHARC"` |
+| `tests/nad/example_parm/SHARC/S0_analytical/` | `input.json / ANALYTICAL.template / ANALYTICAL.resources / QM.in` |
 
 **构建验证：**
 - `-DPSND_ENABLE_SHARC=OFF`（默认）→ 编译通过，不依赖 Python

@@ -1,6 +1,6 @@
 # PSiQMD
 
-PSiQMD is a molecular dynamics project developed from PSiNaD. Its [nonadiabatic dynamics module (NAD)](docs/modules/nad/README.md) follows coupled electronic and nuclear motion. The [path integral molecular dynamics module (PIMD)](docs/modules/pimd/README.md) is planned. Its solvers are not yet available in this repository.
+PSiQMD is a molecular dynamics project developed from PSiNaD. Its [nonadiabatic dynamics module (NAD)](docs/modules/nad/README.md) follows coupled electronic and nuclear motion. The [path integral molecular dynamics module (PIMD)](docs/modules/pimd/README.md) currently validates inputs and plans MPI trajectory groups and bead partitions. Models and propagation are pending.
 
 ## Getting started
 
@@ -12,10 +12,20 @@ Follow the [installation guide](docs/modules/nad/doc_guide/installation.md) for 
 git submodule update --init --recursive
 cmake -S . -B build
 cmake --build build --target psinad --parallel 4
-./build/psinad -p tests/resume_mode/fmo/param_seed.json -d fmo-run
+./build/psinad -p tests/nad/resume_mode/fmo/param_seed.json -d fmo-run
 ```
 
 The input follows one trajectory for 20 fs and writes electronic population estimates to `fmo-run/FMO_NAFTW1.dat`.
+
+To check the PIMD runtime independently, build `psipimd` in the configured tree and start it with an empty JSON object.
+
+```sh
+cmake --build build --target psipimd --parallel 4
+printf '{}\n' > build/pimd-example.json
+./build/psipimd -p build/pimd-example.json -d pimd-run -verbose
+```
+
+Read `pimd-run/psipimd.INFO` for the planned layout. The [PIMD startup guide](docs/modules/pimd/doc_guide/startup.md) covers installation, multi-process runs and error handling.
 
 Browse the [documentation index](docs/README.md) for guides, theory, implementation, development, and proposals in both modules. Use the [project map](PSiQMD.md) to find code and tests.
 

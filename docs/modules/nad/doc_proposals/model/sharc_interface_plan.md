@@ -37,7 +37,7 @@ finalizeKernel_impl         →   create_restart_files, 释放实例
 ## 1. 类骨架（最终形态）
 
 ```cpp
-// src/models/include/psnd/Model_SHARC_Interface.h
+// src/nad/models/include/psnd/Model_SHARC_Interface.h
 DEFINE_POLICY(SHARCBackend,
               // ab-initio (fork QC internally)
               ORCA, MOLCAS, MOLPRO, TURBOMOLE, BAGEL, GAUSSIAN,
@@ -109,9 +109,9 @@ class Model_SHARC_Interface final : public Model {
 ### 3.1 新增文件
 
 ```
-src/models/include/psnd/Model_SHARC_Interface.h
-src/models/src/Model_SHARC_Interface.cpp
-tests/example_parm/SHARC/
+src/nad/models/include/psnd/Model_SHARC_Interface.h
+src/nad/models/src/Model_SHARC_Interface.cpp
+tests/nad/example_parm/SHARC/
     S0_analytical/        # SHARC_ANALYTICAL 2态1D
         input.toml
         ANALYTICAL.template
@@ -127,7 +127,7 @@ tests/example_parm/SHARC/
 ### 3.2 ModelFactory 注册
 
 ```cpp
-// src/models/src/ModelFactory.cpp
+// src/nad/models/src/ModelFactory.cpp
 } else if (name == "SHARC") {
     return std::make_shared<Model_SHARC_Interface>();
 }
@@ -136,7 +136,7 @@ tests/example_parm/SHARC/
 ### 3.3 CMake
 
 ```cmake
-# src/models/CMakeLists.txt
+# src/nad/models/CMakeLists.txt
 option(PSND_ENABLE_SHARC "Embed CPython to drive SHARC interfaces" OFF)
 if(PSND_ENABLE_SHARC)
     find_package(Python3 COMPONENTS Interpreter Development NumPy REQUIRED)
@@ -175,7 +175,7 @@ endif()
 ### 3.5 S0 验收
 
 ```bash
-cd tests/example_parm/SHARC/S0_lvc
+cd tests/nad/example_parm/SHARC/S0_lvc
 psnd input.toml
 ```
 
@@ -235,7 +235,7 @@ Level B — 短轨迹：
 ### 5.3 S1.5 测试
 
 ```
-tests/example_parm/SHARC/S1p5_qmmm_orca_openmm/
+tests/nad/example_parm/SHARC/S1p5_qmmm_orca_openmm/
     input.toml
     QMMM.template             # SHARC 原生 QMMM template
     QMMM.resources
@@ -319,7 +319,7 @@ if (Kernel_Representation::representation_type == RepresentationPolicy::General_
 数据源：SHARC 仓库里自带的 `SPAINN_example/` 或 `SCHNARC_example/` 的 checkpoint。
 
 ```
-tests/example_parm/SHARC/S3_spainn_ch2nh/
+tests/nad/example_parm/SHARC/S3_spainn_ch2nh/
     input.toml
     SPAINN.template
     SPAINN.resources
@@ -413,7 +413,7 @@ Tier 5 — 性能/稳定性
 
 ### 9.3 Level A 单点对拍的构造方法
 
-每个 backend 的单点测试在 `tests/example_parm/SHARC/<backend>/single_point/` 下：
+每个 backend 的单点测试在 `tests/nad/example_parm/SHARC/<backend>/single_point/` 下：
 
 ```
 single_point/

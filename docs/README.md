@@ -4,8 +4,8 @@
 | --- | --- |
 | [Shared standards](shared/README.md) | Design decisions, coding and review, scientific checks, notation and worked examples |
 | [Nonadiabatic dynamics (NAD)](modules/nad/README.md) | Installation, trajectories, models, solver extension points, validation and proposals |
-| [Path integral molecular dynamics (PIMD)](modules/pimd/README.md) | Classical and path-integral dynamics, ensemble sampling and checks for proposed methods |
-| [PSiQMD module architecture (Chinese)](shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) | Proposed directory tree, independent module implementations and executable locations |
+| [Path integral molecular dynamics (PIMD)](modules/pimd/README.md) | Build and start psipimd, inspect MPI groups and bead ranges, and check proposed methods |
+| [PSiQMD module architecture (Chinese)](shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) | Directory tree, independent module implementations and executable locations |
 | [Migration plan and progress (Chinese)](shared/doc_proposals/psiqmd-pimd-migration-zh.md) | NAD relocation and MPI restoration, PIMD startup and acceptance tests |
 
 Use the [project map](../PSiQMD.md) to find source files and tests.

@@ -1,6 +1,6 @@
 # PSiQMD 项目统一与 PIMD 模块迁移方案
 
-**当前进度（2026-12-12）**　已核对现有目录、调用路径和分支历史，已修订[模块与目录架构](psiqmd-pimd-architecture-approved.markdown)。代码迁移尚未开始，NAD 的 MPI 改动尚未撤销。下文中的目标路径、构建命令和验收用例均供后续实施时使用。现有程序的使用说明见 [NAD 模块索引](../../modules/nad/README.md)。
+**当前进度（2026-12-12）**　第一、二阶段已实施。PIMD 已支持独立启动与并行布局，模型和求解器目录暂为空。NAD 已整体搬移并恢复 `6dd5a32` 的 MPI、随机流和采样行为。运行前请查看 [PIMD 启动指南](../../modules/pimd/doc_guide/startup.md)与 [NAD 已知限制](../../modules/nad/doc_design/overview.md#mpi-and-trajectory-state)。下文保留迁移依据和验收条件，实测结果见第九节。
 
 ## 一、迁移目标与阶段安排
 
@@ -17,7 +17,7 @@ NAD 保留现有内部结构，整体移入 `src/nad/` 后恢复分支创建时�
 | 5 | NVT 与 NPT PIMD、坐标变换和弹簧项 | 解析模型、适用时的单珠极限、与源项目的同条件对照 |
 | 6 | MT-PIMD、Gibbs、NCMC、CFCMC 等 | 逐方法校验采样分布、接受率定义、状态恢复与估计量 |
 
-阶段编号沿用原计划。阶段 2 只搬移原有 NAD 文件，届时已建立的 `src/pimd/` 和 `tests/pimd/` 留在原位。阶段 3 至 6 按 PIMD 自身的依赖依次推进。科学方法实施前按[独立验证要求](../scientific-computing.md#independent-checks)确定模型、参考值和容差。
+阶段编号沿用原计划。阶段 2 搬移原有 NAD 文件并恢复并行行为，`src/pimd/` 和 `tests/pimd/` 留在原位。阶段 3 至 6 按 PIMD 自身的依赖依次推进。科学方法实施前按[独立验证要求](../scientific-computing.md#independent-checks)确定模型、参考值和容差。
 
 **第一阶段的完成标志**是用户能单独构建并安装 `psipimd`，用一个 JSON 对象启动程序，在四种 MPI 布局下得到可核对的轨迹分组和珠子分片。程序写入输入快照和启动日志，释放通信域后退出。若输入错误、某个进程准备失败或根进程写入失败，仍能通信的进程应一致返回非零状态，并给出可定位的诊断。
 
@@ -29,21 +29,20 @@ NAD 保留现有内部结构，整体移入 `src/nad/` 后恢复分支创建时�
 
 | 迁移对象 | 目标位置 | 处理方式 |
 | --- | --- | --- |
-| 现有 `src/core/`、`src/kernels/`、`src/models/`、`src/solvers/` | `src/nad/` 下的同名目录 | 整体移动，保留头文件层次、文件名和命名空间 |
-| 现有 `src/cpprun/` | `src/nad/cpprun/` | 六个程序的入口、命令行定义和辅助文件一起移动 |
+| 原有 `src/core/`、`src/kernels/`、`src/models/`、`src/solvers/` | `src/nad/` 下的同名目录 | 整体移动，保留头文件层次、文件名和命名空间 |
+| 原有 `src/cpprun/` | `src/nad/cpprun/` | 六个程序的入口、命令行定义和辅助文件一起移动 |
 | PIMD | `src/pimd/solver/`、`src/pimd/model/`、`src/pimd/core/`、`src/pimd/cpprun/` | 只确定这四个一级目录。首个程序入口为 `src/pimd/cpprun/psipimd.cpp` |
-| 现有 NAD 测试 | `tests/nad/` | 测试代码、样例输入、恢复用例和辅助文件一并归入，保留内部相对路径 |
+| 原有 NAD 测试 | `tests/nad/` | 测试代码、样例输入、恢复用例和辅助文件一并归入，保留内部相对路径 |
 | PIMD 测试 | `tests/pimd/` | 分片、MPI、程序启动及后续科学验证均由本模块管理 |
 | PIMD 脚本 | `scripts/pimd/` | 只新增这个目录，其余脚本和目录原样保留 |
 
 以后新增模块时，`src/<模块名>/cpprun/` 存放该模块的 `main()`，`tests/<模块名>/` 存放它的测试。`tests/` 下只设与源码模块对应的子目录。保留[顶层测试注册文件](../../../tests/CMakeLists.txt)及仓库的 `documentation` 检查。各模块的完整运行测试也归本模块管理。
 
-### CMake 需要调整的地方
+### CMake 构建边界
 
-1. **更新源码路径。** [顶层 CMake](../../../CMakeLists.txt)目前从 `src/core/src/vars_list.cpp` 生成头文件，通过 `PSINAD_SOURCE_SUBDIRS` 收集代码，并单独指定线性代数源文件和六个程序入口。搬移 NAD 时逐项更新这些路径、头文件搜索范围以及 [Python 包装层](../../../wrappers/python/CMakeLists.txt)中的 `WRAPPER_BASE_SUBDIRS`。
-2. **隔离模块依赖。** 各目标只使用本模块的实现与所需依赖。PIMD 可使用 `thirdpart/` 中的 configor、gflags、glog，并通过 [MPIMod](../../../cmake/FindMPIMod.cmake)取得 MPI。避免通过目录级头文件搜索路径引入 NAD 实现。不创建公共实现库或模块间适配库。
-3. **统一输出位置。** 顶层 CMake 目前把 `EXECUTABLE_OUTPUT_PATH` 默认设为 `${PROJECT_BINARY_DIR}`。入口分散到各模块后，确保每个可执行目标的 `RUNTIME_OUTPUT_DIRECTORY` 仍指向顶层构建目录。用 `-B build` 配置时，直接生成 `build/psipimd`、`build/psinad` 等程序。安装后的程序仍置于安装前缀下的 `bin/`。
-4. **更新引用。** 搬移时同步调整 CTest 注册、测试数据路径、[项目地图](../../../PSiQMD.md)和各指南中的源码及测试链接。此次只改规划文档，现有源码和测试链接仍指向实际位置。
+[顶层 CMake](../../../CMakeLists.txt)配置版本和依赖，分别进入两个模块。[NAD 构建文件](../../../src/nad/CMakeLists.txt)从 `core/src/vars_list.cpp` 生成变量声明，收集四个子目录的源码，配置线性代数编译选项和六个程序入口。[Python 包装层](../../../wrappers/python/CMakeLists.txt)的包含路径也已更新。
+
+[PIMD 构建文件](../../../src/pimd/CMakeLists.txt)通过 [MPIMod](../../../cmake/FindMPIMod.cmake)取得 MPI，单独编译分组和启动逻辑。两个模块的可执行文件都放在顶层构建目录，安装到前缀下的 `bin/`。单独安装 PIMD 使用 `--component pimd`。测试由[顶层注册文件](../../../tests/CMakeLists.txt)分发，实际路径见[项目地图](../../../PSiQMD.md)。
 
 ## 三、NAD 整体搬移与 MPI 恢复
 
@@ -214,7 +213,7 @@ JSON 顶层必须是对象。`{}` 是合法的最小输入，空文件、语法�
 
 ### 启动示例与预期输出
 
-以下为程序实现后的试运行步骤。假设已在仓库根目录下的 `build/` 中构建程序，先记下可执行文件的绝对路径，再进入新的临时目录，避免覆盖已有输入。使用 Intel 示例时，将 `build` 换成 `build-intel`。
+以下步骤用于检查启动结果。假设已在仓库根目录下的 `build/` 中构建程序，先记下可执行文件的绝对路径，再进入新的临时目录，避免覆盖已有输入。使用 Intel 示例时，将 `build` 换成 `build-intel`。
 
 ```bash
 exe="$PWD/build/psipimd"
@@ -260,7 +259,7 @@ PIMD solver integration pending.
 
 ### 验证程序位置和依赖
 
-在具备 CMake 3.17 或更高版本、C++17 编译器、Python 和配套 MPI 的环境中，从仓库根目录分别执行以下两组命令。使用新的构建目录，先单独构建 `psipimd`，再构建全部目标，避免已有 NAD 产物掩盖依赖问题。
+使用当前 glog 子模块时，在具备 CMake 3.22 或更高版本、C++17 编译器、Python 3 和配套 MPI 的环境中，从仓库根目录分别执行以下两组命令。使用新的构建目录，先单独构建 `psipimd`，再构建全部目标，避免已有 NAD 产物掩盖依赖问题。
 
 ```bash
 # GCC
@@ -330,12 +329,20 @@ cmake --install build-intel --prefix "$PWD/build-intel/stage"
 | --- | --- | --- |
 | 架构与迁移范围 | 2026-12-12 已修订 | [目标目录与依赖边界](psiqmd-pimd-architecture-approved.markdown)，原批准稿保存在 `fc96932` |
 | 分支历史与 opendf 源码对照 | 已核对 | NAD 的 `6dd5a32` 与 `4ed0fb9` 差异，opendf 的 `582c2bf` 调用路径 |
-| NAD 整体搬移与 MPI 恢复 | 待实施 | 第三节的 17 个文件与旧实现的对照、六个目标的构建位置、已知测试差异 |
-| PIMD 独立程序、构建和安装 | 待实施 | 两套环境中的独立编译依赖、构建目录和安装后启动结果 |
-| PIMD 分片与 MPI 调度 | 待实施 | 六组布局的实测成员、计数、轨迹覆盖和逐元素对照 |
-| PIMD 启动、输出与失败路径 | 待实施 | 输入快照、实际日志、失败诊断、退出状态及残留文件检查 |
-| 测试与脚本归属 | 待实施 | `tests/` 子目录与 `src/` 模块对应，`scripts/` 下只新增 `pimd/` |
-| PIMD 第一阶段验收 | 待实施 | 所有权与同步审查结论、复测结果、指南和设计页链接 |
-| 阶段 3 至 6 | 仅规划 | 按各方法的科学验证要求单独记录 |
+| NAD 整体搬移与 MPI 恢复 | 已完成 | 先核对 1390 个路径的纯搬移，再反向应用 `4ed0fb9` 的变更。15 个源码文件与 `6dd5a32` 的差别仅为两处后续 GPL 声明。移除了轨迹对照脚本和注册，保留文档测试 |
+| PIMD 独立程序、构建和安装 | 已通过 | 两套工具链均可独立构建、按组件安装并用 `{}` 启动。编译、头文件依赖及链接命令均未引入 NAD 实现 |
+| PIMD 分片与 MPI 调度 | 已通过 | [手算分片](../../../tests/pimd/partition.cpp)与[六组真实 MPI 布局](../../../tests/pimd/parallel.cpp)覆盖进程归属、轨迹覆盖、标量与向量往返、空区间、尾批和会话所有权 |
+| PIMD 启动、输出与失败路径 | 已通过 | [串行与 MPI 启动用例](../../../tests/pimd/startup.py)核对快照、日志、拒绝输入、目录保护和写入错误 |
+| 测试与脚本归属 | 已完成 | `tests/nad/`、`tests/pimd/` 分属两模块，`scripts/` 只新增 `pimd/` |
+| PIMD 第一阶段验收 | 已通过 | 独立审查确认通信顺序与所有权。已禁用额外日志链接并在尾写核验后向终端报告完成。见[启动指南](../../modules/pimd/doc_guide/startup.md)和[运行时设计](../../modules/pimd/doc_design/runtime.md) |
+| 阶段 3 至 6 | 仅规划 | 后续按各方法的科学验证要求单独记录 |
 
-第一阶段通过验收后，PIMD 的运行行为以所属模块的已验证设计页为准。本文保留迁移决策、阶段安排和验收记录，便于后续追溯。
+### 2026-12-12 验收环境与结果
+
+基于 `ba96e89` 的工作树，使用 Linux、CMake 3.22.1、Python 3.11 和 Release 构建。GCC 11.4 配 Open MPI 4.1.2，icx/icpx 2026.2.1 配 Intel MPI 2021.19.2。GCC 配置在第八节命令上显式指定 `-DMPI_C_COMPILER=/usr/bin/mpicc.openmpi -DMPI_CXX_COMPILER=/usr/bin/mpic++.openmpi -DMPIEXEC_EXECUTABLE=/usr/bin/mpiexec.openmpi`。两套环境均核对了构建目录和安装目录中七个程序的 `--version`。另在新目录关闭 NAD 程序和共享库，单独执行[构建与安装步骤](../../modules/pimd/doc_guide/startup.md#build-and-install)。
+
+- 两套构建执行 `ctest --test-dir <build> -R '^pimd_' --output-on-failure` 均通过 9 项。文档检查另行执行 `python3 docs/check_docs.py`。
+- NAD 各有 37 项单测通过、27 项失败，与[既有审查记录](../../modules/nad/doc_develop/notes/dynamics_architecture_review_zh.md)的统计一致。其中 `DataSet Information Retrieval` 和 `Einsum handles edge cases correctly` 发生段错误。[串行 FMO 续算对照](../../modules/nad/doc_develop/runbooks/validation.md#fmo-restart)均通过，原始输出 3 行，续算输出 5 行。
+- 恢复后的 NAD 在 Intel MPI 两进程同时建目录时出现一次 `create_directory failed`，另一进程等待至 30 秒超时。改用[预建空目录和 `-w`](../../modules/nad/doc_develop/runbooks/validation.md#kernel-and-mpi-checks)后，两套环境的 `psinad_mpi` 与 `psisamp_mpi` 都通过启动检查。恢复范围保留这一限制，不据此保证跨进程数的随机流与归约结果一致。
+
+尚未验证跨节点运行、进程崩溃或通信中断。PIMD 未进行任何物理量或重启验证。

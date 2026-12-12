@@ -7,7 +7,7 @@ Apply these rules to the project-owned C++ and Python you change. Follow the sur
 Apply the [scientific failure rules](design-principles.md#scientific-failures) at the boundary that first knows enough to act.
 
 - Validate required options, units, support and fixed dimensions during construction or binding. Enforce structural invariants before starting a trajectory. Check geometry that changes with the frame at the point of use, gated by the relevant mode.
-- Use the module's established error mechanism. For example, [parameter access](../../src/core/src/Param.cpp) can raise `psnd_error`. Include the offending key or value, expected condition and enough context to locate the failure. Keep required checks effective in release builds.
+- Use the module's established error mechanism. For example, [parameter access](../../src/nad/core/src/Param.cpp) can raise `psnd_error`. Include the offending key or value, expected condition and enough context to locate the failure. Keep required checks effective in release builds.
 - Preserve existing return and status contracts. Pure numerical helpers return their physical result. Do not encode an error as `-1`, `false`, NaN or another sentinel. A documented positive infinity for a Monte Carlo overlap can represent definite rejection if the method defines it that way.
 - Keep exception handling out of inner calculations. Handle errors where the caller can coordinate ranks, release resources or restore state. Check finite values at input, sensitive operations and publication boundaries. Avoid an unconditional extra scan of every work array after every kernel call.
 
@@ -20,7 +20,7 @@ Apply the [scientific failure rules](design-principles.md#scientific-failures) a
 
 ## Arrays and views
 
-Use the module's scalar types. NAD provides [`psnd_real` and `psnd_complex`](../../src/core/include/psnd/Types.h). Prefer small fixed-size arrays for local geometry of known size and `const auto&` for read-only iteration over nontrivial objects. Make ownership explicit when storing a pointer, span, reference or Python array view.
+Use the module's scalar types. NAD provides [`psnd_real` and `psnd_complex`](../../src/nad/core/include/psnd/Types.h). Prefer small fixed-size arrays for local geometry of known size and `const auto&` for read-only iteration over nontrivial objects. Make ownership explicit when storing a pointer, span, reference or Python array view.
 
 - Group arrays by physical role, lifetime and scope. Separate groups with a blank line and a short purpose or allocation condition, such as rank-local work or pressure-only buffers.
 - Declare quantities with different meanings separately. Explain each array next to its declaration, including units, shape and index order. Distinguish physical force, raw gradient, propagated gradient, communication counts and offsets.

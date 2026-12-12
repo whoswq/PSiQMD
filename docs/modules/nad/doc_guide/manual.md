@@ -158,7 +158,7 @@ Note there is another important field `result`, specifies the diverse quantities
 
 The gflags `-d`, `-dump`, `-backup_time`, and the keyword result in the custom JSON configuration file determine the content of the outputs. These outputs consist of two types of file formats, both located under the working directory.
 
-One format is the dataset file (.ds), which you can dump during or after the simulation. For more details about the (.ds) format, please refer to [DataSet reader and writer](../../../../src/core/src/DataSet.cpp). (This format can also be converted into HDF5 format). The outputs in (.ds) format may appear as follows:
+One format is the dataset file (.ds), which you can dump during or after the simulation. For more details about the (.ds) format, please refer to [DataSet reader and writer](../../../../src/nad/core/src/DataSet.cpp). (This format can also be converted into HDF5 format). The outputs in (.ds) format may appear as follows:
 ```txt
 ...
 backup.1.occ_nuc 
