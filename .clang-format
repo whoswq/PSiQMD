@@ -3,17 +3,14 @@
     "IndentWidth": 4,
     "AlignAfterOpenBracket": true,
     "AlignConsecutiveAssignments": true,
-    //# 连续声明时，对齐所有声明的变量名
     "AlignConsecutiveDeclarations": true,
     "AlignConsecutiveMacros": true,
-    "AlignArrayOfStructures": true,
+    "AlignArrayOfStructures": "Left",
     "MaxEmptyLinesToKeep": 2,
     "BreakBeforeBraces": "Attach",
-    "AllowShortIfStatementsOnASingleLine": true,
     "IndentCaseLabels": true,
     "ObjCBlockIndentWidth": 4,
     "ObjCSpaceAfterProperty": true,
-    "ColumnLimit": 0,
     "AlignTrailingComments": true,
     "SpaceAfterCStyleCast": true,
     "SpacesInParentheses": false,
@@ -40,5 +37,5 @@
         "SplitEmptyNamespace":    true
     },
     "Cpp11BracedListStyle": true,
-    "ColumnLimit": 120,
+    "ColumnLimit": 120
 }

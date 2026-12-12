@@ -6,16 +6,6 @@
 
 [TOC]
 
-## For Developers
-
-In addition to possessing knowledge in their respective fields and proficiency in the code and algorithms they work with, developers are expected to adhere to the following principles:
-
-Developers' Responsibilities:
-
-1. **Clear Code and Comment Style**: Comments should follow the doxygen C/C++ style (refer to https://www.doxygen.nl/manual/docblocks.html#cppblock for details). A template is provided in core/doxygen_template.h. Please utilize clang-format with the .clang-format configuration file to standardize your code style (refer to https://clang.llvm.org/docs/ClangFormat.html).
-
-2. **Code Optimization**: Developers can enable the add_definitions(USE_PL=ON) option to test and profile the numeric performance of their code (see https://github.com/dfeneyrou/palanteer). However, for users who are not developers, it's recommended to keep add_definitions(USE_PL=OFF). Developers should have a clear understanding of their code's performance and strive to optimize both runtime and compile-time costs, ensuring clear code logic throughout.
-
 ## Basic Types
 
 The basic types in psnd are `psnd_bool`, `psnd_int`, `psnd_real`, `psnd_complex`, `psnd_str`, `psnd_param` and `psnd_dataset`.

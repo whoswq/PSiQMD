@@ -1,36 +1,51 @@
 # PSiQMD documentation
 
-| Module | Getting started | Theory | Implementation | Development | Proposals |
-| --- | --- | --- | --- | --- | --- |
-| [Nonadiabatic dynamics](modules/nad/README.md) | [Guides](modules/nad/doc_guide/README.md) | [Theory](modules/nad/doc_develop/theory/README.md) | [Implementation](modules/nad/doc_design/README.md) | [Development](modules/nad/doc_develop/README.md) | [Proposals](modules/nad/doc_proposals/README.md) |
-| [Path integral molecular dynamics](modules/pimd/README.md) | [Guides](modules/pimd/doc_guide/README.md) | [Theory](modules/pimd/doc_develop/theory/README.md) | [Implementation](modules/pimd/doc_design/README.md) | [Development](modules/pimd/doc_develop/README.md) | [Proposals](modules/pimd/doc_proposals/README.md) |
+| Start here | What you can find |
+| --- | --- |
+| [Shared standards](shared/README.md) | Design decisions, coding and review, scientific checks, notation and worked examples |
+| [Nonadiabatic dynamics (NAD)](modules/nad/README.md) | Installation, trajectories, models, solver extension points, validation and proposals |
+| [Path integral molecular dynamics (PIMD)](modules/pimd/README.md) | Classical and path-integral dynamics, ensemble sampling and checks for proposed methods |
 
-Use the [project map](../PSiQMD.md) to locate source files and tests.
+Use the [project map](../PSiQMD.md) to find source files and tests.
 
 ## Documentation maintenance
 
-Give each topic one authoritative page in the module responsible for the behavior. The paths below are relative to that module.
+Give each topic one authoritative page. Keep common rules in `docs/shared/`, shared implementation contracts in `docs/shared/doc_design/` and cross-module proposals in `docs/shared/doc_proposals/`. Keep module-specific interfaces, tests, limits and exceptions in the owning module. The paths below are relative to `docs/modules/<module>/`.
 
-| Kind of information | Location |
-| --- | --- |
-| Installation, worked examples, and tutorials | `doc_guide/`, with `examples/` and `tutorial/` |
-| Implemented contracts and their validation | `doc_design/`, with `model/` and `solvers/` for subject-specific contracts |
-| Theory, notation, assumptions, and derivations | `doc_develop/theory/` |
-| Repeatable build, test, diagnostic, and profiling procedures | `doc_develop/runbooks/` |
-| Reproducible technical findings and performance conclusions | `doc_develop/notes/` |
-| Local review and measurement records | `doc_develop/code-review/` and `doc_develop/performance/` |
-| Proposed guides, models, solvers, or theory | `doc_proposals/`, under the corresponding subject |
-
-When both modules implement a common contract, document it once under `docs/shared/` and link to it from both module indexes. Cross-module proposals belong under `docs/shared/doc_proposals/`. Create these directories with their first topic.
+| Page | Location | What to include |
+| --- | --- | --- |
+| Guide | `doc_guide/` | Prerequisites, commands, inputs, expected output and how to interpret it |
+| Example or tutorial | `doc_guide/examples/` or `doc_guide/tutorial/` | A small runnable case, reference data, expected observable and checks alongside the steps. Link examples from the relevant guide. |
+| Implementation | `doc_design/`, including `model/` and `solvers/` | Describe supported configurations, interfaces and data flow. Link the source and tests. For models, give quantities, units and dimensions. For solvers, give the entry point, update order and state passed between steps. |
+| Theory | `doc_develop/theory/` | Physical question, assumptions, derivation and limits of validity. Link the implementation separately. |
+| Procedure | `doc_develop/runbooks/` | Repeatable build, test, diagnostic or profiling steps and expected results |
+| Technical note | `doc_develop/notes/` | Reproducible findings. For performance results include the system, inputs, build, comparison and measurement uncertainty. |
+| Proposal | `doc_proposals/` under `guides/`, `model/`, `solvers/` or `theory/` | Question, evidence, remaining work and an executable acceptance check |
 
 ### Evidence and acceptance
 
-Describe implemented behavior using the code and targeted tests. Support scientific claims with their assumptions and a derivation or independent reference result. If the evidence disagrees, document the supported range and open a proposal with a reproducible acceptance check. After acceptance, record the verified contract on its design page and link to it from the proposal.
+Check implemented behavior against the code and targeted tests. Support scientific claims with assumptions and a derivation or independent reference result. For changes to equations, estimators or ensembles, apply the [scientific checks](shared/scientific-computing.md#independent-checks). If the evidence disagrees, record the supported range and open a proposal for the unresolved question.
+
+A guide proposal identifies the reader, prerequisites and a trial run. A model proposal defines the interface or approximation, its scope and a reference calculation. A solver proposal specifies the proposed propagation or sampling change, assumptions and comparison. A theory proposal gives the proposed derivation and an independent reference or limiting case. After acceptance, document the verified behavior in the design page or guide and link to it from the proposal.
+
+Update the design page in the same change as an interface, default, dependency, algorithm order, parallel behavior, output field, restart contract or validation limit. Include rejected inputs and the state left after failure. Update procedures when their steps change. Formatting edits alone do not require a new description.
 
 ### Updating links
 
-When a feature or its validation changes, update its page and the nearest index. Update the module table above when a reading route changes and the project map when a source or test entry point moves. Write indexes in English and use repository-relative links. Verify changed links, section anchors, figures, and commands in a clean checkout using tracked files.
+- Create a directory with its first topic. Link the page directly from its module or shared index. Write indexes in English.
+- A directory needs its own README only when a collection needs separate navigation or a tutorial can run independently. Link that README from the owning index and list its pages there.
+- Update the top-level index when a reading route changes. Add a new module with its first design page. Update the project map when a source or test entry point moves.
+- Use inline Markdown links with relative paths. For section links that work in both Markdown and Doxygen, use unique headings at levels 2 through 6 with English letters, digits, spaces and hyphens. For example, `## Development procedures` gives `#development-procedures`.
+
+Run `python3 docs/check_docs.py` from the repository root. The [checker](check_docs.py) verifies local links, figures, section anchors and index coverage. CTest runs the same check as `documentation` when tests are enabled. Verify affected commands and rendered pages in a clean checkout with the files intended for publication.
 
 ### Working records
 
-Use the ISO week-year and ten-week blocks for local review and performance records. Each record directory has a tracked index with naming and content conventions. Git ignores the local records themselves. Append evidence to existing entries. Publish lasting findings on a tracked design page, proposal, or technical note before citing them elsewhere. Before cleaning up profiler data, preserve the scientific inputs, measured results, and conditions needed to interpret them.
+Git ignores local review and performance records. Use the ISO week-year and ten-week blocks from `W01-W10` through `W51-W53`. Paths are relative to the owning module.
+
+| Record | Path | Evidence |
+| --- | --- | --- |
+| Review | `doc_develop/code-review/YYYY/Wxx-Wyy/YYYY-Www.md` | Append the question, evidence, change and test outcome. |
+| Performance | `doc_develop/performance/YYYY/Wxx-Wyy/YYYY-MM-DD-topic/REPORT.md` | Record hardware, compiler and options, inputs, repetitions, comparison, metric, spread and limits. |
+
+Preserve the inputs, results and measurement conditions before cleaning up profiler data. Publish lasting findings in a design page, proposal or technical note before citing them elsewhere.

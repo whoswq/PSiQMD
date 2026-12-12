@@ -757,7 +757,7 @@ WARN_LOGFILE           =
 # Note: If this tag is empty the current directory is searched.
 
 INPUT                  = README.md PSiQMD.md docs/README.md \
-                         docs/modules src wrappers
+                         docs/modules docs/shared src wrappers
 
 # This tag can be used to specify the character encoding of the source files
 # that doxygen parses. Internally doxygen uses the UTF-8 encoding. Doxygen uses
@@ -826,8 +826,8 @@ EXCLUDE_SYMLINKS       = NO
 # exclude all test directories for example use the pattern */test/*
 
 EXCLUDE_PATTERNS       =  */test* \
-                          */doc_develop/code-review/[0-9]* \
-                          */doc_develop/performance/[0-9]*
+                          */doc_develop/code-review/* \
+                          */doc_develop/performance/*
 
 # The EXCLUDE_SYMBOLS tag can be used to specify one or more symbol names
 # (namespaces, classes, functions, etc.) that should be excluded from the

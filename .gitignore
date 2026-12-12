@@ -22,7 +22,5 @@ AGENTS.md
 !/AGENTS.md
 
 !/docs/modules/*/doc_guide/examples/
-/docs/modules/*/doc_develop/code-review/*
-!/docs/modules/*/doc_develop/code-review/README.md
-/docs/modules/*/doc_develop/performance/*
-!/docs/modules/*/doc_develop/performance/README.md
+/docs/modules/*/doc_develop/code-review/
+/docs/modules/*/doc_develop/performance/
