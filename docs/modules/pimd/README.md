@@ -21,6 +21,8 @@ The [single-configuration binding](../../../src/pimd/model/potential.h) supplies
 
 ### Solvers
 
+The [classical MD contract](doc_design/solvers/md.md) covers velocity Verlet, BAOAB, kinetic energy and harmonic checks.
+
 A [complete update](../../../src/pimd/solver/update.h) controls its internal stages and evaluation points. The [schedule](../../../src/pimd/core/control/schedule.h) defines the time grid. The [trajectory controller](../../../src/pimd/core/control/trajectory.h) schedules checks, sampling, exchange and checkpoints. New methods need their own validation of update order, carried state and the physical and spring contributions.
 
 ## Theory

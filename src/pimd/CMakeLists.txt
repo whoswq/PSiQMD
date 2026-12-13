@@ -13,6 +13,8 @@ target_link_libraries(pimd_parallel PUBLIC MPIMod::MPI)
 # Method-independent contracts and local execution require no MPI or startup dependencies.
 add_library(pimd_core STATIC
     core/math/random.cpp
+    solver/md/dynamics.cpp
+    solver/thermostat/langevin.cpp
     core/state/system.cpp
     core/evaluation/local.cpp
     core/control/trajectory.cpp
