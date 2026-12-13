@@ -31,7 +31,7 @@ else()
 endif()
 
 add_custom_target(pimd_tests DEPENDS psipimd test_pimd_partition test_pimd_parallel)
-foreach(case IN ITEMS evaluation data control restart math md_nve md_nvt)
+foreach(case IN ITEMS evaluation data control restart math element md_nve md_nvt)
     add_executable(test_pimd_${case} ${case}.cpp)
     target_link_libraries(test_pimd_${case} PRIVATE pimd_core)
     add_test(NAME pimd_${case} COMMAND test_pimd_${case})

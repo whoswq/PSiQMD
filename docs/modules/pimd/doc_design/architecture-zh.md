@@ -11,7 +11,7 @@
 | 目录 | 职责与依赖 |
 | --- | --- |
 | `types/` | [标量](../../../../src/pimd/core/types/scalar.h)、[数组与视图](../../../../src/pimd/core/types/array.h)。公共枚举及其通用映射也归这里。基础类型独立于其他 PIMD 模块、JSON、MPI 和文件系统 |
-| `math/` | [随机引擎的构造](../../../../src/pimd/core/math/random.h)和通用数值算法。可使用基础类型，不读取模拟状态或运行参数 |
+| `math/` | [随机引擎的构造](../../../../src/pimd/core/math/random.h)、[单位换算与元素查询](units.md)和通用数值算法。可使用基础类型，不读取模拟状态或运行参数 |
 | `state/` | [体系与初始构型](../../../../src/pimd/core/state/system.h)、[相空间](../../../../src/pimd/core/state/phase_space.h)、[力计算结果](../../../../src/pimd/core/state/force_frame.h)和[运行进度](../../../../src/pimd/core/state/run_state.h)各自持有数据。每条轨迹的随机引擎由 `RunState` 持有 |
 | `io/` | [解析输入和换算单位](../../../../src/pimd/core/io/input.cpp)、[读写原始字节](../../../../src/pimd/core/io/snapshot.cpp)、[构造和恢复检查点](../../../../src/pimd/core/io/restart.h)。写出时只接收已算好的结果 |
 | `control/` | 协调程序启动，[选择组件](../../../../src/pimd/core/control/setup.h)，按[时间表](../../../../src/pimd/core/control/schedule.h)调度完整更新、采样和检查点。输入只需引用 `Schedule` 和 `Flow` 的定义 |

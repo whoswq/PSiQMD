@@ -14,13 +14,59 @@ Check the exit status and look for `Classical MD completed.` in `psipimd.INFO`. 
 
 ## Choose the molecule and ensemble
 
-Set `model.species` to a key from the [atom order table](../doc_design/model/smallmol.md). Keep `system.reader` set to `smallmol` for built-in masses. Alternatively specify `system.dimension` as 3 and `system.physical_mass` as one mass in electron masses per Cartesian component. Use an isolated molecule without a cell. The solver requires `md`, one Cartesian bead, the classical action and time evolution.
+Set `model.species` to a key from the [atom order table](../doc_design/model/smallmol.md). Keep `system.reader` set to `smallmol` for built-in masses. You can also supply an explicit system with `dimension` set to 3 and either `physical_mass` or `isotopes`. Use an isolated molecule without a cell. The solver requires `md`, one Cartesian bead, the classical action and time evolution.
 
-- Use `"position": "reference"` or a flat array in bohr in atom order, xyz per atom. Momentum defaults to zero. Supply `"zero"`, an array of canonical momenta in atomic units or `"thermal"` for Maxwell draws.
+- Use `"position": "reference"` or a flat array in atom order, xyz per atom. Bare coordinates are in bohr. Momentum defaults to zero. Supply `"zero"`, an array of canonical momenta in atomic units or `"thermal"` for Maxwell draws.
 - For NVT keep `BAOAB` and the Langevin thermostat. Thermal initialization uses the bath temperature unless `initialization.temperature` is supplied.
 - For NVE set `solver.integrator` to `velocity_verlet` and remove `thermostat`. To retain thermal initialization, put `"temperature": "300 K"` in `initialization`. The [MD contract](../doc_design/solvers/md.md) specifies the momentum convention and kinetic energy.
 
 Use positive values for step size, temperature and friction. Bare numbers mean atomic time, thermal energy in hartree and inverse atomic time respectively. Strings such as `"0.1 fs"`, `"300 K"` and `"0.01 fs^-1"` select the indicated units. Supply an unsigned 64-bit `random.seed`. Streams follow global trajectory IDs across group layouts.
+
+## Units and isotopes
+
+To run heavy water, replace the `system` section of the [water example](examples/water-md.json) with the following object. Keep `model.species` set to `#h2o`.
+
+```json
+{
+    "reader": "smallmol",
+    "isotopes": ["2H", "16O", "2H"]
+}
+```
+
+For an explicit system, use `{"dimension": 3, "isotopes": ["2H", "O", "H"]}` to substitute only the first hydrogen. Specify one label per atom in model order. A bare symbol keeps the historical default mass. A mass number selects the [explicit isotope table](../doc_design/units.md#mass-selection), which can differ slightly even for `H` and `1H`. Symbols accept either case. Use `2H` and `3H` for deuterium and tritium. The reader rejects unknown labels, leading zeros and conflicts with supplied `atom_types`. Do not combine `physical_mass` with `isotopes` or a built-in reader.
+
+| JSON field | Accepted unit symbols |
+| --- | --- |
+| `solver.dt` | `au`, `fs`, `ps`, `ns` |
+| `thermostat.gamma` | `au^-1`, `fs^-1`, `ps^-1` |
+| `initialization.temperature`, `thermostat.temperature` | `K` for temperature, or `au`, `eV`, `kJ/mol`, `kcal/mol`, `cm^-1` for thermal energy |
+| `system.physical_mass` | `au` (electron masses), `amu` |
+| `initialization.position` | `au`, `bohr`, `angstrom`, `Å`, `nm` |
+
+Unit symbols are case sensitive. Use one unit for the whole array. For example, these fields specify water with explicit masses and coordinates. Repeat each mass for x, y and z. Momentum and cell arrays retain their atomic units.
+
+```json
+{
+    "system": {
+        "dimension": 3,
+        "physical_mass": {
+            "unit": "amu",
+            "values": [1.00782503207, 1.00782503207, 1.00782503207,
+                       15.99491461956, 15.99491461956, 15.99491461956,
+                       1.00782503207, 1.00782503207, 1.00782503207]
+        }
+    },
+    "initialization": {
+        "position": {
+            "unit": "angstrom",
+            "values": [0.9572, 0, 0, 0, 0, 0, -0.239987, 0.927297, 0]
+        },
+        "momentum": "thermal"
+    }
+}
+```
+
+For resume, keep the same normalized masses, labels and time parameters. Even a rounding difference can prevent exact equality. Use the original units and values when possible. Use [import](../doc_design/md-files.md#recovery) to change isotopes while keeping a saved geometry.
 
 ## Choose output intervals
 

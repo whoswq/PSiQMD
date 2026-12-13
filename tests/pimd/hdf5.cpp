@@ -52,6 +52,15 @@ void exercise(const fs::path& root) {
     auto       d         = parsed.definition;
     d.estimators         = {"total_energy", "potential_energy", "kinetic_energy"};
     check(compatible(decode_definition(encode_definition(d)), d), "definition changed");
+    auto alternate            = input::read_json(encode_definition(d));
+    alternate["solver"]["dt"] = "0.1 fs";
+    reject("invalid MD file definition", [&] { decode_definition(alternate.dump()); });
+    alternate["solver"]["dt"] = d.dt;
+    alternate["system"]       = {
+        {"reader",   "smallmol"     },
+        {"isotopes", {"H", "O", "H"}}
+    };
+    reject("invalid MD file definition", [&] { decode_definition(alternate.dump()); });
     const auto   checkpoint = checkpoint_path(root, 0);
     const auto   trajectory = trajectory_path(root, 0);
     MdTrajectory live{RunState(d.seed, 0), MdState(9)};

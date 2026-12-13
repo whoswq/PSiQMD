@@ -1,6 +1,5 @@
 #include "solver/ring_polymer/input.h"
 
-#include "core/math/constants.h"
 #include "solver/thermostat/input.h"
 
 namespace psiqmd::pimd::ring {
@@ -27,7 +26,7 @@ SolverInput read_solver(const Json& section, int beads) {
             basis,
             name(section.at("action"), "solver.action"),
             name(section.at("integrator"), "solver.integrator"),
-            quantity(section.at("dt"), "solver.dt", "au", "fs", units::fs)};
+            quantity(section.at("dt"), "solver.dt", units::Quantity::time)};
 }
 
 RunDefinition read_definition(const Json& root, int beads) {

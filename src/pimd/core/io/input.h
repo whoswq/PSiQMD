@@ -5,6 +5,7 @@
 #include <optional>
 #include <string_view>
 
+#include "core/math/physics.h"
 #include "core/state/system.h"
 
 namespace psiqmd::pimd {
@@ -34,8 +35,11 @@ Real          number(const Json& value, const char* key);
 Array         array(const Json& value, const char* key);
 std::vector<std::string> names(const Json& value, const char* key);
 System                   read_system(const Json& section);
-Real quantity(const Json& value, const char* key, const char* au, const char* alternative, Real scale);
-Real temperature(const Json& value);
+// Convert the complete array using one unit, or accept a plain atomic-unit array.
+Array quantity_array(const Json& value, const char* key, units::Quantity kind);
+Real  quantity(const Json& value, const char* key, units::Quantity kind);
+// Resolve one label per atom against optional base labels. Returns a validated system.
+System isotope_system(System system, const Json& labels);
 }  // namespace input
 
 }  // namespace psiqmd::pimd

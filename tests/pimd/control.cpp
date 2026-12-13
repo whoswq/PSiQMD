@@ -83,6 +83,17 @@ void parse() {
     const auto molecular = parse_run_input(water.dump());
     check(molecular.definition.system.ndof() == 9 && molecular.initial->position.size() == 9, "ring model reader");
 
+    water["system"] = {
+        {"dimension", 2147483647     },
+        {"isotopes",  {"H", "O", "H"}}
+    };
+    reject("system.dimension", [&] { parse_run_input(water.dump()); });
+    water["system"] = {
+        {"dimension", 3              },
+        {"isotopes",  {"H", "H", "O"}}
+    };
+    reject("atom order", [&] { parse_run_input(water.dump()); });
+
     const auto  parsed  = parse_run_input(input_text);
     const auto& def     = parsed.definition;
     const auto  startup = parse_layout(input_text);
@@ -114,6 +125,63 @@ void parse() {
     reject("conflicts", [] { parse_run_input(replace(initial, initial + ",\"restart\":{}")); });
     reject("momentum",
            [] { parse_run_input(replace(initial, R"("restart":{"mode":"resume","file":"saved","momentum":true})")); });
+}
+
+void physical_inputs() {
+    using namespace input;
+    auto root      = read_json(input_text);
+    root["system"] = {
+        {"dimension", 1     },
+        {"isotopes",  {"2H"}}
+    };
+    root["solver"]["dt"]   = "0.001 ps";
+    root["initialization"] = {
+        {"position",    {{"unit", "Å"}, {"values", {-0.52917721042605914}}}},
+        {"momentum",    "thermal"                                          },
+        {"temperature", "27.211386033116707 eV"                            }
+    };
+    root["thermostat"] = {
+        {"type",        "langevin"},
+        {"temperature", "300 K"   },
+        {"gamma",       "10 ps^-1"}
+    };
+    const auto  run = parse_run_input(root.dump());
+    const auto& d   = run.definition;
+    check(d.system.atom_types == std::vector<std::string>{"H"} &&
+              d.system.physical_mass == Array{2.01410177812 / 0.00054857996886022891},
+          "resolved deuterium");
+    check(run.initial->position == Array{-1} && run.thermal_energy == 1, "coordinate and thermal units");
+    check(d.solver.dt == 41.34137333518211 && d.thermostat->gamma == .01 * (1 / 41.34137333518211),
+          "ring time and friction");
+    root["system"] = {
+        {"dimension",     1                                             },
+        {"atom_types",    {"H"}                                         },
+        {"physical_mass", {{"unit", "amu"}, {"values", {2.01410177812}}}}
+    };
+    check(compatible(d, parse_run_input(root.dump()).definition), "equivalent mass for restart");
+    root["system"]["isotopes"] = {"2H"};
+    reject("physical_mass", [&] { parse_run_input(root.dump()); });
+    root["system"].erase("physical_mass");
+    root["system"]["atom_types"] = {"O"};
+    reject("isotopes[0]", [&] { parse_run_input(root.dump()); });
+    root["system"]["isotopes"] = {"18O", "2H"};
+    reject("isotopes", [&] { parse_run_input(root.dump()); });
+    root["system"]["isotopes"]                 = {"18O"};
+    root["initialization"]["position"]["unit"] = "amu";
+    reject("position", [&] { parse_run_input(root.dump()); });
+    root["initialization"]["position"] = {
+        {"unit",   "nm"},
+        {"values", {1} },
+        {"extra",  0   }
+    };
+    reject("position.extra", [&] { parse_run_input(root.dump()); });
+    for (const char* value : {"1 fs trailing", "1x fs", "1.2.3 fs", "1e999 fs", "1e308 ps", "nan fs", "1 fs^-1", "1 s",
+                              "0 ps", "-1 fs", "1"}) {
+        reject("solver.dt", [&] { parse_run_input(replace("1 fs", value)); });
+    }
+    for (const char* value : {"1 K", "1 au", "1 eV", "1 kJ/mol", "1 kcal/mol", "1 cm^-1"}) {
+        check(quantity(value, "temperature", units::Quantity::temperature) > 0, value);
+    }
 }
 
 struct State {
@@ -263,6 +331,7 @@ int main() {
     try {
         layouts();
         parse();
+        physical_inputs();
         components(parse_run_input(input_text), "PRSARARCSXKARARCSXKARF");
         components(parse_run_input(replace("first", "second")), "PRSBRBRCSXKBRBRCSXKBRF");
         failures();

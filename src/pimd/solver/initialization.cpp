@@ -30,7 +30,8 @@ static void read_momentum(const Json& section, Initialization& input, Array& des
     const auto& momentum = section.at("momentum");
     if (momentum == "thermal") {
         if (section.contains("temperature")) {
-            input.thermal_energy = temperature(section.at("temperature"));
+            input.thermal_energy =
+                quantity(section.at("temperature"), "initialization.temperature", units::Quantity::temperature);
         } else if (bath_temperature) {
             input.thermal_energy = *bath_temperature;
         } else {
@@ -87,7 +88,7 @@ void read_start(const Json& root, Initialization& input, const System& system, c
     if (position == "reference" && reference) {
         initial.position = reference();
     } else {
-        initial.position = array(position, "initialization.position");
+        initial.position = quantity_array(position, "initialization.position", units::Quantity::length);
     }
     if (section.contains("momentum") || section.contains("temperature")) {
         read_momentum(section, input, initial.momentum, system, bath_temperature);

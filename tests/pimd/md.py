@@ -125,13 +125,56 @@ def frame_selection(case, root):
         assert set(file) == {"sample_step", "time", *case["estimators"]}
 
 
+def isotope_cases(case, root):
+    # Independent opendf d26e2b6e masses. Bare symbols use the non-averaged column.
+    masses = {"H": 1.00782503207, "2H": 2.01410177812, "O": 15.99491461956, "16O": 15.99491461957,
+              "18O": 17.99915961286, "13C": 13.00335483507}
+    for name, species, tags in [
+        ("d2o", "#h2o", ["2H", "16O", "2H"]), ("hdo", "#h2o", ["H", "O", "2H"]),
+        ("heavy_o", "#h2o", ["H", "18O", "H"]), ("carbon", "#ch4", ["13C", "H", "H", "H", "H"]),
+    ]:
+        data = deepcopy(case)
+        data["model"]["species"] = species
+        data["system"]["isotopes"] = tags
+        run(data, root / name)
+        symbols = [tag.lstrip("0123456789") for tag in tags]
+        values = [masses[tag] for tag in tags for _ in range(3)]
+        with h5py.File(root / name / "trajectory_000000.h5") as f:
+            system = json.loads(f.attrs["definition"])["system"]
+            assert system["atom_types"] == symbols and "isotopes" not in system
+            assert system["physical_mass"] == [m / 0.00054857996886022891 for m in values]
+        data["system"] = {"dimension": 3, "atom_types": symbols, "physical_mass": {"unit": "amu", "values": values}}
+        run(data, root / (name + "_mass"))
+        compare(root / name, root / (name + "_mass"))
+    data = deepcopy(case)
+    data["system"] = {"dimension": 3, "isotopes": ["2H", "16O", "2H"]}
+    run(data, root / "explicit_d2o")
+    compare(root / "d2o", root / "explicit_d2o")
+    data["system"] = {"reader": "smallmol", "isotopes": ["H", "O", "H"]}
+    run(data, root / "default_water")
+    compare(root / "h2o", root / "default_water")
+
+
 def cli(case, root):
     for name, size in (("h2o", 9), ("ch4", 15), ("nh3", 12), ("h2o2", 12), ("ch2o", 12), ("h5o2", 21)):
         case["model"]["species"] = "#" + name
         run(case, root / name)
         verify(root / name, size)
+        defaults = {"H": 1.00782503207, "C": 12., "N": 14.00307400478, "O": 15.99491461956}
+        with h5py.File(root / name / "trajectory_000000.h5") as file:
+            system = json.loads(file.attrs["definition"])["system"]
+            expected = [defaults[atom] / 0.00054857996886022891 for atom in system["atom_types"] for _ in range(3)]
+            assert system["physical_mass"] == expected
     case["model"]["species"] = "#h2o"
+    isotope_cases(case, root)
     frame_selection(case, root)
+    coordinates = deepcopy(case)
+    angstrom = [0.9572, 0, 0, 0, 0, 0, -0.239987, 0.927297, 0]
+    coordinates["initialization"]["position"] = {"unit": "angstrom", "values": angstrom}
+    run(coordinates, root / "angstrom")
+    coordinates["initialization"]["position"] = [x / 0.52917721042605914 for x in angstrom]
+    run(coordinates, root / "bohr")
+    compare(root / "angstrom", root / "bohr")
     nve = deepcopy(case)
     del nve["thermostat"]
     nve["solver"]["integrator"] = "velocity_verlet"
@@ -146,6 +189,9 @@ def cli(case, root):
     run(explicit, root / "explicit")
     compare(root / "nve", root / "explicit")
     for i, (section, key, value, message) in enumerate([
+        ("system", "isotopes", ["2H", "2H", "16O"], "isotopes[1]"),
+        ("system", "isotopes", ["2H", "16O"], "isotopes"),
+        ("system", "isotopes", ["4H", "O", "H"], "4H"),
         ("model", "species", "#none", "species"), ("solver", "method", "other", "solver.method"),
         ("solver", "action", "spring", "classical"), ("solver", "integrator", "velocity_verlet", "thermostat"),
         ("solver", "nbead", 2, "nbead"), ("thermostat", "gamma", "1 fs", "gamma"),
@@ -254,6 +300,22 @@ def restart(case, root):
     new = resume_case(case, checkpoint)
     run(new, root / "resumed")
     compare(root / "full", root / "resumed")
+    equivalent = deepcopy(new)
+    equivalent["solver"]["dt"] = "0.0001 ps"
+    equivalent["thermostat"]["gamma"] = "10 ps^-1"
+    equivalent["system"]["isotopes"] = ["H", "O", "H"]
+    run(equivalent, root / "unit_resume")
+    compare(root / "full", root / "unit_resume")
+    changed = deepcopy(new)
+    changed["system"]["isotopes"] = ["2H", "O", "2H"]
+    run(changed, root / "different_isotopes", error="incompatible")
+    changed["restart"].update(mode="import", momentum=True)
+    run(changed, root / "new_isotopes")
+    with h5py.File(checkpoint) as saved, h5py.File(root / "new_isotopes/trajectory_000000.h5") as result:
+        np.testing.assert_array_equal(result["momentum"][0], saved["momentum"][:])
+        mass = np.repeat([2.01410177812, 15.99491461956, 2.01410177812], 3) / 0.00054857996886022891
+        kinetic = (0.5 * saved["momentum"][:] ** 2 / mass).sum()
+        np.testing.assert_allclose(result["kinetic_energy"][0], kinetic, rtol=2e-15)
     assert before == (checkpoint.read_bytes(), history.read_bytes())
     legacy = root / "legacy"
     shutil.copytree(source, legacy)

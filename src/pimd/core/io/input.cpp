@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "core/math/constants.h"
+#include "core/math/element.h"
 
 namespace psiqmd::pimd {
 
@@ -127,11 +128,40 @@ std::vector<std::string> names(const Json& value, const char* key) {
     return result;
 }
 
+System isotope_system(System system, const Json& labels) {
+    constexpr auto key       = "system.isotopes";
+    const auto     tags      = names(labels, key);
+    const bool     has_types = !system.atom_types.empty();
+    if (tags.empty() || (has_types && tags.size() != system.atom_types.size())) {
+        throw std::invalid_argument("system.isotopes requires one label per atom");
+    }
+    if (!has_types) { system.atom_types.resize(tags.size()); }
+    system.physical_mass.clear();
+    system.physical_mass.reserve(checked_product(tags.size(), system.dimension));
+    for (std::size_t i = 0; i < tags.size(); ++i) {
+        try {
+            const auto isotope = resolve_isotope(tags[i]);
+            if (has_types && element(system.atom_types[i]).atomic_number != isotope.element.atomic_number) {
+                throw std::invalid_argument(tags[i] + " does not match " + system.atom_types[i]);
+            }
+            system.atom_types[i] = isotope.element.symbol;
+            system.physical_mass.insert(system.physical_mass.end(), system.dimension,
+                                        isotope.mass_amu / units::au_2_amu);
+        } catch (const std::invalid_argument& error) {
+            throw std::invalid_argument("system.isotopes[" + std::to_string(i) + "]: " + error.what());
+        }
+    }
+    system.validate();
+    return system;
+}
+
 System read_system(const Json& section) {
-    fields(section, "system", {"dimension", "physical_mass", "atom_types", "bonds"});
+    fields(section, "system", {"dimension", "physical_mass", "isotopes", "atom_types", "bonds"});
     System system{};
-    system.dimension     = count(section.at("dimension"), "system.dimension");
-    system.physical_mass = array(section.at("physical_mass"), "system.physical_mass");
+    system.dimension = count(section.at("dimension"), "system.dimension");
+    if (section.contains("isotopes") == section.contains("physical_mass")) {
+        throw std::invalid_argument("system requires exactly one of physical_mass and isotopes");
+    }
     if (section.contains("atom_types")) { system.atom_types = names(section.at("atom_types"), "system.atom_types"); }
     if (section.contains("bonds")) {
         const auto& bonds = section.at("bonds");
@@ -141,21 +171,65 @@ System read_system(const Json& section) {
             system.bonds.push_back({integer(pair[0], "bond index"), integer(pair[1], "bond index")});
         }
     }
+    if (section.contains("isotopes")) {
+        if (section.contains("atom_types") && system.atom_types.size() != section.at("isotopes").size()) {
+            throw std::invalid_argument("system.atom_types and system.isotopes must have the same length");
+        }
+        return isotope_system(std::move(system), section.at("isotopes"));
+    }
+    system.physical_mass = quantity_array(section.at("physical_mass"), "system.physical_mass", units::Quantity::mass);
     system.validate();
     return system;
 }
 
-Real quantity(const Json& value, const char* key, const char* au, const char* alternative, Real scale) {
+// JSON exposes a subset of the numerical library's units.
+static units::Unit input_unit(units::Quantity kind, std::string_view symbol) {
+    using units::Quantity;
+    const auto accepts = [symbol](std::initializer_list<std::string_view> choices) {
+        return std::find(choices.begin(), choices.end(), symbol) != choices.end();
+    };
+    const bool supported =
+        (kind == Quantity::time && accepts({"au", "fs", "ps", "ns"})) ||
+        (kind == Quantity::friction && accepts({"au^-1", "fs^-1", "ps^-1"})) ||
+        (kind == Quantity::temperature && accepts({"au", "K", "eV", "kJ/mol", "kcal/mol", "cm^-1"})) ||
+        (kind == Quantity::length && accepts({"au", "bohr", "angstrom", "Å", "nm"})) ||
+        (kind == Quantity::mass && accepts({"au", "amu"}));
+    if (!supported) { throw std::invalid_argument("unsupported input unit '" + std::string(symbol) + "'"); }
+    return {kind, symbol};
+}
+
+Array quantity_array(const Json& value, const char* key, units::Quantity kind) {
+    if (!value.is_object()) { return array(value, key); }
+    fields(value, key, {"unit", "values"});
+    if (!value.contains("unit") || !value.contains("values")) {
+        throw std::invalid_argument(std::string(key) + " requires unit and values");
+    }
+    auto       result = array(value.at("values"), key);
+    const auto symbol = name(value.at("unit"), key);
+    try {
+        const auto unit = input_unit(kind, symbol);
+        for (Real& x : result) { x = units::to_atomic(x, unit); }
+    } catch (const std::invalid_argument& error) {
+        throw std::invalid_argument(std::string(key) + ": " + error.what());
+    }
+    return result;
+}
+
+Real quantity(const Json& value, const char* key, units::Quantity kind) {
     Real x;
     if (value.is_string()) {
         std::istringstream input(value.get<std::string>());
         input.imbue(std::locale::classic());
         std::string unit;
         std::string extra;
-        if (!(input >> x >> unit) || input >> extra || (unit != au && unit != alternative)) {
-            throw std::invalid_argument(std::string(key) + " requires a number and " + au + " or " + alternative);
+        if (!(input >> x >> unit) || input >> extra) {
+            throw std::invalid_argument(std::string(key) + " requires a number and one unit");
         }
-        if (unit == alternative) { x *= scale; }
+        try {
+            x = units::to_atomic(x, input_unit(kind, unit));
+        } catch (const std::invalid_argument& error) {
+            throw std::invalid_argument(std::string(key) + ": " + error.what());
+        }
     } else {
         x = number(value, key);
     }
@@ -164,8 +238,6 @@ Real quantity(const Json& value, const char* key, const char* au, const char* al
     }
     return x;
 }
-
-Real temperature(const Json& value) { return quantity(value, "temperature", "au", "K", 1 / units::au_2_K); }
 
 }  // namespace input
 

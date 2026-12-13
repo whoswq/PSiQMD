@@ -1,6 +1,6 @@
 # Isolated molecular potentials
 
-[smallmol](../../../../../src/pimd/model/molecular_pes/smallmol.cpp) binds one three-dimensional molecule. The [system reader](../../../../../src/pimd/model/molecular_pes/species.cpp) supplies neutral isotope masses and reference positions. Explicit masses may differ. If atom labels are supplied, they must match the order below.
+[smallmol](../../../../../src/pimd/model/molecular_pes/smallmol.cpp) binds one three-dimensional molecule. The [system reader](../../../../../src/pimd/model/molecular_pes/species.cpp) supplies neutral isotope masses and reference positions. The [isotope and mass rules](../units.md#mass-selection) apply to both explicit systems and the built-in reader. Explicit masses may differ. If atom labels are supplied, they must match the order below.
 
 | Species | Atom order | Cartesian dimension | Backend |
 | --- | --- | ---: | --- |

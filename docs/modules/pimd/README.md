@@ -14,6 +14,7 @@ The [MD file contract](doc_design/md-files.md) describes HDF5 fields, checkpoint
 
 - The [design principles (Chinese)](doc_design/architecture-zh.md) describe the seven core directories, where to put new physics, which state each method owns and how to keep scheduling independent of the update rule.
 - The [interface contracts (Chinese)](doc_design/contracts-zh.md) cover input, state ownership, execution, parallel evaluation and recovery.
+- The [physical units and isotope masses guide](doc_design/units.md) describes the conversion scales, element tables and numerical checks.
 - The [input interfaces](../../../src/pimd/core/io/input.h) share JSON parsing and layout checks. Use `parse_layout` for startup. The [solver registry](../../../src/pimd/solver/registry.cpp) selects the method reader. The [model registry](../../../src/pimd/model/registry.cpp) selects the potential and its parameter reader. The [input and output contract](doc_design/runtime.md#input-and-output) explains which inputs each accepts.
 - The [runtime contract](doc_design/runtime.md) covers executable startup, MPI ownership, trajectory groups, bead evaluation and the [test command](doc_design/runtime.md#failure-handling-and-checks).
 

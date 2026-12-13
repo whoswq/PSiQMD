@@ -1,5 +1,6 @@
 // Cartesian interfaces and initial geometries from opendf d26e2b6e, smallmol_models.cpp.
 #include "core/math/constants.h"
+#include "core/math/element.h"
 #include "model/molecular_pes/smallmol.h"
 
 namespace psiqmd::pimd {
@@ -23,27 +24,14 @@ const char* atom_order(Species species) {
     throw std::invalid_argument("unknown smallmol species");
 }
 
-Real mass(char atom) {
-    switch (atom) {
-        case 'H':
-            return units::mass_h;
-        case 'C':
-            return units::mass_c;
-        case 'N':
-            return units::mass_n;
-        case 'O':
-            return units::mass_o;
-    }
-    throw std::logic_error("missing isotopic mass");
-}
-
 }  // namespace
 
 System molecular_system(Species species) {
     System system{3, {}, {}, {}};
-    for (char element : std::string(atom_order(species))) {
-        system.atom_types.emplace_back(1, element);
-        system.physical_mass.insert(system.physical_mass.end(), 3, mass(element));
+    for (char symbol : std::string_view(atom_order(species))) {
+        system.atom_types.emplace_back(1, symbol);
+        const auto& atom = element(system.atom_types.back());
+        system.physical_mass.insert(system.physical_mass.end(), 3, atom.default_mass_amu / units::au_2_amu);
     }
     return system;
 }

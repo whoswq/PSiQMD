@@ -58,7 +58,7 @@ cmake --build build --target pimd_tests --parallel 4
 ctest --test-dir build -R '^pimd_' --output-on-failure --no-tests=error
 ```
 
-With an MPI launcher, the [PIMD suite](../../../../tests/pimd/CMakeLists.txt) registers 26 cases. Without the multi-process cases, MPI behavior remains unverified.
+With an MPI launcher, the [PIMD suite](../../../../tests/pimd/CMakeLists.txt) registers 27 cases. Without the multi-process cases, MPI behavior remains unverified.
 
 - [Startup](../../../../tests/pimd/startup.py) checks command-line flags, snapshots, logs, duplicate keys, filesystem errors and invalid group sizes. The [registry check](../../../../tests/pimd/registry.cpp) binds an independent model and solver.
 - [Partitioning](../../../../tests/pimd/partition.cpp) uses hand-computed scalar and vector offsets. The [parallel cases](../../../../tests/pimd/parallel.cpp) check communicator membership, coverage, transfers and MPI session ownership. The [group service](../../../../tests/pimd/group_evaluation.cpp) exercises empty partitions, idle groups, overlapping views and worker failures. A failed evaluation leaves the leader’s result buffer untouched.
@@ -67,6 +67,6 @@ With an MPI launcher, the [PIMD suite](../../../../tests/pimd/CMakeLists.txt) re
 
 ## Classical execution foundations
 
-The PIMD build enables Fortran and finds the HDF5 C library. Set `HDF5_ROOT` to the serial installation prefix if discovery fails. The bundled HighFive 2.2.2 headers and license are confined to PIMD. The [conversion constants](../../../../src/pimd/core/math/constants.h) retain the existing fs convention. [Scalar Box–Muller draws](../../../../src/pimd/core/math/random.cpp) consume two 32-bit words per coordinate with no saved partner. Replay requires a compatible 624-word MT representation plus cursor. The [math test](../../../../tests/pimd/math.cpp) checks conversion values, independent midpoint draws and odd and even continuation.
+The PIMD build enables Fortran and finds the HDF5 C library. Set `HDF5_ROOT` to the serial installation prefix if discovery fails. The bundled HighFive 2.2.2 headers and license are confined to PIMD. The [unit conversions and element tables](units.md) preserve the time scale and built-in molecular masses. [Scalar Box–Muller draws](../../../../src/pimd/core/math/random.cpp) consume two 32-bit words per coordinate with no saved partner. Replay requires a compatible 624-word MT representation plus cursor. The [math test](../../../../tests/pimd/math.cpp) checks conversion values, independent midpoint draws and odd and even continuation.
 
 [PhysicalResults](../../../../src/pimd/core/state/force_frame.h) owns only energies and positive gradients. A path frame adds physical positions. The [schedule](../../../../src/pimd/core/control/schedule.h) allows a separate frame interval that must be a multiple of the sampling interval. The recorder commits any due frame with its sample, including step zero if enabled. Both counts and last steps must match the committed time grid and existing output before [continuation](../../../../src/pimd/core/io/restart.h).

@@ -2,7 +2,6 @@
 
 #include <set>
 
-#include "core/math/constants.h"
 #include "model/registry.h"
 #include "solver/thermostat/input.h"
 
@@ -40,7 +39,7 @@ MdDefinition read_md_definition(const Json& root, int nbead) {
             "expected solver.method md, nbead 1, cartesian representation and classical action");
     }
     d.integrator       = name(solver.at("integrator"), "solver.integrator");
-    d.dt               = quantity(solver.at("dt"), "solver.dt", "au", "fs", units::fs);
+    d.dt               = quantity(solver.at("dt"), "solver.dt", units::Quantity::time);
     const auto& output = root.contains("output") ? root.at("output") : Json::object();
     d.frame_fields     = read_frame_fields(output);
     d.schedule         = read_schedule(root.at("control"), output);

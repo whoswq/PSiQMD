@@ -41,13 +41,30 @@ ModelDefinition read_model_definition(const input::Json& section) {
 }
 
 System read_model_system(const input::Json& section, const ModelDefinition& model) {
-    if (!section.contains("reader")) { return input::read_system(section); }
-    input::fields(section, "system", {"reader"});
+    if (!section.contains("reader")) {
+        if (!section.contains("isotopes") || !model.default_system) { return input::read_system(section); }
+        // Check the fixed molecular layout before expanding masses by the supplied dimension.
+        const auto expected = model.default_system();
+        if (section.at("dimension") != expected.dimension ||
+            section.at("isotopes").size() != expected.atom_types.size()) {
+            throw std::invalid_argument("system.dimension or system.isotopes count differs from the model");
+        }
+        auto system = input::read_system(section);
+        if (system.atom_types != expected.atom_types) {
+            throw std::invalid_argument("system.isotopes must follow the model atom order");
+        }
+        return system;
+    }
+    input::fields(section, "system", {"reader", "isotopes"});
     if (!model.default_system || section.at("reader") != model.parameters.at("type")) {
         throw std::invalid_argument("unsupported system.reader for selected model.type");
     }
     auto system = model.default_system();
     system.validate();
+    if (section.contains("isotopes")) {
+        if (system.atom_types.empty()) { throw std::invalid_argument("system.isotopes requires model atom labels"); }
+        return input::isotope_system(std::move(system), section.at("isotopes"));
+    }
     return system;
 }
 
