@@ -12,8 +12,8 @@
 
 DECLARE_bool(help);
 DEFINE_string(p, "param.json", "JSON input file");
-DEFINE_string(d, "default", "Directory for input.json and the startup log");
-DEFINE_bool(w, false, "Allow reuse of an existing directory and update input.json");
+DEFINE_string(d, "default", "Output directory for the snapshot, log and trajectory files");
+DEFINE_bool(w, false, "Allow reuse of a directory (must be empty for MD)");
 DEFINE_bool(verbose, false, "Log each rank's trajectory group and bead interval");
 DEFINE_bool(timing, false, "Report initialization time in seconds");
 DEFINE_string(para_flag, "", "no_para, traj_para, calc_para or hybrid_para (default depends on MPI size)");
@@ -26,7 +26,7 @@ std::optional<Options> parse_options(int& argc, char**& argv) {
     gflags::SetVersionString(repo_version);
     gflags::SetUsageMessage(
         "[-p param.json] [-d directory] [-para_flag=mode] [-w] [-verbose] [-timing]\n"
-        "Initialize PIMD and report the planned layout. No trajectories are propagated.");
+        "Run classical MD with solver.method, or check the parallel layout.");
     gflags::ParseCommandLineNonHelpFlags(&argc, &argv, true);
     if (FLAGS_help) {
         gflags::ShowUsageWithFlagsRestrict(argv[0], __FILE__);

@@ -1,0 +1,254 @@
+"""End-to-end MD checks with independent HDF5 decoding, including cross-layout replay."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import h5py
+import numpy as np
+
+
+def run(case, directory, mode="no_para", ranks=1, error=None):
+    data = deepcopy(case)
+    if mode == "hybrid_para":
+        data["parallel"] = {"ranks_per_trajectory": 2}
+    path = directory.with_suffix(".json")
+    path.write_text(json.dumps(data))
+    command = [sys.argv[1]]
+    if ranks > 1:
+        split = sys.argv.index("--", 6)
+        command = [*sys.argv[4:6], str(ranks), *sys.argv[6:split], *command, *sys.argv[split + 1:]]
+    command.extend(["-p", str(path), "-d", str(directory), "-para_flag=" + mode, "-verbose"])
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=40)
+    if error is not None:
+        assert result.returncode > 0 and error.lower() in result.stdout.lower(), (command, error, result.stdout)
+        assert "Classical MD completed" not in result.stdout
+        return
+    assert result.returncode == 0, (command, result.stdout)
+    assert (directory / "input.json").read_bytes() == path.read_bytes()
+    assert "Classical MD completed." in (directory / "psipimd.INFO").read_text()
+    assert len(list(directory.glob("trajectory_*.h5"))) == data["control"]["ntraj"]
+
+
+def verify(directory, ndof, index=0):
+    with h5py.File(directory / f"trajectory_{index:06}.h5") as file:
+        attrs = file.attrs
+        assert attrs["trajectory_id"] == index and attrs["format_version"] == 1
+        assert attrs["kind"] == "trajectory" and "positive gradient" in attrs["units"]
+        d = json.loads(attrs["definition"])
+        assert d["solver"]["dt"] == 4.134137333518211
+        assert d["thermostat"]["temperature"] == 300 / 315775.01172361453
+        np.testing.assert_allclose(d["thermostat"]["gamma"], 0.01 / 41.34137333518211, rtol=1e-15)
+        assert (attrs["valid_sample_count"], attrs["last_sample_step"]) == (7, 12)
+        assert (attrs["valid_frame_count"], attrs["last_frame_step"]) == (4, 12)
+        for name in file:
+            field = file[name]
+            assert field.dtype == ("uint64" if name.endswith("step") else "float64")
+            assert np.isfinite(field[:]).all()
+        for name in ("position", "momentum", "gradient"):
+            assert file[name].shape == (4, ndof)
+        for prefix, stride in (("sample_", 2), ("frame_", 4)):
+            steps = np.arange(0, 13, stride)
+            np.testing.assert_array_equal(file[prefix + "step"][:], steps)
+            time = "time" if stride == 2 else "frame_time"
+            np.testing.assert_array_equal(file[time][:], steps * d["solver"]["dt"])
+        mass = np.array(d["system"]["physical_mass"])
+        kinetic = (0.5 * file["momentum"][:] ** 2 / mass).sum(axis=1)
+        np.testing.assert_allclose(file["kinetic_energy"][::2], kinetic, rtol=2e-15)
+        np.testing.assert_array_equal(file["total_energy"][:], file["kinetic_energy"][:] + file["potential_energy"][:])
+        with h5py.File(directory / f"checkpoint_{index:06}.h5") as saved:
+            assert saved.attrs["next_step"] == 13 and saved.attrs["definition"] == attrs["definition"]
+            assert saved["rng_state"].shape == (625,) and saved["rng_state"].dtype == "uint32"
+            for key in ("position", "momentum", "gradient"):
+                np.testing.assert_array_equal(saved[key][:], file[key][-1])
+            assert saved["potential_energy"][0] == file["potential_energy"][-1]
+
+
+def compare(first, second):
+    assert sorted(p.name for p in first.glob("*.h5")) == sorted(p.name for p in second.glob("*.h5"))
+    for path in first.glob("*.h5"):
+        with h5py.File(path) as a, h5py.File(second / path.name) as b:
+            assert dict(a.attrs) == dict(b.attrs) and set(a) == set(b)
+            for key in a:
+                assert a[key].dtype == b[key].dtype and a[key].shape == b[key].shape
+                assert a[key][:].tobytes() == b[key][:].tobytes(), (path, key)
+
+
+def cli(case, root):
+    for name, size in (("h2o", 9), ("ch4", 15), ("nh3", 12), ("h2o2", 12), ("ch2o", 12), ("h5o2", 21)):
+        case["model"]["species"] = "#" + name
+        run(case, root / name)
+        verify(root / name, size)
+    case["model"]["species"] = "#h2o"
+    nve = deepcopy(case)
+    del nve["thermostat"]
+    nve["solver"]["integrator"] = "velocity_verlet"
+    nve["initialization"]["momentum"] = "zero"
+    del nve["output"]["frame_interval"]
+    run(nve, root / "nve")
+    with h5py.File(root / "nve/trajectory_000000.h5") as file:
+        assert file["position"].shape == (7, 9) and not np.any(file["momentum"][0])
+        explicit = deepcopy(nve)
+        explicit["system"] = json.loads(file.attrs["definition"])["system"]
+        explicit["initialization"] = {"position": file["position"][0].tolist(), "momentum": [0] * 9}
+    run(explicit, root / "explicit")
+    compare(root / "nve", root / "explicit")
+    for i, (section, key, value, message) in enumerate([
+        ("model", "species", "#none", "species"), ("solver", "method", "other", "solver.method"),
+        ("solver", "action", "spring", "classical"), ("solver", "integrator", "velocity_verlet", "thermostat"),
+        ("solver", "nbead", 2, "nbead"), ("thermostat", "gamma", "1 fs", "gamma"),
+        ("output", "frame_interval", 3, "multiple"), ("initialization", "cell", [1] * 9, "cell"),
+        ("initialization", "position", [0] * 9, "coincident"),
+    ]):
+        bad = deepcopy(case)
+        bad[section][key] = value
+        run(bad, root / f"bad{i}", error=message)
+    for index, incomplete in enumerate(({"solver": {"method": "md"}}, {"model": case["model"]},
+                                        {"solver": {"integrator": "BAOAB"}})):
+        run(incomplete, root / f"missing{index}", error="ntraj")
+    mismatched = resume_case(case, root / "ch2o/checkpoint_000000.h5")
+    mismatched["restart"]["mode"] = "import"
+    mismatched["model"]["species"] = "#nh3"
+    mismatched["system"] = {"dimension": 3, "physical_mass": [1800] * 12}
+    run(mismatched, root / "mismatched", error="incompatible MD import")
+    silent = deepcopy(case)
+    silent["control"].update(initial_sample=False, sample_interval=0)
+    silent["output"].pop("frame_interval")
+    del silent["estimators"]
+    run(silent, root / "silent")
+    with h5py.File(root / "silent/trajectory_000000.h5") as f:
+        assert f.attrs["valid_frame_count"] == f.attrs["valid_sample_count"] == 0
+        assert f["position"].shape == (0, 9)
+    silent = resume_case(silent, root / "silent/trajectory_000000.h5")
+    silent["restart"]["mode"] = "import"
+    run(silent, root / "noframe", error="no valid frame")
+    nve["initialization"]["momentum"] = "thermal"
+    run(nve, root / "cold", error="temperature")
+    nve["initialization"]["temperature"] = "300 K"
+    run(nve, root / "hot")
+    with h5py.File(root / "hot/trajectory_000000.h5") as a, h5py.File(root / "h2o/trajectory_000000.h5") as b:
+        np.testing.assert_array_equal(a["momentum"][0], b["momentum"][0])
+
+
+def resume_case(case, source):
+    new = deepcopy(case)
+    del new["initialization"]
+    new["restart"] = {"mode": "resume", "file": str(source)}
+    return new
+
+
+def restart(case, root):
+    run(case, root / "full")
+    part = deepcopy(case)
+    part["control"]["nstep"] = 8
+    part["output"]["checkpoint_interval"] = 5
+    source = root / "part"
+    run(part, source)
+    checkpoint = source / "checkpoint_000000.h5"
+    history = source / "trajectory_000000.h5"
+    before = (checkpoint.read_bytes(), history.read_bytes())
+    new = resume_case(case, checkpoint)
+    run(new, root / "resumed")
+    compare(root / "full", root / "resumed")
+    assert before == (checkpoint.read_bytes(), history.read_bytes())
+    with h5py.File(checkpoint) as saved, h5py.File(history) as frames:
+        for i, (file, take_p, momentum) in enumerate(((checkpoint, True, None), (history, False, "thermal"),
+                                                     (history, True, None), (checkpoint, False, [0.25] * 9))):
+            imported = deepcopy(new)
+            imported["restart"] = {"mode": "import", "file": str(file), "momentum": take_p}
+            imported["random"]["seed"] = 42
+            if not take_p:
+                imported["initialization"] = {"momentum": momentum}
+            run(imported, root / f"import{i}")
+            with h5py.File(root / f"import{i}/trajectory_000000.h5") as f:
+                assert f["frame_step"][0] == 0
+                src, row = (saved, slice(None)) if file == checkpoint else (frames, -1)
+                np.testing.assert_array_equal(f["position"][0], src["position"][row])
+                if take_p:
+                    np.testing.assert_array_equal(f["momentum"][0], src["momentum"][row])
+                elif isinstance(momentum, list):
+                    np.testing.assert_array_equal(f["momentum"][0], momentum)
+                else:
+                    assert np.any(f["momentum"][0]) and not np.array_equal(f["momentum"][0], frames["momentum"][-1])
+    for i, (section, key, value) in enumerate([
+        ("random", "seed", 1), ("solver", "dt", 1.0), ("thermostat", "temperature", "299 K"),
+        ("thermostat", "gamma", 0.1), ("control", "sample_interval", 1), ("control", "initial_sample", False),
+        ("output", "frame_interval", 6),
+    ]):
+        bad = deepcopy(new)
+        bad[section][key] = value
+        run(bad, root / f"incompatible{i}", error="incompatible")
+    changed_mass = deepcopy(new)
+    with h5py.File(history) as f:
+        changed_mass["system"] = json.loads(f.attrs["definition"])["system"]
+    changed_mass["system"]["physical_mass"][0] += 1
+    run(changed_mass, root / "mass", error="incompatible")
+    other = deepcopy(part)
+    other["initialization"]["momentum"] = "zero"
+    run(other, root / "unrelated")
+    shutil.copyfile(checkpoint, root / "unrelated" / checkpoint.name)
+    run(resume_case(case, root / "unrelated"), root / "wronghistory", error="history boundary")
+    for i, key in enumerate(("valid_sample_count", "last_frame_step")):
+        target = root / f"damaged{i}"
+        shutil.copytree(source, target)
+        with h5py.File(target / history.name, "r+") as f:
+            f.attrs.modify(key, 999)
+        run(resume_case(case, target), root / f"progress{i}", error="output")
+    target = root / "overlap"
+    shutil.copytree(root / "full", target)
+    with h5py.File(target / checkpoint.name, "r+") as f:
+        f["position"][0] += 0.01
+    run(resume_case(case, target), root / "wrongframe", error="disagrees with frame")
+    with h5py.File(target / history.name, "r+") as f:
+        del f["momentum"]
+    selected = resume_case(case, target / history.name)
+    selected["restart"].update(mode="import", momentum=True)
+    run(selected, root / "missingmomentum", error="momentum")
+    selected["restart"]["momentum"] = False
+    run(selected, root / "positiononly")
+    for i, (path, key, value, message) in enumerate([
+        (history, "sample_step", 3, "step or time"), (history, "frame_time", 1, "step or time"),
+        (history, "gradient", np.nan, "nonfinite"), (checkpoint, "position", np.inf, "nonfinite"),
+        (checkpoint, "rng_state", 999, "cursor"), (checkpoint, "momentum", None, "momentum"),
+        (history, "position", None, "position"),
+    ]):
+        shutil.copytree(source, root / f"corrupt{i}")
+        with h5py.File(root / f"corrupt{i}" / path.name, "r+") as f:
+            if value is None:
+                shape = f[key].shape
+                del f[key]
+                f.create_dataset(key, shape if i == 5 else (1,), dtype="float32" if i == 5 else "float64")
+            else:
+                f[key][-1 if key == "rng_state" else 0] = value
+        run(resume_case(case, root / f"corrupt{i}"), root / f"reject{i}", error=message)
+
+
+def mpi(case, root):
+    case["control"]["ntraj"] = 5
+    run(case, root / "serial")
+    for mode, ranks in (("traj_para", 4), ("calc_para", 3), ("hybrid_para", 4)):
+        run(case, root / mode, mode, ranks)
+        compare(root / "serial", root / mode)
+    part = deepcopy(case)
+    part["control"]["nstep"] = 5
+    part["output"]["checkpoint_interval"] = 5
+    run(part, root / "part", "traj_para", 4)
+    resume = resume_case(case, root / "part")
+    run(resume, root / "joined", "hybrid_para", 4)
+    compare(root / "serial", root / "joined")
+    with h5py.File(root / "part/checkpoint_000001.h5", "r+") as f:
+        f.attrs.modify("trajectory_id", 0)
+    run(resume, root / "fail", "hybrid_para", 4, error="trajectory 1")
+    assert not (root / "fail/trajectory_000002.h5").exists()
+
+
+if __name__ == "__main__":
+    config = json.loads(Path(sys.argv[2]).read_text())
+    config["control"].update(ntraj=1, nstep=12, check_interval=3, sample_interval=2)
+    config["output"].update(frame_interval=4, checkpoint_interval=6)
+    with tempfile.TemporaryDirectory() as temp:
+        {"cli": cli, "restart": restart, "mpi": mpi}[sys.argv[3]](config, Path(temp))

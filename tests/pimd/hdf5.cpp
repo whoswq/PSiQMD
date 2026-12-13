@@ -50,7 +50,7 @@ void exercise(const fs::path& root) {
     writer.close();
     const auto previous = read_checkpoint(checkpoint);
     check(previous.run->next_step == 4 && previous.state->force.energy[0] == 42, "previous checkpoint lost");
-    const auto imported = read_initial({Start::import, trajectory.string(), true}, d.system, 9);
+    const auto imported = read_initial({Start::import, trajectory.string(), true}, d, 9);
     check(imported.momentum[0] == 1, "last valid frame");
     d.schedule.nstep               = 9;
     d.schedule.checkpoint_interval = 1;
@@ -61,7 +61,7 @@ void exercise(const fs::path& root) {
               restored.state.force.gradient[0] == 13 && restored.state.particles.momentum[0] == 11,
           "saved state");
     next.close();
-    check(read_initial({Start::import, trajectory_path(root / "new", 0).string(), true}, d.system, 0).momentum[0] == 11,
+    check(read_initial({Start::import, trajectory_path(root / "new", 0).string(), true}, d, 0).momentum[0] == 11,
           "copied uncommitted tail");
     fs::resize_file(checkpoint, 12);
     reject<std::exception>("open", [&] { read_checkpoint(checkpoint); });

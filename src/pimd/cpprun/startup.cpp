@@ -5,10 +5,12 @@
 #include <array>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <stdexcept>
 
 #include "core/io/input.h"
 #include "core/io/snapshot.h"
+#include "cpprun/md.h"
 #include "version.h"
 
 namespace psiqmd::pimd {
@@ -21,6 +23,7 @@ struct RunConfig {
     int  nbead                = 1;
     int  ranks_per_trajectory = 1;
     bool verbose              = false;
+    bool calculation          = false;
 };
 
 int ranks_per_trajectory(std::optional<int> ranks, const std::string& mode, int world_size) {
@@ -42,16 +45,44 @@ RunConfig read_input(const Options& options, int world_size, std::string& snapsh
         const auto counts = parse_layout(snapshot);
         const int  ranks  = ranks_per_trajectory(counts.ranks_per_trajectory, mode, world_size);
         checked_group_count(world_size, ranks, counts.ntraj);
-        return {counts.ntraj, counts.nbead, ranks, options.verbose};
+        if (counts.calculation && (snapshot.size() > std::numeric_limits<int>::max() ||
+                                   options.directory.size() > std::numeric_limits<int>::max())) {
+            throw std::invalid_argument("MD input or directory exceeds MPI count range");
+        }
+        return {counts.ntraj, counts.nbead, ranks, options.verbose, counts.calculation};
     } catch (const std::exception& error) { throw std::runtime_error(options.input + ": " + error.what()); }
 }
 
-// WORLD rank zero retains the raw input, paths and logging options. Broadcast only
-// the fields that control group membership, allocation and collective order.
+// Layout probes retain their root-only snapshot. MD ranks parse identical bytes and use
+// the same root-selected output path, even if their local command lines differ.
 void broadcast_config(RunConfig& config) {
-    int values[] = {config.ntraj, config.nbead, config.ranks_per_trajectory, config.verbose};
-    MPI_Bcast(values, 4, MPI_INT, 0, MPI_COMM_WORLD);
-    config = {values[0], values[1], values[2], values[3] != 0};
+    int values[] = {config.ntraj, config.nbead, config.ranks_per_trajectory, config.verbose, config.calculation};
+    MPI_Bcast(values, 5, MPI_INT, 0, MPI_COMM_WORLD);
+    config = {values[0], values[1], values[2], values[3] != 0, values[4] != 0};
+}
+
+bool prepare_calculation(const Options& options, const MpiSession& session, std::string& snapshot,
+                         std::optional<MdCalculation>& calculation) {
+    std::string directory;
+    int         lengths[2]{};
+    if (session.rank() == 0) {
+        lengths[0] = static_cast<int>(snapshot.size());
+        lengths[1] = static_cast<int>(options.directory.size());
+    }
+    MPI_Bcast(lengths, 2, MPI_INT, 0, MPI_COMM_WORLD);
+    if (!on_each_rank(MPI_COMM_WORLD, "MD input allocation", [&] {
+            snapshot.resize(lengths[0]);
+            if (session.rank() == 0) {
+                directory = options.directory;
+            } else {
+                directory.resize(lengths[1]);
+            }
+        })) {
+        return false;
+    }
+    MPI_Bcast(snapshot.data(), lengths[0], MPI_CHAR, 0, MPI_COMM_WORLD);
+    MPI_Bcast(directory.data(), lengths[1], MPI_CHAR, 0, MPI_COMM_WORLD);
+    return on_each_rank(MPI_COMM_WORLD, "MD setup", [&] { calculation.emplace(parse_run_input(snapshot), directory); });
 }
 
 // Five MPI_INT elements per WORLD rank in group, local rank, leader, begin, end order.
@@ -142,12 +173,19 @@ bool initialize(const MpiSession& session, const Options& options, std::chrono::
         return false;
     }
     broadcast_config(config);
+    std::optional<MdCalculation> calculation;
+    if (config.calculation && !prepare_calculation(options, session, snapshot, calculation)) { return false; }
 
     const TrajectoryGroups  groups(session, config.ranks_per_trajectory, config.ntraj);
     std::vector<RankLayout> layouts;  // [WORLD size] on the verbose root, empty otherwise
     if (!prepare_layout(session, config, groups, layouts)) { return false; }
-    if (!on_root(MPI_COMM_WORLD, "snapshot",
-                 [&] { write_snapshot(options.directory, options.overwrite, snapshot); })) {
+    if (!on_root(MPI_COMM_WORLD, "snapshot", [&] {
+            // Protect previous histories and input snapshots even when a startup probe allows reuse.
+            if (calculation && fs::exists(options.directory) && !fs::is_empty(options.directory)) {
+                throw std::invalid_argument("MD requires a new or empty output directory " + options.directory);
+            }
+            write_snapshot(options.directory, options.overwrite, snapshot);
+        })) {
         return false;
     }
 
@@ -163,9 +201,11 @@ bool initialize(const MpiSession& session, const Options& options, std::chrono::
         log->flush();
     });
     if (!ready) { return false; }
+    if (calculation && !calculation->run(groups)) { return false; }
     return on_root(MPI_COMM_WORLD, "log completion", [&] {
         // Announce success on the terminal only after verifying the final file write.
-        constexpr char message[] = "Runtime initialization completed.\nPIMD solver integration pending.";
+        const char* message = calculation ? "Classical MD completed."
+                                          : "Runtime initialization completed.\nPIMD solver integration pending.";
         google::SetStderrLogging(google::GLOG_ERROR);
         LOG(INFO) << message;
         log->flush();

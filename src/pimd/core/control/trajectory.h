@@ -10,7 +10,8 @@
 namespace psiqmd::pimd {
 
 // Bind the method's typed parameters, state and scratch on the leader for this invocation.
-// Record computes a sample and passes it to a writer. Return only after successful publication.
+// Record publishes the sample and, if schedule.writes_frame(step), its frame.
+// Return only after successful publication of all due fields.
 // Checkpoint sees a committed boundary after any exchange. Throw on any failed operation.
 struct Operations {
     using Operation = std::function<void(StepInfo)>;

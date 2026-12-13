@@ -1,4 +1,4 @@
-// PIMD startup protocol and root-only output.
+// PIMD startup protocol and group-leader execution.
 #pragma once
 
 #include <chrono>
@@ -9,7 +9,7 @@
 
 namespace psiqmd::pimd {
 
-// Process-local options. Only WORLD rank zero accesses the filesystem.
+// Process-local options. WORLD rank zero reads input and owns the startup log.
 struct Options {
     std::string                input;
     std::string                directory;
@@ -20,7 +20,7 @@ struct Options {
 };
 
 // All WORLD ranks enter with an active session and return the same status for
-// recoverable setup and output errors. A successful return completes setup only.
+// recoverable setup and output errors. Structured solver inputs also run trajectories.
 bool initialize(const MpiSession& session, const Options& options, std::chrono::steady_clock::time_point start);
 
 }  // namespace psiqmd::pimd

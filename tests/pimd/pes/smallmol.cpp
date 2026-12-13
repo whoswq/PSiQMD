@@ -9,13 +9,14 @@
 #include "reference.h"
 
 extern "C" {
-void h2opot_ccall(double*, double*, double*, double*, int*);
-void h2o2_pot_cart_ccall(double*, double*, double*, double*, int*);
-void nh3_pot_cart_ccall(double*, double*, double*, double*, int*);
-void ch2o_pot_cart_ccall(double*, double*, double*, double*, int*);
-void ch4_pot_cart_ccall(double*, double*, double*, double*, int*);
-void h5o2_pot_cart_ccall(double*, double*, double*, double*, int*);
-void pes_hcho_pot_cart_b_dv(double*, double*, double*, double*);
+extern int pimd_pes_error;
+void       h2opot_ccall(double*, double*, double*, double*, int*);
+void       h2o2_pot_cart_ccall(double*, double*, double*, double*, int*);
+void       nh3_pot_cart_ccall(double*, double*, double*, double*, int*);
+void       ch2o_pot_cart_ccall(double*, double*, double*, double*, int*);
+void       ch4_pot_cart_ccall(double*, double*, double*, double*, int*);
+void       h5o2_pot_cart_ccall(double*, double*, double*, double*, int*);
+void       pes_hcho_pot_cart_b_dv(double*, double*, double*, double*);
 }
 
 namespace {
@@ -186,6 +187,10 @@ void check_model(Model model, const Json& old, const Json& frozen) {
             if (model.species == Species::ch2o) {
                 // Also exercise the legacy 12-direction entry against an
                 // asymmetric geometry before switching to the H5O2 AD stack.
+                Array collinear{1, 0, 0, 0, 0, 0, 0, 1, 0, -1, 0, 0};
+                pes_hcho_pot_cart_b_dv(collinear.data(), &v, g.data(), h.data());
+                check(pimd_pes_error != 0, "CH2O second collinear angle");
+                pimd_pes_error = 0;
                 pes_hcho_pot_cart_b_dv(position.data(), &v, g.data(), h.data());
                 check(std::isfinite(v) && std::all_of(h.begin(), h.end(), [](Real y) { return std::isfinite(y); }),
                       "CH2O AD");

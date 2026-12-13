@@ -101,6 +101,12 @@ Real maximum_relative_error(Step steps) {
 
 int main() {
     try {
+        MdParameters params({1, 2}, 0.1);
+        MdState      wrong(1);
+        MdWorkspace  work;
+        RandomEngine rng;
+        reject("dimensions", [&] { velocity_verlet(params, wrong, work, oscillator, rng, {0, 1}); });
+        reject("dimensions", [&] { kinetic_energy(MdParameters({1}, 0.1), MdState(2)); });
         one_step_and_reversal();
         half_drift_rounding();
         const Real coarse = maximum_relative_error(600);

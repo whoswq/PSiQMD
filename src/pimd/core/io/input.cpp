@@ -96,11 +96,15 @@ LayoutCounts read_layout(const Json& root, InputMode mode) {
         if (!trajectories) { throw std::invalid_argument("run input requires control.ntraj"); }
         if (!beads) { throw std::invalid_argument("run input requires solver.nbead"); }
     }
-    const bool calculation = (root.contains("solver") && root.at("solver").contains("method")) ||
-                             (!root.contains("solver_parm") &&
-                              (root.contains("initialization") || root.contains("restart") ||
-                               root.contains("thermostat") || root.contains("system") || root.contains("estimators") ||
-                               (root.contains("control") && root.at("control").contains("nstep"))));
+    const auto scientific_solver =
+        root.contains("solver") && (root.at("solver").contains("integrator") || root.at("solver").contains("action") ||
+                                    root.at("solver").contains("representation"));
+    const bool calculation =
+        (root.contains("solver") && root.at("solver").contains("method")) ||
+        (!root.contains("solver_parm") &&
+         (scientific_solver || root.contains("model") || root.contains("initialization") || root.contains("restart") ||
+          root.contains("thermostat") || root.contains("system") || root.contains("estimators") ||
+          (root.contains("control") && root.at("control").contains("nstep"))));
     return {trajectories.value_or(1), beads.value_or(1), ranks, calculation};
 }
 

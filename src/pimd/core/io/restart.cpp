@@ -33,10 +33,23 @@ MdCheckpoint read_checkpoint(const fs::path& path) {
         h5::dataset<Real>(file, key, {values.size()}).read(values.data());
     });
     validate_md_state(definition.system.ndof(), state);
-    return {std::move(definition), std::move(run), std::move(state)};
+    HistoryEnd history;
+    if (run.output.samples) {
+        history.energies.resize(definition.estimators.size());
+        h5::dataset<Real>(file, "last_sample", {history.energies.size()}).read(history.energies.data());
+    }
+    if (run.output.frames) {
+        history.frame.resize(checked_product(3, definition.system.ndof()));
+        h5::dataset<Real>(file, "last_frame", {3, definition.system.ndof()}).read(history.frame.data());
+    }
+    return {
+        {std::move(definition), std::move(run), std::move(state)},
+        std::move(history)
+    };
 }
 
-void write_checkpoint(const fs::path& path, const RunDefinition& definition, const MdTrajectory& trajectory) {
+void write_checkpoint(const fs::path& path, const RunDefinition& definition, const MdTrajectory& trajectory,
+                      const HistoryEnd& history) {
     const auto  saved     = make_checkpoint(definition, trajectory, [](const RunDefinition& d, const MdState& state) {
         validate_md_state(d.system.ndof(), state);
     });
@@ -49,6 +62,14 @@ void write_checkpoint(const fs::path& path, const RunDefinition& definition, con
         file.createAttribute("next_step", run.next_step);
         file.createDataSet("rng_state", serialize_engine(run.rng));
         checkpoint_fields(state, [&](const char* key, const Array& values) { file.createDataSet(key, values); });
+        if (run.output.samples) { file.createDataSet("last_sample", history.energies); }
+        if (run.output.frames) {
+            if (history.frame.size() != checked_product(3, definition.system.ndof())) {
+                throw std::invalid_argument("invalid history frame size");
+            }
+            file.createDataSet<Real>("last_frame", HighFive::DataSpace({3, definition.system.ndof()}))
+                .write_raw(history.frame.data());
+        }
         h5::publish(file, run.output);
         file.close();
 
@@ -56,7 +77,9 @@ void write_checkpoint(const fs::path& path, const RunDefinition& definition, con
         const auto  verified = read_checkpoint(temporary);
         const auto& restored = *verified.state;
         if (verified.run->next_step != run.next_step || verified.run->trajectory_id != run.trajectory_id ||
-            verified.run->rng != run.rng || encode_definition(*verified.definition) != encode_definition(definition) ||
+            verified.run->rng != run.rng || verified.history.energies != history.energies ||
+            verified.history.frame != history.frame ||
+            encode_definition(*verified.definition) != encode_definition(definition) ||
             restored.particles.position != state.particles.position ||
             restored.particles.momentum != state.particles.momentum || restored.force.energy != state.force.energy ||
             restored.force.gradient != state.force.gradient) {

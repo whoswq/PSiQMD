@@ -10,7 +10,16 @@
 namespace psiqmd::pimd {
 
 using MdTrajectory = Trajectory<MdState>;
-using MdCheckpoint = Checkpoint<MdState>;
+// Store actual boundary observations to distinguish histories with identical settings
+// but different initial conditions, including checkpoints between output events.
+struct HistoryEnd {
+    Array energies;  // [estimators] last energy sample in requested order, or empty
+    Array frame;     // [3,D] position, momentum, gradient of last valid frame, or empty
+};
+
+struct MdCheckpoint : Checkpoint<MdState> {
+    HistoryEnd history;
+};
 
 std::filesystem::path trajectory_path(const std::filesystem::path& directory, std::uint64_t id);
 std::filesystem::path checkpoint_path(const std::filesystem::path& directory, std::uint64_t id);
@@ -32,9 +41,9 @@ class TrajectoryWriter {
 };
 
 // A directory selects the same global ID. A single file may seed a new trajectory ID on import.
-InitialConfiguration read_initial(const RestartInput& selection, const System& system, std::uint64_t id);
+InitialConfiguration read_initial(const RestartInput& selection, const RunDefinition& definition, std::uint64_t id);
 MdCheckpoint         read_checkpoint(const std::filesystem::path& path);
 void                 write_checkpoint(const std::filesystem::path& path, const RunDefinition& definition,
-                                      const MdTrajectory& trajectory);
+                                      const MdTrajectory& trajectory, const HistoryEnd& history);
 
 }  // namespace psiqmd::pimd

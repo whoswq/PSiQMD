@@ -2,6 +2,8 @@
 #pragma once
 
 #include <highfive/H5File.hpp>
+#include <memory>
+#include <type_traits>
 
 #include "core/io/input.h"
 #include "core/state/run_state.h"
@@ -22,7 +24,16 @@ T attribute(const File& file, const std::string& key) {
         !(field.getDataType() == HighFive::create_datatype<T>())) {
         throw std::invalid_argument("invalid HDF5 attribute " + key);
     }
-    return field.read<T>();
+    if constexpr (std::is_same_v<T, std::string>) {
+        // HighFive 2.2.2 does not reclaim variable-length H5T_STRING attribute storage.
+        char*      value  = nullptr;
+        const auto status = H5Aread(field.getId(), field.getDataType().getId(), &value);
+        std::unique_ptr<char, decltype(&H5free_memory)> owner(value, H5free_memory);
+        if (status < 0 || !value) { throw std::runtime_error("cannot read HDF5 string " + key); }
+        return std::string(value);
+    } else {
+        return field.read<T>();
+    }
 }
 
 // Fixed extents include unused capacity. Inspect only the committed prefix.

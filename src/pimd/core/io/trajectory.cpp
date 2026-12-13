@@ -1,5 +1,6 @@
 #include "core/io/trajectory.h"
 
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <sstream>
@@ -63,7 +64,7 @@ T scalar(const HighFive::DataSet& field, Step row) {
     return value;
 }
 
-void read_vector(const HighFive::DataSet& field, Step row, Array& buffer) {
+void read_vector(const HighFive::DataSet& field, Step row, View buffer) {
     field.select({row, 0}, {1, buffer.size()}).read(buffer.data());
     for (Real x : buffer) {
         if (!std::isfinite(x)) { throw std::invalid_argument("nonfinite frame field " + field.getPath()); }
@@ -91,6 +92,57 @@ struct Columns {
     std::vector<HighFive::DataSet>           vectors;
 };
 
+Real energy_field(const std::string& key, Real potential, Real kinetic) {
+    if (key == "potential_energy") { return potential; }
+    if (key == "kinetic_energy") { return kinetic; }
+    if (key == "total_energy") { return potential + kinetic; }
+    throw std::invalid_argument("unknown estimator " + key);
+}
+
+HistoryEnd boundary(const Columns& columns, const RunDefinition& d, const OutputProgress& progress) {
+    HistoryEnd result;
+    if (progress.samples) {
+        for (const auto& key : d.estimators) {
+            result.energies.push_back(scalar<Real>(columns.energies.at(key), progress.samples - 1));
+        }
+    }
+    if (progress.frames) {
+        const auto n = d.system.ndof();
+        result.frame.resize(checked_product(3, n));
+        for (std::size_t i = 0; i < 3; ++i) {
+            read_vector(columns.vectors[i], progress.frames - 1, View(result.frame).subspan(i * n, n));
+        }
+    }
+    return result;
+}
+
+// An overlapping sample or frame must also match the saved dynamical state.
+void check_boundary(const MdCheckpoint& saved, const HistoryEnd& found) {
+    const auto& run   = *saved.run;
+    const auto& d     = *saved.definition;
+    const auto& state = *saved.state;
+    if (saved.history.energies != found.energies || saved.history.frame != found.frame) {
+        throw std::invalid_argument("checkpoint and trajectory history boundary differ");
+    }
+    if (run.output.last_sample == run.next_step - 1) {
+        const Real kinetic = kinetic_energy(MdParameters(d.system.physical_mass, d.solver.dt), state);
+        for (std::size_t i = 0; i < d.estimators.size(); ++i) {
+            if (energy_field(d.estimators[i], state.force.energy[0], kinetic) != found.energies.at(i)) {
+                throw std::invalid_argument("checkpoint energy disagrees with sample");
+            }
+        }
+    }
+    if (run.output.last_frame == run.next_step - 1) {
+        auto first = found.frame.begin();
+        for (const auto* data : {&state.particles.position, &state.particles.momentum, &state.force.gradient}) {
+            if (!std::equal(data->begin(), data->end(), first)) {
+                throw std::invalid_argument("checkpoint disagrees with frame");
+            }
+            first += data->size();
+        }
+    }
+}
+
 void check_time(const HighFive::DataSet& steps, const HighFive::DataSet& times, Step row, Step expected,
                 const RunDefinition& d) {
     if (scalar<Step>(steps, row) != expected || scalar<Real>(times, row) != time_at(expected, d)) {
@@ -99,12 +151,15 @@ void check_time(const HighFive::DataSet& steps, const HighFive::DataSet& times, 
 }
 
 // Validate the prefix with bounded memory. Extra records beyond the checkpoint stay in the source.
-void copy_prefix(h5::File& source, const RunDefinition& old, Columns& destination, const OutputProgress& prefix) {
-    Columns from(source, old, false);
-    Array   buffer(old.system.ndof());  // [D] one Cartesian field
+OutputProgress copy_prefix(const Columns& from, const RunDefinition& old, Columns& destination,
+                           const OutputProgress& prefix) {
+    OutputProgress copied;
+    Array          buffer(old.system.ndof());  // [D] one Cartesian field
     for (Step i = 0; i < prefix.samples; ++i) {
         const Step step = grid(old.schedule, false, i);
         check_time(from.step, from.time, i, step, old);
+        ++copied.samples;
+        copied.last_sample = step;
         destination.step.select({i}, {1}).write(step);
         destination.time.select({i}, {1}).write(time_at(step, old));
         for (auto& [key, column] : destination.energies) {
@@ -116,6 +171,8 @@ void copy_prefix(h5::File& source, const RunDefinition& old, Columns& destinatio
     for (Step i = 0; i < prefix.frames; ++i) {
         const Step step = grid(old.schedule, true, i);
         check_time(from.frame_step, from.frame_time, i, step, old);
+        ++copied.frames;
+        copied.last_frame = step;
         destination.frame_step.select({i}, {1}).write(step);
         destination.frame_time.select({i}, {1}).write(time_at(step, old));
         for (std::size_t j = 0; j < from.vectors.size(); ++j) {
@@ -123,6 +180,7 @@ void copy_prefix(h5::File& source, const RunDefinition& old, Columns& destinatio
             destination.vectors[j].select({i, 0}, {1, buffer.size()}).write_raw(buffer.data());
         }
     }
+    return copied;
 }
 
 }  // namespace
@@ -167,16 +225,7 @@ void TrajectoryWriter::record(Step step, const MdState& state, Real kinetic) {
     columns.step.select({i}, {1}).write(step);
     columns.time.select({i}, {1}).write(time);
     for (auto& [key, column] : columns.energies) {
-        Real value;
-        if (key == "potential_energy") {
-            value = potential;
-        } else if (key == "kinetic_energy") {
-            value = kinetic;
-        } else if (key == "total_energy") {
-            value = total;
-        } else {
-            throw std::invalid_argument("unknown estimator " + key);
-        }
+        const auto value = energy_field(key, potential, kinetic);
         column.select({i}, {1}).write(value);
     }
     next.last_sample = step;
@@ -205,12 +254,16 @@ MdTrajectory TrajectoryWriter::restore(const fs::path& checkpoint) {
     const auto  available = checked_progress(history, old);
     const auto& prefix    = saved.run->output;
     if (h5::attribute<Step>(history, "trajectory_id") != w.trajectory_id || !compatible(old, w.definition) ||
-        available.samples < prefix.samples || available.frames < prefix.frames) {
+        !compatible(*saved.definition, w.definition) || saved.run->trajectory_id != w.trajectory_id ||
+        saved.run->next_step - 1 > w.definition.schedule.nstep || available.samples < prefix.samples ||
+        available.frames < prefix.frames) {
         throw std::invalid_argument("incompatible or incomplete trajectory history");
     }
-    auto live = resume(w.definition, w.trajectory_id, saved, prefix,
+    const Columns from(history, old, false);
+    check_boundary(saved, boundary(from, old, prefix));
+    const auto copied = copy_prefix(from, old, w.columns.value(), prefix);
+    auto live = resume(w.definition, w.trajectory_id, saved, copied,
                        [](const RunDefinition& d, const MdState& state) { validate_md_state(d.system.ndof(), state); });
-    copy_prefix(history, old, w.columns.value(), prefix);
     h5::publish(w.file, prefix);
     w.output = prefix;
     return live;
@@ -223,7 +276,7 @@ void TrajectoryWriter::checkpoint(const MdTrajectory& trajectory) {
         run.output.frames != w.output.frames) {
         throw std::invalid_argument("checkpoint disagrees with MD output");
     }
-    write_checkpoint(w.checkpoint_file, w.definition, trajectory);
+    write_checkpoint(w.checkpoint_file, w.definition, trajectory, boundary(w.columns.value(), w.definition, w.output));
 }
 
 void TrajectoryWriter::close() {
@@ -231,7 +284,8 @@ void TrajectoryWriter::close() {
     impl_->file.close();
 }
 
-InitialConfiguration read_initial(const RestartInput& selection, const System& system, Step id) {
+InitialConfiguration read_initial(const RestartInput& selection, const RunDefinition& definition, Step id) {
+    const auto&    system = definition.system;
     const fs::path source(selection.file);
     const auto     path = source_path(source, id, true);
     h5::File       file(path.string());
@@ -240,8 +294,8 @@ InitialConfiguration read_initial(const RestartInput& selection, const System& s
     const auto old       = h5::read_header(file, kind);
     const auto source_id = h5::attribute<Step>(file, "trajectory_id");
     const auto n         = system.ndof();
-    if ((fs::is_directory(source) && source_id != id) || old.system.ndof() != n ||
-        old.system.dimension != system.dimension ||
+    if (old.model.species != definition.model.species || (fs::is_directory(source) && source_id != id) ||
+        old.system.ndof() != n || old.system.dimension != system.dimension ||
         (!system.atom_types.empty() && !old.system.atom_types.empty() && system.atom_types != old.system.atom_types)) {
         throw std::invalid_argument("incompatible MD import system or trajectory");
     }

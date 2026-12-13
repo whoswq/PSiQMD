@@ -277,6 +277,9 @@ CONTAINS
           abs1 = -cosb
         END IF
         IF (abs1 .GE. 1d0) THEN
+          ! Undo the first angle's saves before returning to the caller.
+          CALL POPREAL8_DV(result1, result1d, nbdirs)
+          CALL POPREAL8_DV(r(4), rd(:, 4), nbdirs)
           pes_error = 1
           return
         ELSE

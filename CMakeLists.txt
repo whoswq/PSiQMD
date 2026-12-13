@@ -124,11 +124,6 @@ endif()
 # Embed the PSiQMD revision in the executables.
 include(repo)
 get_repo_info(GIT_BRANCH GIT_DATE GIT_HASH GIT_STATUS)
-configure_file(
-  ${CMAKE_SOURCE_DIR}/version/version.h.in
-  ${CMAKE_SOURCE_DIR}/generate/version.h
-  @ONLY
-)
 set(PSINAD_GIT_VERSION ${GIT_HASH})
 
 # If no custom executable output path is specified, set it to the binary directory
@@ -179,9 +174,12 @@ if(PSINAD_BUILD_CXX_BACKENDS)
     add_subdirectory(thirdpart/fparser)
 endif()
 if(PSINAD_BUILD_SHARED_LIB OR PSINAD_BUILD_STATIC_LIB OR PSINAD_BUILD_CXX_BACKENDS)
+    configure_file(version/version.h.in "${CMAKE_SOURCE_DIR}/generate/version.h" @ONLY)
     add_subdirectory(src/nad)
 endif()
 if(PSIPIMD_BUILD)
+    # Independent toolchains must not overwrite one another's generated header.
+    configure_file(version/version.h.in "${PROJECT_BINARY_DIR}/generate/version.h" @ONLY)
     enable_language(Fortran)
     add_subdirectory(src/pimd)
 endif()
