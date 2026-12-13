@@ -1,4 +1,4 @@
-#include "cpprun/startup.h"
+#include "core/control/startup.h"
 
 #include <glog/logging.h>
 
@@ -10,7 +10,7 @@
 
 #include "core/io/input.h"
 #include "core/io/snapshot.h"
-#include "cpprun/md.h"
+#include "solver/md/run.h"
 #include "version.h"
 
 namespace psiqmd::pimd {

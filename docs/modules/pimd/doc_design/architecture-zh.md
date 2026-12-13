@@ -2,11 +2,11 @@
 
 **让可以独立改变的科学选择在代码中也能独立改变。** 选势能面、选坐标表示、选系综、选积分器和分配 MPI 进程，分别回答不同的问题。如果换一种并行布局就得改积分公式，或者增加一个估计量就得改力场的继承关系，应当先检查这些职责在哪里混到了一起。
 
-[第三阶段批准方案原文](../doc_proposals/solvers/stage-3-approved-zh.md)保留了当时的设计取舍、候选接口和验收条件。本文说明今后扩展 PIMD 时如何沿用这些原则。[接口与验证范围](contracts-zh.md)给出当前实现和测试依据。下文涉及的具体物理方法用于说明设计，尚未迁入程序。
+[第三阶段批准方案原文](../doc_proposals/solvers/stage-3-approved-zh.md)保留了当时的设计取舍、候选接口和验收条件。本文说明今后扩展 PIMD 时如何沿用这些原则。[接口与验证范围](contracts-zh.md)给出当前实现和测试依据。[小分子力场](model/smallmol.md)和[经典 MD](solvers/md.md)已接入程序。下文的路径积分方法仍为设计示例。
 
 ## 核心目录与依赖
 
-`src/pimd/` 下的 `cpprun/` 负责启动，`model/` 和 `solver/` 分别实现具体模型和算法。`core/` 的七个子目录提供各方法共用的类型、计算工具和运行接口。
+`src/pimd/cpprun/` 只放[主程序](../../../../src/pimd/cpprun/psipimd.cpp)。[启动流程](../../../../src/pimd/core/control/startup.cpp)负责读入参数、准备并行环境和日志。[经典 MD 运行入口](../../../../src/pimd/solver/md/run.cpp)选择模型与积分器，组装轨迹并绑定输出。`core/` 的七个子目录提供各方法共用的类型、计算工具和运行接口。
 
 | 目录 | 职责与依赖 |
 | --- | --- |
@@ -14,7 +14,7 @@
 | `math/` | [随机引擎的构造](../../../../src/pimd/core/math/random.h)和通用数值算法。可使用基础类型，不读取模拟状态或运行参数 |
 | `state/` | [体系与初始构型](../../../../src/pimd/core/state/system.h)、[相空间](../../../../src/pimd/core/state/phase_space.h)、[力计算结果](../../../../src/pimd/core/state/force_frame.h)和[运行进度](../../../../src/pimd/core/state/run_state.h)各自持有数据。每条轨迹的随机引擎由 `RunState` 持有 |
 | `io/` | [解析输入和换算单位](../../../../src/pimd/core/io/input.cpp)、[读写原始字节](../../../../src/pimd/core/io/snapshot.cpp)、[构造和恢复检查点](../../../../src/pimd/core/io/restart.h)。写出时只接收已算好的结果 |
-| `control/` | [选择组件](../../../../src/pimd/core/control/setup.h)，按[时间表](../../../../src/pimd/core/control/schedule.h)调度完整更新、采样和检查点。输入只需引用 `Schedule` 和 `Flow` 的定义 |
+| `control/` | 协调程序启动，[选择组件](../../../../src/pimd/core/control/setup.h)，按[时间表](../../../../src/pimd/core/control/schedule.h)调度完整更新、采样和检查点。输入只需引用 `Schedule` 和 `Flow` 的定义 |
 | `evaluation/` | [检查模型能力并执行本地求值](../../../../src/pimd/core/evaluation/local.cpp)，[分发珠子并收集结果](../../../../src/pimd/core/evaluation/group.cpp) |
 | `parallel/` | [管理 MPI 会话和通信域](../../../../src/pimd/core/parallel/runtime.cpp)，划分轨迹组、批次和珠子区间 |
 

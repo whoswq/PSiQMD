@@ -42,7 +42,7 @@ add_library(pimd_io STATIC core/io/hdf5.cpp core/io/restart.cpp core/io/trajecto
 target_link_libraries(pimd_io PUBLIC pimd_core PRIVATE pimd_highfive)
 target_compile_definitions(pimd_io PRIVATE H5_USE_110_API)
 
-add_executable(psipimd cpprun/psipimd.cpp cpprun/startup.cpp cpprun/md.cpp)
+add_executable(psipimd cpprun/psipimd.cpp core/control/startup.cpp solver/md/run.cpp)
 target_include_directories(psipimd PRIVATE "${PROJECT_BINARY_DIR}/generate")
 target_link_libraries(psipimd PRIVATE pimd_evaluation pimd_pes pimd_io gflags::gflags glog::glog)
 set_target_properties(psipimd PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE

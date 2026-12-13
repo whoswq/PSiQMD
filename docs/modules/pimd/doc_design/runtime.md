@@ -1,6 +1,6 @@
 # PIMD startup and MPI ownership
 
-[psipimd](../../../../src/pimd/cpprun/psipimd.cpp) handles command-line queries, starts a session and calls [initialize](../../../../src/pimd/cpprun/startup.cpp). Its [CMake target](../../../../src/pimd/CMakeLists.txt) links the group evaluator, molecular kernels, serial HDF5 writer, MPI, gflags and glog. The generated repository version supplies the log revision. Layout probes create no trajectory state or random stream. Neither path uses NAD.
+[psipimd](../../../../src/pimd/cpprun/psipimd.cpp) handles command-line queries, starts a session and calls [initialize](../../../../src/pimd/core/control/startup.cpp). Its [CMake target](../../../../src/pimd/CMakeLists.txt) links the group evaluator, molecular kernels, serial HDF5 writer, MPI, gflags and glog. The generated repository version supplies the log revision. Layout probes create no trajectory state or random stream. Neither path uses NAD.
 
 ## Input and output
 
@@ -16,7 +16,7 @@ Both [input interfaces](../../../../src/pimd/core/io/input.h) use [one JSON read
 | Complete structured input | Returns the layout | Returns the same counts through `RunInput::layout()` and validates the [scientific fields (Chinese)](contracts-zh.md) |
 | Mixed layout formats, duplicate keys or invalid counts | Rejects | Rejects |
 
-A caller preparing a calculation can use `parse_run_input` alone for grouping and component selection. Inputs containing `solver.method` enter [MD assembly](../../../../src/pimd/cpprun/md.cpp). Structured scientific sections or solver choices without the required run fields fail. Layout-only inputs including the legacy `solver_parm` form stop after the snapshot and log. A successful probe says nothing about model availability.
+A caller preparing a calculation can use `parse_run_input` alone for grouping and component selection. Inputs containing `solver.method` enter [MD assembly](../../../../src/pimd/solver/md/run.cpp). Structured scientific sections or solver choices without the required run fields fail. Layout-only inputs including the legacy `solver_parm` form stop after the snapshot and log. A successful probe says nothing about model availability.
 
 The root broadcasts success before sending five integers in order, `ntraj`, `nbead`, ranks per trajectory, verbose flag and calculation flag. For MD, ranks coordinate buffer allocation before receiving the original bytes and output path. Each rank parses the same input and constructs its local model before communicator splitting. On an input failure no communicator is split and no output is created.
 

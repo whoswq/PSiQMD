@@ -85,9 +85,9 @@ git diff --name-status 6dd5a32 4ed0fb9
 
 | opendf 对照位置 | PSiQMD 入口 | 当前行为 |
 | --- | --- | --- |
-| `utils/commonflags.cpp`、`utils/param_wrapper.h` | [psipimd.cpp](../../../src/pimd/cpprun/psipimd.cpp)、[startup.cpp](../../../src/pimd/cpprun/startup.cpp)、[原始快照](../../../src/pimd/core/io/snapshot.cpp)和[输入解析](../../../src/pimd/core/io/input.cpp) | 入口解析命令行，启动程序读取原始 JSON 并确定并行模式，`parse_layout` 提取布局计数 |
+| `utils/commonflags.cpp`、`utils/param_wrapper.h` | [psipimd.cpp](../../../src/pimd/cpprun/psipimd.cpp)、[startup.cpp](../../../src/pimd/core/control/startup.cpp)、[原始快照](../../../src/pimd/core/io/snapshot.cpp)和[输入解析](../../../src/pimd/core/io/input.cpp) | 入口解析命令行，启动程序读取原始 JSON 并确定并行模式，`parse_layout` 提取布局计数 |
 | `utils/mpi_utils.cpp`、`solvers/pimd_execution_context.cpp`、`common/pimd/bead_parallel_data.h` | [runtime.cpp](../../../src/pimd/core/parallel/runtime.cpp) | 校验分组，管理 MPI 会话和派生通信域，计算批次、轨迹编号与珠子区间 |
-| `main.cc` 中的日志设置、`common/pimd/pimd_collective.h` | [startup.cpp](../../../src/pimd/cpprun/startup.cpp) 与[集合操作](../../../src/pimd/core/parallel/runtime.h) | 各进程协调准备状态，WORLD 根进程写入快照并核验日志 |
+| `main.cc` 中的日志设置、`common/pimd/pimd_collective.h` | [startup.cpp](../../../src/pimd/core/control/startup.cpp) 与[集合操作](../../../src/pimd/core/parallel/runtime.h) | 各进程协调准备状态，WORLD 根进程写入快照并核验日志 |
 
 ### 第三阶段的库接口
 
