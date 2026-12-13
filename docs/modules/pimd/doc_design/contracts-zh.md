@@ -4,7 +4,7 @@
 
 | 阶段 | 已实现的边界 | 可执行的检查 |
 | --- | --- | --- |
-| 3.1 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/system/system.h) | [data.cpp](../../../../tests/pimd/data.cpp) 检查连续布局、借用、越界、乘法溢出、质量与拓扑 |
+| 3.1 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/system/system.h) | [data.cpp](../../../../tests/pimd/data.cpp) 检查连续布局、借用、切片、乘法溢出、质量与拓扑 |
 | 3.2 | [相空间](../../../../src/pimd/core/data/state.h)和[力计算结果](../../../../src/pimd/core/data/force_frame.h)分开持有 | [data.cpp](../../../../tests/pimd/data.cpp) 检查原始梯度、失效顺序与成组提交 |
 | 3.3 | [单构型势能](../../../../src/pimd/model/potential.h)和[本地求值](../../../../src/pimd/core/evaluation/local.cpp) | [evaluation.cpp](../../../../tests/pimd/evaluation.cpp) 替换两个无继承关系的对象，检查可选输出、能力、别名与非有限值 |
 | 3.4 | [完整更新函数](../../../../src/pimd/solver/update.h)与[控制流程](../../../../src/pimd/core/control/trajectory.cpp) | [control.cpp](../../../../tests/pimd/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
@@ -35,7 +35,11 @@
 
 以下用 $B$ 表示珠子数，$D$ 表示单构型的笛卡尔自由度数，$d$ 表示空间维数。当前固定体系满足 $D=dN_{\mathrm{atom}}$。数组以 `double` 连续存储，末轴连续。晶胞矩阵按行存放，列向量为晶格矢量。坐标和晶胞用 bohr，动量用原子单位。
 
-`ArrayView` 和 `MatrixView` 只借用存储。所有者必须活得更久。数组调整大小、状态交换或恢复后，调用者重新取得视图。接口拒绝直接借用临时数组，并在取子视图和行时检查边界。调用者仍须保证原始指针有效。
+`Array` 由 `std::vector<Real>` 持有存储。`View` 和 `ConstView` 分别是可写和只读的 [`tcb::span`](../../../../src/pimd/core/types/tcb/span.hpp)。PIMD 直接使用[上游版本 836dc6a](https://github.com/tcbrindle/span/blob/836dc6a0efd9849cb194e88e4aa2387436bb079b/include/tcb/span.hpp)，在模块内保留[许可文本](../../../../src/pimd/core/types/tcb/LICENSE_1_0.txt)。
+
+调用者须保证存储有效且寿命覆盖所有借用。`ConstView` 可以从临时数组构造，不能把这样的视图保留到完整表达式结束后。数组调整大小、状态交换或恢复后，调用者重新取得视图。
+
+形状由调用接口规定。构造时检查元素总数和乘法溢出，求值入口拒绝长度不符和非空区间的空指针。第 `i` 个珠子的坐标用 `position.subspan(i * D, D)` 借用。下标和切片范围由调用者保证，越界不保证抛出异常。默认调试构建下违反 span 的边界条件可能终止程序，发布构建下不得依赖这些检查。
 
 `ParticleState` 只含长度为 $D$ 的坐标与动量。`RingPolymerState` 的 `q`、`p` 形状为 `[B,D]`，表示由具体方法固定。方法自行组合晶胞、力计算结果和专用状态。临时数组由独立工作区持有。工作区的类型随方法确定。
 
@@ -49,7 +53,7 @@
 | `virial` | `[B,d,d]` | 仿射应变导数，hartree。是否支持由模型单独声明 |
 | `cell_derivative` | `[B,d,d]` | 固定笛卡尔位置时对晶胞的显式导数，hartree/bohr。要求给出晶胞 |
 
-`bind_potential` 持有传入的普通模型对象，复制绑定时共享该对象。每个进程单独构造本地实例。模型不保留调用者的视图。`LocalEvaluator` 在构造时校验模型能力，并用 `EvaluationSizes` 保存本地分片的各字段长度。多进程组的组根另存整条路径的字段长度。每次调用都先核对实际缓冲区的大小、重叠情况和输入的有限性，检查失败时不调用模型。各进程在返回或收集前检查本地结果的有限性。特定模型的动态几何限制由其求值函数检查。
+`bind_potential` 持有传入的普通模型对象，复制绑定时共享该对象。每个进程单独构造本地实例。模型不保留调用者的视图。`LocalEvaluator` 在构造时校验模型能力，并保存本地分片各字段的总长度和每个珠子的元素数。单进程求值入口或多进程组的组根在每次请求开始前检查缓冲区长度、存储、重叠情况和输入的有限性。检查失败时不调用模型，也不改写输出。多进程组将已检查的输入分发到按固定布局分配的独立缓冲区，各进程直接使用本地切片，在返回或收集前检查本地结果的有限性。特定模型的动态几何限制由其求值函数检查。
 
 `ForceFrame` 依次通过 `update_position`、`evaluate`、`update_sampling`、`update_integration` 填写实空间位置、原始物理结果、修正后的实空间梯度和传播梯度。后两者分别保存，均为 `[B,D]`。刷新前先使依赖结果失效，异常后读取未完成的阶段会报错。改变 `q` 前由更新函数调用 `invalidate`，只改晶胞时调用 `invalidate_evaluation`。这要求方法显式管理刷新点，数组写入不会自动触发求值。
 

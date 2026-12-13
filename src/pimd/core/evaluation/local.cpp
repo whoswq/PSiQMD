@@ -48,6 +48,7 @@ void require_size(ConstView view, std::size_t expected, const char* name) {
         throw std::invalid_argument(std::string(name) + " has " + std::to_string(view.size()) + " elements, expected " +
                                     std::to_string(expected));
     }
+    if (expected && !view.data()) { throw std::invalid_argument(std::string(name) + " has null storage"); }
 }
 
 bool overlaps(ConstView a, ConstView b) {
@@ -113,25 +114,28 @@ void validate_buffers(const EvaluationSizes& n, ConstView position, ConstView ce
 }
 
 LocalEvaluator::LocalEvaluator(Potential potential, const EvaluationLayout& layout, std::size_t beads, bool distributed)
-    : potential_(std::move(potential)), sizes_(layout, beads), ndof_(layout.ndof) {
+    : potential_(std::move(potential)),
+      sizes_(layout, beads),
+      ndof_(layout.ndof),
+      gradient_width_(beads ? sizes_.gradient / beads : 0),
+      hessian_width_(beads ? sizes_.hessian / beads : 0),
+      virial_width_(beads ? sizes_.virial / beads : 0),
+      derivative_width_(beads ? sizes_.cell_derivative / beads : 0) {
     validate_capabilities(potential_, layout, distributed);
 }
 
 void LocalEvaluator::evaluate(ConstView position, ConstView cell, ResultsView results) const {
     validate_buffers(sizes_, position, cell, results);
-    const auto beads = sizes_.energy;
-    if (!beads) { return; }
+    evaluate_validated(position, cell, results);
+}
 
-    // Empty optional fields have zero-width rows. Each model call sees just one bead.
-    const MatrixView<const Real> positions(position, beads, ndof_);
-    const auto rows        = [beads](View field) { return MatrixView<Real>(field, beads, field.size() / beads); };
-    const auto gradients   = rows(results.gradient);
-    const auto hessians    = rows(results.hessian);
-    const auto virials     = rows(results.virial);
-    const auto derivatives = rows(results.cell_derivative);
-    for (std::size_t i = 0; i < beads; ++i) {
-        potential_.evaluate({positions.row(i), cell},
-                            {results.energy[i], gradients.row(i), hessians.row(i), virials.row(i), derivatives.row(i)});
+void LocalEvaluator::evaluate_validated(ConstView position, ConstView cell, ResultsView results) const {
+    for (std::size_t i = 0; i < sizes_.energy; ++i) {
+        potential_.evaluate({position.subspan(i * ndof_, ndof_), cell},
+                            {results.energy[i], results.gradient.subspan(i * gradient_width_, gradient_width_),
+                             results.hessian.subspan(i * hessian_width_, hessian_width_),
+                             results.virial.subspan(i * virial_width_, virial_width_),
+                             results.cell_derivative.subspan(i * derivative_width_, derivative_width_)});
     }
 
     // Check the partition before its results can be published or gathered.

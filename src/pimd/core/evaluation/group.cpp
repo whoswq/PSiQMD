@@ -37,6 +37,8 @@ int group_size(MPI_Comm comm) {
     return size;
 }
 
+}  // namespace
+
 // One instance per rank, reused between trajectories. Only the callback on the
 // leader ever borrows whole-path arrays. Zero-bead ranks keep the same protocol.
 class EvaluationService {
@@ -121,8 +123,10 @@ class EvaluationService {
         }
         MPI_Scatterv(position.data(), coordinates_->counts.data(), coordinates_->offsets.data(), MPI_DOUBLE,
                      position_.data(), coordinates_->counts[rank_], MPI_DOUBLE, 0, comm_);
-        const bool ok =
-            on_each_rank(comm_, "local bead evaluation", [&] { local_.evaluate(position_, cell_, results_->view()); });
+        // The leader checked the inputs. These disjoint buffers have fixed partition sizes.
+        const bool ok = on_each_rank(comm_, "local bead evaluation", [&] {
+            local_.evaluate_validated(position_, cell_, results_->view());
+        });
         if (!ok) { return false; }
         gather(results_->energy, output.energy, scalar_);
         if (layout_.request.gradient) { gather(results_->gradient, output.gradient, *coordinates_); }
@@ -152,8 +156,6 @@ class EvaluationService {
     Array                            cell_;      // [d,d] bohr, shared by all beads
     std::optional<EvaluationBuffers> results_;
 };
-
-}  // namespace
 
 bool run_trajectories(const TrajectoryGroups& groups, int beads, const EvaluationLayout& layout,
                       const Potential& potential, const RunLeader& run_leader) {

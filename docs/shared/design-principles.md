@@ -24,6 +24,10 @@ Keep dependencies directed from the solver to reusable numerical components. A c
 
 Reuse a kernel when its physical meaning, layout and update order agree across callers. Keep differences in a named policy or a small adapter at the boundary. Check that composing components preserves the full operation, including initial evaluation and the last recorded frame.
 
+## Numerical kernels
+
+Use the [high-performance design principles](high-performance.md) to place validation, establish aliasing guarantees and compare generated code with a hand-written pointer loop.
+
 ## State ownership
 
 For every shared field, identify its producer, consumers, storage owner and lifetime. Define initialization, updates, invalidation, restore and disposal. Distinguish immutable configuration, accepted state, trial state, derived caches, scratch space and output. A borrowed view must not outlive its storage.

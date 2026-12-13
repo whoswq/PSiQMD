@@ -19,7 +19,8 @@ constexpr bool can_borrow_gradient<Frame, std::void_t<decltype(std::declval<Fram
 void views_and_owners() {
     static_assert(can_borrow_gradient<const ForceFrame&> && !can_borrow_gradient<ForceFrame&&>);
     static_assert(!std::is_constructible_v<View, const Array&>);
-    static_assert(!std::is_constructible_v<ConstView, Array&&>);
+    static_assert(std::is_same_v<View, tcb::span<Real>>);
+    static_assert(std::is_same_v<ConstView, tcb::span<const Real>>);
     static_assert(!std::is_constructible_v<View, Array&&>);
     static_assert(!std::is_convertible_v<ConstView, View>);
     static_assert(std::is_convertible_v<View, ConstView>);
@@ -28,24 +29,21 @@ void views_and_owners() {
     check(particles.position.size() == 4 && particles.momentum.size() == 4, "classical storage");
     RingPolymerState polymer(3, 4);
     check(polymer.q.size() == 12 && polymer.p.size() == 12, "propagation storage");
-    MatrixView<Real> q(polymer.q, 3, 4);
-    q.row(1)[2] = 8;
-    const MatrixView<const Real> beads(polymer.q, 3, 4);
-    check(beads(1, 2) == 8 && &beads(1, 2) == polymer.q.data() + 6 && polymer.p[6] == 0, "bead-major layout");
+    View      q      = polymer.q;
+    ConstView beads  = q;
+    auto      second = q.subspan(4, 4);
+    second[2]        = 8;
+    check(beads[6] == 8 && second.data() == polymer.q.data() + 4 && polymer.p[6] == 0, "bead-major layout");
     const auto copy = polymer;
     polymer.q[6]    = 3;
     check(copy.q[6] == 8, "deep ownership");
-    check(q.row(0).subview(4, 0).empty() && View{}.subview(0, 0).empty(), "empty slice");
+    check(beads.subspan(8, 4).back() == 0 && beads.subspan(12).empty() && View{}.subspan(0, 0).empty(),
+          "last bead and empty slices");
 
     const auto maximum = std::numeric_limits<std::size_t>::max();
-    reject("null", [] { View(nullptr, 1); });
     reject("positive", [] { RingPolymerState(0, 4); });
-    reject("shape", [&] { MatrixView<Real>(polymer.q, 3, 3); });
-    reject<std::overflow_error>("shape", [&] { MatrixView<Real>(polymer.q, maximum, 3); });
+    reject<std::overflow_error>("shape", [&] { RingPolymerState(maximum, 3); });
     reject<std::overflow_error>("shape", [&] { ForceFrame(maximum, 2); });
-    reject<std::out_of_range>("row", [&] { q.row(3); });
-    reject<std::out_of_range>("index", [&] { q(1, 4); });
-    reject<std::out_of_range>("subview", [&] { q.row(1).subview(1, maximum); });
 }
 
 void system_and_initial() {

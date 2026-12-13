@@ -152,11 +152,16 @@ bool check_evaluation_errors(const psiqmd::pimd::TrajectoryGroups& groups) {
     // Six trajectories on four groups. Fail on trajectory 5 while groups 2 and 3 wait.
     const EvaluationLayout layout{1, 1, false, {}};
     bool                   passed = true;
-    enum class Fault { worker, nonfinite, before_request, after_request, layout };
-    for (auto fault : {Fault::worker, Fault::nonfinite, Fault::before_request, Fault::after_request, Fault::layout}) {
+    enum class Fault { worker, nonfinite, invalid_input, before_request, after_request, layout };
+    for (auto fault : {Fault::worker, Fault::nonfinite, Fault::invalid_input, Fault::before_request,
+                       Fault::after_request, Fault::layout}) {
         const bool worker_fault  = fault == Fault::worker || fault == Fault::nonfinite;
         bool       injected      = false;
         const auto evaluate_bead = [&](ConfigurationView input, PotentialResult output) {
+            if (fault == Fault::invalid_input &&
+                (input.position[0] == 50 || input.position[0] == std::numeric_limits<Real>::infinity())) {
+                passed = false;
+            }
             if (worker_fault && input.position[0] == 51) {
                 injected = true;
                 if (fault == Fault::worker) { throw std::runtime_error("injected worker failure"); }
@@ -175,6 +180,11 @@ bool check_evaluation_errors(const psiqmd::pimd::TrajectoryGroups& groups) {
             }
             Array position{10. * id, 10. * id + 1};
             Array energy(2, -1.);
+            if (id == 5 && fault == Fault::invalid_input) {
+                // A bad coordinate destined for the worker must stop the entire request before dispatch.
+                position.back() = std::numeric_limits<Real>::infinity();
+                injected = true;
+            }
             if (id == 5 && fault == Fault::before_request) {
                 injected = true;
                 throw std::runtime_error("early leader exit");

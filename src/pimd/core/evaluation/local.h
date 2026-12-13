@@ -73,9 +73,19 @@ class LocalEvaluator {
     void                   evaluate(ConstView position, ConstView cell, ResultsView results) const;
 
    private:
+    // The group leader validates the complete request before scattering into owned buffers.
+    friend class EvaluationService;
+    void evaluate_validated(ConstView position, ConstView cell, ResultsView results) const;
+
     Potential       potential_;
     EvaluationSizes sizes_;
-    std::size_t     ndof_;
+
+    // Elements per bead. Unrequested outputs have zero width.
+    std::size_t ndof_;
+    std::size_t gradient_width_;
+    std::size_t hessian_width_;
+    std::size_t virial_width_;
+    std::size_t derivative_width_;
 };
 
 }  // namespace psiqmd::pimd

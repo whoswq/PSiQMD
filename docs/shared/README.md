@@ -8,7 +8,7 @@ These rules apply to project-owned code and scientific work in both modules. Cho
 | Add a model, solver or observable | [Design principles](design-principles.md) | [Reference results and limits](scientific-computing.md#independent-checks) |
 | Reject an input or handle a failed step | [Scientific fail-fast rules](design-principles.md#scientific-failures) | [Error handling](coding-style.md#error-handling) |
 | Change a force or an integrator | [Responsibility boundaries](design-principles.md#responsibility-boundaries) | [Checks by change](scientific-computing.md#checks-by-change) |
-| Optimize a calculation | [Setup and hot loops](coding-style.md#setup-and-hot-loops) | [Performance comparisons](scientific-computing.md#performance-comparisons) |
+| Optimize a calculation | [High-performance design](high-performance.md) · [Setup and hot loops](coding-style.md#setup-and-hot-loops) | [Performance comparisons](scientific-computing.md#performance-comparisons) |
 | Declare data or an interface | [Arrays and views](coding-style.md#arrays-and-views) | [Headers and classes](coding-style.md#headers-and-classes) |
 | Refactor a function or review a patch | [Control flow](coding-style.md#control-flow) | [Comments](coding-style.md#comments) and [review criteria](coding-style.md#review) |
 | Write theory or an estimator | [Symbols and units](symbols.md) | [Scientific computing](scientific-computing.md) |
