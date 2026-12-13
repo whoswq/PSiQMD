@@ -11,6 +11,7 @@
 #include <tuple>
 
 #include "core/math/constants.h"
+#include "model/molecular_pes/smallmol.h"
 
 namespace psiqmd::pimd {
 namespace {
@@ -95,7 +96,12 @@ LayoutCounts read_layout(const Json& root, InputMode mode) {
         if (!trajectories) { throw std::invalid_argument("run input requires control.ntraj"); }
         if (!beads) { throw std::invalid_argument("run input requires solver.nbead"); }
     }
-    return {trajectories.value_or(1), beads.value_or(1), ranks};
+    const bool calculation = (root.contains("solver") && root.at("solver").contains("method")) ||
+                             (!root.contains("solver_parm") &&
+                              (root.contains("initialization") || root.contains("restart") ||
+                               root.contains("thermostat") || root.contains("system") || root.contains("estimators") ||
+                               (root.contains("control") && root.at("control").contains("nstep"))));
+    return {trajectories.value_or(1), beads.value_or(1), ranks, calculation};
 }
 
 Step interval(const Json& object, const char* key) { return object.contains(key) ? integer(object.at(key), key) : 0; }
@@ -140,9 +146,27 @@ System read_system(const Json& section) {
     return system;
 }
 
+const std::map<std::string, Species> molecules{
+    {"#h2o",  Species::h2o },
+    {"#h2o2", Species::h2o2},
+    {"#ch2o", Species::ch2o},
+    {"#ch4",  Species::ch4 },
+    {"#nh3",  Species::nh3 },
+    {"#h5o2", Species::h5o2}
+};
+
 ModelInput read_model(const Json& section) {
-    fields(section, "model", {"type", "parameters"});
+    fields(section, "model", {"type", "parameters", "species"});
     ModelInput model{name(section.at("type"), "model.type"), {}};
+    if (model.type == "smallmol") {
+        fields(section, "model", {"type", "species"});
+        const auto key   = name(section.at("species"), "model.species");
+        const auto found = molecules.find(key);
+        if (found == molecules.end()) { throw std::invalid_argument("unknown model.species " + key); }
+        model.species = found->second;
+    } else if (section.contains("species")) {
+        throw std::invalid_argument("model.species requires smallmol");
+    }
     if (section.contains("parameters")) {
         const auto& parameters = section.at("parameters");
         if (!parameters.is_object()) { throw std::invalid_argument("model.parameters must be an object"); }
@@ -153,23 +177,33 @@ ModelInput read_model(const Json& section) {
     return model;
 }
 
-Real time_step(const Json& value) {
-    Real dt;
+Real quantity(const Json& value, const char* key, const char* au, const char* alternative, Real scale) {
+    Real x;
     if (value.is_string()) {
         std::istringstream input(value.get<std::string>());
         input.imbue(std::locale::classic());
         std::string unit;
         std::string extra;
-        if (!(input >> dt >> unit) || input >> extra || (unit != "au" && unit != "fs")) {
-            throw std::invalid_argument("solver.dt requires a number and au or fs");
+        if (!(input >> x >> unit) || input >> extra || (unit != au && unit != alternative)) {
+            throw std::invalid_argument(std::string(key) + " requires a number and " + au + " or " + alternative);
         }
-        // Same conversion as opendf 4844e5b, test_h5o2_numerical_stability.cpp.
-        if (unit == "fs") { dt *= units::fs; }
+        if (unit == alternative) { x *= scale; }
     } else {
-        dt = number(value, "solver.dt");
+        x = number(value, key);
     }
-    if (!(std::isfinite(dt) && dt > 0)) { throw std::invalid_argument("solver.dt must be finite and positive"); }
-    return dt;
+    if (!(std::isfinite(x) && x > 0)) {
+        throw std::invalid_argument(std::string(key) + " must be finite and positive");
+    }
+    return x;
+}
+
+Real temperature(const Json& value) { return quantity(value, "temperature", "au", "K", 1 / units::au_2_K); }
+
+LangevinInput read_thermostat(const Json& section) {
+    fields(section, "thermostat", {"type", "temperature", "gamma"});
+    if (section.at("type") != "langevin") { throw std::invalid_argument("expected thermostat.type langevin"); }
+    return {temperature(section.at("temperature")),
+            quantity(section.at("gamma"), "thermostat.gamma", "au^-1", "fs^-1", 1 / units::fs)};
 }
 
 SolverInput read_solver(const Json& section, int beads) {
@@ -193,13 +227,13 @@ SolverInput read_solver(const Json& section, int beads) {
             basis,
             name(section.at("action"), "solver.action"),
             name(section.at("integrator"), "solver.integrator"),
-            time_step(section.at("dt"))};
+            quantity(section.at("dt"), "solver.dt", "au", "fs", units::fs)};
 }
 
 Schedule read_schedule(const Json& control, const Json& output) {
     fields(control, "control",
            {"type", "ntraj", "nstep", "check_interval", "sample_interval", "block_length", "initial_sample"});
-    fields(output, "output", {"checkpoint_interval"});
+    fields(output, "output", {"checkpoint_interval", "frame_interval"});
     Schedule   schedule;
     const auto type = name(control.at("type"), "control.type");
     if (type == "md_mc") {
@@ -213,16 +247,44 @@ Schedule read_schedule(const Json& control, const Json& output) {
     schedule.block_length        = interval(control, "block_length");
     schedule.initial_sample      = control.value("initial_sample", false);
     schedule.checkpoint_interval = interval(output, "checkpoint_interval");
+    schedule.frame_interval =
+        output.contains("frame_interval") ? interval(output, "frame_interval") : schedule.sample_interval;
     schedule.validate();
     return schedule;
 }
 
+void read_momentum(const Json& section, RunInput& input, Array& destination) {
+    const auto& momentum = section.at("momentum");
+    if (momentum == "thermal") {
+        if (section.contains("temperature")) {
+            input.thermal_energy = temperature(section.at("temperature"));
+        } else if (input.definition.thermostat) {
+            input.thermal_energy = input.definition.thermostat->temperature;
+        } else {
+            throw std::invalid_argument("thermal momentum requires a temperature");
+        }
+        return;
+    }
+    if (section.contains("temperature")) {
+        throw std::invalid_argument("initialization.temperature requires thermal momentum");
+    }
+    if (momentum != "zero") {
+        destination = array(momentum, "initialization.momentum");
+        if (destination.size() != input.definition.system.ndof()) {
+            throw std::invalid_argument("initialization.momentum requires D components");
+        }
+    }
+}
+
 void read_start(const Json& root, RunInput& input) {
     if (root.contains("restart")) {
-        if (root.contains("initialization")) { throw std::invalid_argument("restart conflicts with initialization"); }
         const auto& section = root.at("restart");
-        const auto  mode    = name(section.at("mode"), "restart.mode");
-        input.restart.file  = name(section.at("file"), "restart.file");
+        if (root.contains("initialization") && (!section.contains("mode") || section.at("mode") != "import")) {
+            throw std::invalid_argument("restart conflicts with initialization");
+        }
+        const auto mode    = name(section.at("mode"), "restart.mode");
+        input.restart.file = name(section.at("file"), "restart.file");
+        if (input.restart.file.find('\0') != std::string::npos) { throw std::invalid_argument("NUL in restart.file"); }
         if (mode == "resume") {
             fields(section, "restart", {"mode", "file"});
             input.restart.mode = Start::resume;
@@ -231,18 +293,59 @@ void read_start(const Json& root, RunInput& input) {
             input.restart.mode     = Start::import;
             input.restart.momentum = section.value("momentum", false);
             input.restart.cell     = section.value("cell", false);
+            if (root.contains("initialization")) {
+                if (input.restart.momentum) {
+                    throw std::invalid_argument("imported momentum conflicts with initialization");
+                }
+                const auto& init = root.at("initialization");
+                fields(init, "initialization", {"momentum", "temperature"});
+                read_momentum(init, input, input.import_momentum);
+            }
         } else {
             throw std::invalid_argument("unsupported restart.mode " + mode);
         }
         return;
     }
     const auto& section = root.at("initialization");
-    fields(section, "initialization", {"position", "momentum", "cell"});
-    auto& initial    = input.initial.emplace();
-    initial.position = array(section.at("position"), "initialization.position");
-    if (section.contains("momentum")) { initial.momentum = array(section.at("momentum"), "initialization.momentum"); }
+    fields(section, "initialization", {"position", "momentum", "cell", "temperature"});
+    auto&       initial  = input.initial.emplace();
+    const auto& position = section.at("position");
+    const auto  species  = input.definition.model.species;
+    if (position == "reference" && species) {
+        initial.position = reference_position(*species);
+    } else {
+        initial.position = array(position, "initialization.position");
+    }
+    if (section.contains("momentum") || section.contains("temperature")) {
+        read_momentum(section, input, initial.momentum);
+    }
     if (section.contains("cell")) { initial.cell = array(section.at("cell"), "initialization.cell"); }
     initial.validate(input.definition.system);
+}
+
+RunDefinition read_definition(const Json& root, int beads) {
+    RunDefinition d{};
+    const auto&   system = root.at("system");
+    d.model              = read_model(root.at("model"));
+    if (system.contains("reader")) {
+        fields(system, "system", {"reader"});
+        if (system.at("reader") != "smallmol" || !d.model.species) {
+            throw std::invalid_argument("system.reader requires smallmol and model.species");
+        }
+        d.system = molecular_system(*d.model.species);
+    } else {
+        d.system = read_system(system);
+    }
+    d.solver   = read_solver(root.at("solver"), beads);
+    d.schedule = read_schedule(root.at("control"), root.contains("output") ? root.at("output") : Json::object());
+    fields(root.at("random"), "random", {"seed"});
+    d.seed = integer(root.at("random").at("seed"), "random.seed");
+    if (root.contains("thermostat")) { d.thermostat = read_thermostat(root.at("thermostat")); }
+    if (root.contains("estimators")) { d.estimators = names(root.at("estimators"), "estimators"); }
+    if ((d.schedule.initial_sample || d.schedule.sample_interval) && d.estimators.empty()) {
+        throw std::invalid_argument("sampling requires estimators");
+    }
+    return d;
 }
 
 }  // namespace
@@ -261,25 +364,12 @@ RunInput parse_run_input(const std::string& snapshot) {
         const auto layout = read_layout(root, InputMode::run);
         fields(root, "input",
                {"system", "model", "initialization", "solver", "control", "estimators", "random", "parallel", "output",
-                "restart"});
+                "restart", "thermostat"});
         RunInput input{};
-        auto&    definition        = input.definition;
-        definition.system          = read_system(root.at("system"));
-        definition.model           = read_model(root.at("model"));
-        definition.solver          = read_solver(root.at("solver"), layout.nbead);
-        const auto& control        = root.at("control");
-        const Json  empty          = Json::object();
-        definition.schedule        = read_schedule(control, root.contains("output") ? root.at("output") : empty);
+        input.definition           = read_definition(root, layout.nbead);
         input.ntraj                = layout.ntraj;
         input.ranks_per_trajectory = layout.ranks_per_trajectory;
         if (root.contains("parallel")) { fields(root.at("parallel"), "parallel", {"ranks_per_trajectory"}); }
-        fields(root.at("random"), "random", {"seed"});
-        definition.seed = integer(root.at("random").at("seed"), "random.seed");
-        if (root.contains("estimators")) { definition.estimators = names(root.at("estimators"), "estimators"); }
-        if ((definition.schedule.initial_sample || definition.schedule.sample_interval) &&
-            definition.estimators.empty()) {
-            throw std::invalid_argument("sampling requires estimators");
-        }
         read_start(root, input);
         return input;
     } catch (const Json::exception& error) {
@@ -287,14 +377,69 @@ RunInput parse_run_input(const std::string& snapshot) {
     }
 }
 
+std::string encode_definition(const RunDefinition& d) {
+    const auto& s       = d.system;
+    const auto& m       = d.solver;
+    const auto& c       = d.schedule;
+    const auto  species = std::find_if(molecules.begin(), molecules.end(),
+                                       [&](const auto& item) { return item.second == d.model.species; });
+    if (species == molecules.end() || d.model.type != "smallmol" || !d.model.parameters.empty() || m.method != "md" ||
+        m.representation != Representation::cartesian || c.flow != Flow::time_evolution) {
+        throw std::invalid_argument("unsupported MD file definition");
+    }
+    Json root = {
+        {"system",
+         {{"dimension", s.dimension},
+          {"physical_mass", s.physical_mass},
+          {"atom_types", s.atom_types},
+          {"bonds", s.bonds}}                                                                                },
+        {"model",      {{"type", d.model.type}, {"species", species->first}}                                 },
+        {"solver",
+         {{"method", m.method},
+          {"representation", "cartesian"},
+          {"nbead", m.nbead},
+          {"action", m.action},
+          {"integrator", m.integrator},
+          {"dt", m.dt}}                                                                                      },
+        {"control",
+         {{"type", "time_evolution"},
+          {"nstep", c.nstep},
+          {"check_interval", c.check_interval},
+          {"sample_interval", c.sample_interval},
+          {"initial_sample", c.initial_sample}}                                                              },
+        {"estimators", d.estimators                                                                          },
+        {"random",     {{"seed", d.seed}}                                                                    },
+        {"output",     {{"frame_interval", c.frame_interval}, {"checkpoint_interval", c.checkpoint_interval}}}
+    };
+    if (d.thermostat) {
+        root["thermostat"] = {
+            {"type",        "langevin"               },
+            {"temperature", d.thermostat->temperature},
+            {"gamma",       d.thermostat->gamma      }
+        };
+    }
+    return root.dump();
+}
+
+RunDefinition decode_definition(const std::string& encoded) {
+    const auto root = read_json(encoded);
+    auto       d    = read_definition(root, count(root.at("solver").at("nbead"), "solver.nbead"));
+    // Reject absent fields even where the input reader offers a default.
+    if (encode_definition(d) != root.dump()) {
+        throw std::invalid_argument("incomplete or invalid MD file definition");
+    }
+    return d;
+}
+
 bool compatible(const RunDefinition& saved, const RunDefinition& requested) {
     const auto fields_for_resume = [](const RunDefinition& d) {
         const auto& s = d.system;
         const auto& m = d.solver;
         const auto& c = d.schedule;
-        return std::tie(s.dimension, s.physical_mass, s.atom_types, s.bonds, d.model.type, d.model.parameters, m.method,
-                        m.nbead, m.representation, m.action, m.integrator, m.dt, d.estimators, d.seed, c.flow,
-                        c.block_length, c.initial_sample, c.check_interval, c.sample_interval, c.frame_interval);
+        return std::tie(s.dimension, s.physical_mass, s.atom_types, s.bonds, d.model.type, d.model.parameters,
+                        d.model.species, d.thermostat, m.method, m.nbead, m.representation, m.action, m.integrator,
+                        m.dt, d.estimators, d.seed, c.flow, c.block_length, c.initial_sample, c.check_interval,
+                        c.sample_interval, c.frame_interval);
     };
     return fields_for_resume(saved) == fields_for_resume(requested);
 }

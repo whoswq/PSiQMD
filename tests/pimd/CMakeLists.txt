@@ -44,3 +44,8 @@ target_include_directories(test_pimd_h5o2_stability SYSTEM PRIVATE "${PROJECT_SO
 target_link_libraries(test_pimd_h5o2_stability PRIVATE pimd_pes)
 add_test(NAME pimd_h5o2_stability COMMAND test_pimd_h5o2_stability)
 add_dependencies(pimd_tests test_pimd_h5o2_stability)
+
+add_executable(test_pimd_hdf5 hdf5.cpp)
+target_link_libraries(test_pimd_hdf5 PRIVATE pimd_io)
+add_test(NAME pimd_hdf5 COMMAND test_pimd_hdf5)
+add_dependencies(pimd_tests test_pimd_hdf5)

@@ -8,6 +8,8 @@ Follow the [startup guide](doc_guide/startup.md) to build and install `psipimd`,
 
 ## Implementation
 
+The [MD file contract](doc_design/md-files.md) describes HDF5 fields, checkpoint publication and import.
+
 - The [design principles (Chinese)](doc_design/architecture-zh.md) describe the seven core directories, where to put new physics, which state each method owns and how to keep scheduling independent of the update rule.
 - The [stage 3 contracts and tests (Chinese)](doc_design/contracts-zh.md) map stages 3.1 through 3.7 to code, acceptance tests and remaining limits. The library uses test doubles to exercise execution and in-memory restart.
 - The [input interfaces](../../../src/pimd/core/io/input.h) share JSON parsing and layout checks. Use `parse_layout` for startup and `parse_run_input` for full parameters. The [input and output contract](doc_design/runtime.md#input-and-output) explains which inputs each accepts.

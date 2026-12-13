@@ -35,3 +35,7 @@ install(TARGETS psipimd RUNTIME DESTINATION bin COMPONENT pimd)
 install(FILES "${PROJECT_SOURCE_DIR}/thirdpart/nlohmann_json/LICENSE.MIT"
     DESTINATION share/licenses/${PROJECT_NAME}/nlohmann_json COMPONENT pimd)
 add_subdirectory(model/molecular_pes)
+
+add_library(pimd_io STATIC core/io/hdf5.cpp core/io/restart.cpp core/io/trajectory.cpp)
+target_link_libraries(pimd_io PUBLIC pimd_core PRIVATE pimd_highfive)
+target_compile_definitions(pimd_io PRIVATE H5_USE_110_API)
