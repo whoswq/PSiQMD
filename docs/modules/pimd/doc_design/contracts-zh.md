@@ -1,6 +1,6 @@
 # PIMD 第三阶段的接口与验证范围
 
-目前可在 C++ 中组装一条由测试替身驱动的轨迹，验证输入、求值、推进、采样和恢复的调用关系。[设计原则](architecture-zh.md)解释职责为何这样划分。[批准方案](../doc_proposals/solvers/stage-3-approved-zh.md)第十三节列出分阶段目标。下表给出每一项目前能复查的证据。
+第三阶段在 C++ 中组装由测试替身驱动的轨迹，验证输入、求值、推进、采样和恢复的调用关系。[设计原则](architecture-zh.md)解释职责为何这样划分。[批准方案](../doc_proposals/solvers/stage-3-approved-zh.md)第十三节列出分阶段目标。下表给出每一项目前能复查的证据。
 
 | 阶段 | 已实现的边界 | 可执行的检查 |
 | --- | --- | --- |
@@ -12,28 +12,28 @@
 | 3.6 | [轨迹组求值服务](../../../../src/pimd/core/evaluation/group.cpp) | [六种布局](../../../../tests/pimd/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/group_evaluation.cpp) |
 | 3.7 | [随机流](../../../../src/pimd/core/math/random.h)、[输出进度](../../../../src/pimd/core/state/run_state.h)与[两种恢复入口](../../../../src/pimd/core/io/restart.h) | [restart.cpp](../../../../tests/pimd/restart.cpp) 比较连续与分段运行，验证初态导入和不完整状态的拒绝 |
 
-[构建与测试命令](runtime.md#failure-handling-and-checks)覆盖以上接口。所有具体势能、演化、作用量和观测函数均为测试替身，位于 `tests/pimd/`。生产库没有注册物理方法。[psipimd](../doc_guide/startup.md)只检查布局、保存快照和日志。当前没有科学轨迹文件、HDF5 读写或命令行续算。
+[构建与测试命令](runtime.md#failure-handling-and-checks)覆盖以上接口。第三阶段用测试替身验证调用关系。第四阶段在这些接口上接入了[小分子势能](model/smallmol.md)、[经典 MD](solvers/md.md)和[文件恢复](md-files.md)。可执行程序支持的组合见[运行指南](../doc_guide/md.md)。
 
 ## 输入与组装
 
 [两个输入接口](../../../../src/pimd/core/io/input.h)共用 JSON 解析和布局校验。每次调用只解析一次原始字节。两个接口都拒绝同一对象中的重复键、超出解析器数值范围的数字、新旧布局字段混用和非法计数。各类输入的处理结果见[运行契约](runtime.md#input-and-output)。
 
-启动时只调用 `parse_layout`，允许旧的 `solver_parm` 和仅含布局字段的新输入。缺省的轨迹数和珠子数均取 1。准备完整计算时只需调用 `parse_run_input`，用返回值的 `layout()` 取得同一组计数。珠子数仍保存在求解器定义中，完整续算时必须核对。每条轨迹的进程数可以改变。
+仅检查布局时调用 `parse_layout`，允许旧的 `solver_parm` 和仅含布局字段的新输入。缺省的轨迹数和珠子数均取 1。准备完整计算时只需调用 `parse_run_input`，用返回值的 `layout()` 取得同一组计数。珠子数仍保存在求解器定义中，完整续算时必须核对。每条轨迹的进程数可以改变。
 
 `parse_run_input` 只接受结构化输入，拒绝未知字段、缺失的必填项、类型错误和不支持的方法组合。各分区的约定如下。
 
 | 字段 | 约定 |
 | --- | --- |
 | `system` | `dimension` 为正整数，`physical_mass` 按笛卡尔分量给出正的有限物理质量，单位为电子质量。可给出每个原子的 `atom_types` 和从零编号的 `bonds` 索引对 |
-| `model` | `type` 为注册名，`parameters` 为可选的有限标量参数表，按原子单位解释。模型工厂负责校验具体参数 |
-| `initialization` | 单个实空间构型的 `position`，可附 `momentum` 和 `cell`，均为按行展开的数组。与 `restart` 互斥。如何生成路径和辅助变量由方法决定 |
+| `model` | `type` 为注册名，`parameters` 为可选的有限标量参数表，按原子单位解释。小分子模型改用 `species`，可搭配 `system.reader=smallmol` |
+| `initialization` | 单个实空间构型的 `position`，可附 `momentum` 和 `cell`，均为按行展开的数组。完整续算禁止初始化。仅导入位置时可单独初始化动量。小分子也支持参考构型、零动量和热抽样 |
 | `solver` | `method=md` 要求 `nbead=1` 和 `representation=cartesian`。对于 `method=pimd`，可声明 `primitive`、`staging` 或 `normal_mode`。还需给出 `action`、`integrator` 和正的 `dt`。数值时间步按原子单位解释，字符串接受 `au` 或 `fs`。沿用 opendf `4844e5b` 的换算，1 fs 对应 41.34137333518211 原子时间单位 |
 | `control` | 选择 `type=time_evolution` 或 `md_mc`，给出正的 `ntraj` 与终止步 `nstep`。后者须为下一步留出整数范围。`md_mc` 需要正的 `block_length`，普通推进时该值为零 |
-| `estimators`、`output` | `control.initial_sample` 默认为假，`control.check_interval`、`control.sample_interval`、`output.checkpoint_interval` 默认为零，表示关闭。采样时需给出有序的估计量名称 |
+| `estimators`、`output` | `control.initial_sample` 默认为假，`control.check_interval`、`control.sample_interval`、`output.checkpoint_interval` 默认为零，表示关闭。采样时需给出有序的估计量名称。`output.frame_interval` 默认等于采样间隔，可指定为零或采样间隔的正整数倍 |
 | `random`、`parallel` | `random.seed` 为无符号 64 位整数。混合并行用 `parallel.ranks_per_trajectory`，启动时结合实际进程数检查 |
 | `restart` | `mode` 选择 `resume` 或 `import`，`file` 标明来源。仅导入时可选择布尔字段 `momentum` 和 `cell`，默认均为假。解析器不打开文件 |
 
-解析器只验证结构及通用约束。组装者应按所选方法、表示和控制流程提供适用的注册表，依次选择模型、完整更新、作用量和每个估计量。`select_component` 汇总导数需求，求值器在创建时核对能力。未找到对应绑定就报错。输入不能重排子步。热浴、压浴、专用体系读取器和固定批量后端尚无实现。
+解析器只验证结构及通用约束。组装者应按所选方法、表示和控制流程提供适用的注册表，依次选择模型、完整更新、作用量和每个估计量。`select_component` 汇总导数需求，求值器在创建时核对能力。未找到对应绑定就报错。输入不能重排子步。经典 MD 只支持单珠、无晶胞的时间演化。BAOAB 必须配 Langevin 热浴，velocity Verlet 不能设置热浴。压浴、路径积分传播和固定批量后端尚无实现。
 
 ## 数据与力计算
 
@@ -80,4 +80,4 @@
 - **完整续算**。只允许从已提交边界保存。`resume` 先检查定义、运行进度和方法状态是否齐全，再核对全局编号、种子、实际体系及模型参数、表示、算法、时间步、采样和交换规则。允许改变进程布局、终止步与检查点间隔，终止步不得早于已完成的步。有效样本数和末次采样步须同时符合时间表和已有输出。通过后才复制出新的运行对象。方法负责验证并保存所依赖的中间阶段梯度、辅助变量、分布缓存和统计历史。
 - **初态导入**。`import_initial` 从单个实空间构型读取位置，并按选择读取动量和晶胞。缺少指定字段即报错。初始化函数按新方法构造状态，使用新种子和轨迹编号对应的随机流。步号、统计历史和输出从新段开始。
 
-当前检查点为内存中的强类型值。将来接入文件时，读取器还须确认各字段已完整写入，并逐条检查输出所属的轨迹、时间网格和记录内容。现有测试在第 3 步保存，续算到第 8 步，逐项比较状态、随机流、统计值及第 0、2、4、6、8 步的样本。文件损坏检测、跨版本兼容和物理正确性仍需另行验证。
+第三阶段的内存检查点使用强类型值。第四阶段的[文件读取器](md-files.md#recovery)另行核对轨迹身份、时间网格、有效记录与检查点边界。内存测试在第 3 步保存，续算到第 8 步，逐项比较状态、随机流、统计值及第 0、2、4、6、8 步的样本。内存测试不覆盖文件损坏、跨版本兼容或物理正确性。

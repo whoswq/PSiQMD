@@ -1,10 +1,10 @@
 # PSiQMD 项目统一与 PIMD 模块迁移记录
 
-**截至 2026-12-13，第一、二阶段已完成，第三阶段的通用接口已通过测试替身验证。** 第一、二阶段对应提交 `65c5c42`。第三阶段的通用接口和后续核心目录调整分别基于 `c47785b` 和 `cc530f5`，验收环境和结果见第九节。
+**截至 2026-12-13，第四阶段已完成小分子经典 MD 和文件恢复。** 第一、二阶段对应提交 `65c5c42`。第三阶段的通用接口和核心目录调整分别基于 `c47785b` 和 `cc530f5`。第四阶段从 `5ee8513` 迁入 opendf `d26e2b6e` 的小分子势能与单珠传播。验收环境和结果见第九节。
 
 - **运行 NAD** 时仍可使用原来的六个程序。样例和测试已迁到 [tests/nad/](../../../tests/nad/)。MPI、随机流和采样行为已恢复到 `6dd5a32`，多进程运行前请查看[已知限制](../../modules/nad/doc_design/overview.md#mpi-and-trajectory-state)。
-- **运行 [psipimd](../../modules/pimd/doc_guide/startup.md)** 可以检查新旧两种输入的并行布局，保存原始输入和启动日志。程序随后退出，不生成科学轨迹。
-- **开发 PIMD** 可从[第三阶段批准方案](../../modules/pimd/doc_proposals/solvers/stage-3-approved-zh.md)对照[设计原则](../../modules/pimd/doc_design/architecture-zh.md)和[各阶段的实现与测试](../../modules/pimd/doc_design/contracts-zh.md)。目前能在 C++ 库中验证轨迹调度、分片求值和内存续算。HDF5 文件读写、具体力场和积分器尚未接入。
+- **运行 [psipimd](../../modules/pimd/doc_guide/startup.md)** 可检查新旧两种输入的并行布局，或按[水分子示例](../../modules/pimd/doc_guide/md.md)执行经典 MD，保存轨迹和检查点。
+- **开发 PIMD** 可从[第三阶段通用接口](../../modules/pimd/doc_design/contracts-zh.md)和[设计原则](../../modules/pimd/doc_design/architecture-zh.md)入手。经典 MD 已接入这些接口，环聚合物传播留待第五阶段。
 
 ## 一、迁移目标与阶段安排
 
@@ -16,12 +16,12 @@ NAD 保留现有内部结构，整体移入 `src/nad/`。PIMD 在 `src/pimd/` �
 | 2 | 已完成 NAD 目录迁移与 MPI 恢复 | 核对原路径、恢复范围和六个程序的位置。既有单测失败记录见第九节 |
 | 3.1 至 3.5 | 已实现数据结构、模型与更新接口、控制流程和结构化输入 | 两个无继承关系的模型替身和两个更新函数分别验证绑定、数据所有权、调用顺序及不兼容组合的拒绝 |
 | 3.6 | 串行及 MPI 求值调度已通过验证 | 六组布局核对逐珠结果、组根独立推进、零珠子进程、尾批空闲与异常退出 |
-| 3.7 | 已验证随机流、样本进度、内存续算和初态导入 | 文件层仍需验证 HDF5 字段、写入完整性、损坏检测和跨进程重启 |
-| 4 | 待迁入经典 MD、基础力场与恒温器 | 固定构型的能量与力、单步积分、守恒量或目标系综 |
+| 3.7 | 已验证随机流、样本进度、内存续算和初态导入 | 对照完整状态、样本和随机流 |
+| 4 | 已迁入六种小分子势能、经典 MD、Langevin 热浴、轨迹和检查点 | 固定构型与导数、NVE 守恒、NVT 协方差、真实输入与跨布局续算 |
 | 5 | 待迁入 NVT 与 NPT PIMD、坐标变换与弹簧项 | 解析模型、适用时的单珠极限、与源项目的同条件对照 |
 | 6 | 待迁入 MT-PIMD、Gibbs、NCMC、CFCMC 等 | 逐方法校验采样分布、接受率定义、状态恢复与估计量 |
 
-第三阶段沿用批准方案第十三节的细分编号。原迁移方案中的 HDF5 输出和文件续算仍待实现。后续迁入物理方法时，须按[独立验证要求](../scientific-computing.md#independent-checks)另行确定模型、参考值和容差。
+第三阶段沿用批准方案第十三节的细分编号。原迁移方案中的 HDF5 输出和文件续算归入第四阶段。后续迁入物理方法时，须按[独立验证要求](../scientific-computing.md#independent-checks)另行确定模型、参考值和容差。
 
 ## 二、目录迁移与构建调整
 
@@ -42,7 +42,7 @@ NAD 保留现有内部结构，整体移入 `src/nad/`。PIMD 在 `src/pimd/` �
 
 [顶层 CMake](../../../CMakeLists.txt)配置版本和依赖，分别进入两个模块。[NAD 构建文件](../../../src/nad/CMakeLists.txt)从 `core/src/vars_list.cpp` 生成变量声明，收集四个子目录的源码，配置线性代数编译选项和六个程序入口。[Python 包装层](../../../wrappers/python/CMakeLists.txt)的包含路径也已更新。
 
-[PIMD 构建文件](../../../src/pimd/CMakeLists.txt)通过 [MPIMod](../../../cmake/FindMPIMod.cmake)取得 MPI。启动程序链接 `pimd_core` 和 `pimd_parallel`，目标依赖见[模块架构](psiqmd-pimd-architecture-approved.markdown)第三节。两个模块的可执行文件都放在顶层构建目录，安装到前缀下的 `bin/`。单独安装 PIMD 使用 `--component pimd`。测试由[顶层注册文件](../../../tests/CMakeLists.txt)分发，实际路径见[项目地图](../../../PSiQMD.md)。
+[PIMD 构建文件](../../../src/pimd/CMakeLists.txt)通过 [MPIMod](../../../cmake/FindMPIMod.cmake)取得 MPI。可执行程序通过 `pimd_evaluation` 使用核心与并行库，通过 `pimd_pes` 和 `pimd_io` 调用 Fortran 势能与串行 HDF5，目标依赖见[模块架构](psiqmd-pimd-architecture-approved.markdown)第三节。两个模块的可执行文件都放在顶层构建目录，安装到前缀下的 `bin/`。单独安装 PIMD 使用 `--component pimd`。测试由[顶层注册文件](../../../tests/CMakeLists.txt)分发，实际路径见[项目地图](../../../PSiQMD.md)。
 
 ## 三、NAD 整体搬移与 MPI 恢复
 
@@ -81,7 +81,7 @@ git diff --name-status 6dd5a32 4ed0fb9
 
 ### 启动程序
 
-源项目的 `main.cc` 设置运行环境后构造 `TaskManager`，由 `Task.h` 读取输入、创建模型和求解器。当前 [psipimd.cpp](../../../src/pimd/cpprun/psipimd.cpp) 只调用启动逻辑，第五节列出它的实际执行顺序。从 `582c2bf` 到 `4844e5b`，下表所列文件以及 `Task.h`、`solvers/solver.cpp` 和 `common/pimd/pimd_run_control.cpp` 均未改动。
+源项目的 `main.cc` 设置运行环境后构造 `TaskManager`，由 `Task.h` 读取输入、创建模型和求解器。当前 [psipimd.cpp](../../../src/pimd/cpprun/psipimd.cpp) 解析命令行并调用启动接口，第五节列出它的实际执行顺序。从 `582c2bf` 到 `4844e5b`，下表所列文件以及 `Task.h`、`solvers/solver.cpp` 和 `common/pimd/pimd_run_control.cpp` 均未改动。
 
 | opendf 对照位置 | PSiQMD 入口 | 当前行为 |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ git diff --name-status 6dd5a32 4ed0fb9
 
 ### 第三阶段的库接口
 
-在 opendf 中，`Solver::run()` 创建执行环境并协调轨迹运行。PSiQMD 将相应工作分给输入、状态、求值、控制与恢复接口。下表所列路径由测试程序组装，尚未接到 `psipimd` 的启动流程。
+在 opendf 中，`Solver::run()` 创建执行环境并协调轨迹运行。PSiQMD 将相应工作分给输入、状态、求值、控制与恢复接口。下表所列路径在第三阶段由测试程序组装。第四阶段通过 [run.cpp](../../../src/pimd/solver/md/run.cpp) 接入实际计算。
 
 | opendf 对照位置 | PSiQMD 入口 | 已核对的行为 |
 | --- | --- | --- |
@@ -105,13 +105,13 @@ git diff --name-status 6dd5a32 4ed0fb9
 ### 与源项目的行为差异
 
 1. **默认并行模式。** 源项目在 `utils/commonflags.cpp` 把 `para_flag` 注册为 `no_para`。新入口区分用户省略该选项和显式指定 `no_para`。前者根据进程数选择模式，后者在多进程下报错。
-2. **多组与文件访问。** 源项目对多组运行检查并行 HDF5 支持。当前四种模式的组内求值均不访问共享科学文件。引入 HDF5 时仍需明确参与读写的进程和并行库要求。
+2. **多组与文件访问。** 源项目对多组运行检查并行 HDF5 支持。PSiQMD 由各组根按全局轨迹编号分别读写文件，四种模式均可使用串行 HDF5。
 3. **失败退出。** 源入口在部分多进程失败路径调用 `MPI_Abort`。新入口对仍可协调的启动错误先同步状态，再按所有权释放资源。进程崩溃、通信失效等情形超出这一保证。
 
-### 尚待验证的两条路径
+### 第四阶段的实际计算
 
-- **从内存检查点到文件续算。** 需明确 HDF5 中各字段的形状、单位和有效记录数，验证写入中断或字段缺失时能够拒绝恢复。按[重启与并行验证要求](../scientific-computing.md#restart-and-parallel-execution)在新进程中读回检查点，与连续运行逐步对照。启动快照 `input.json` 只保存输入，不能恢复轨迹。
-- **从测试替身到物理计算。** 第四阶段接入具体力场和完整积分器后，需从实际输入验证模型选择、固定构型的能量与梯度、单步更新和观测量。现有测试只验证数据和调用关系。
+- **文件恢复。** [轨迹与检查点](../../modules/pimd/doc_design/md-files.md)由组根读写。续算核对原有输出和检查点后向新目录复制有效前缀。初态导入重新建立随机流和求力结果。启动快照 `input.json` 只保存输入。
+- **物理计算。** [小分子适配器](../../../src/pimd/model/molecular_pes/smallmol.cpp)调用 opendf 的六种 Fortran 势能。[传播子](../../../src/pimd/solver/md/dynamics.cpp)沿用单珠的两次半步漂移，连接[热浴](../../../src/pimd/solver/thermostat/langevin.cpp)与[显式随机引擎](../../../src/pimd/core/math/random.cpp)。
 
 ## 五、psipimd 的启动流程
 
@@ -124,9 +124,10 @@ git diff --name-status 6dd5a32 4ed0fb9
 | 5 | WORLD 全体 | 归约各进程的准备状态。若任一进程失败，全体走失败分支。详细模式还需收集各进程的实际布局 |
 | 6 | WORLD 根进程 | 创建或按授权复用输出目录，写入并关闭 `input.json`，同步文件操作结果 |
 | 7 | WORLD 根进程 | 初始化日志，输出配置、布局及可选计时。协调日志初始化结果，成功后才报告启动完成 |
-| 8 | 各通信域成员 | 结束日志使用，先释放组根通信域，再释放组内通信域，最后由 MPI 初始化者结束会话 |
+| 8 | 各轨迹组 | 仅完整计算执行批次。每组组根管理状态、随机流和文件。批次结束协调结果，全部成功后核对完成日志 |
+| 9 | 各通信域成员 | 结束日志使用，先释放组根通信域，再释放组内通信域，最后由 MPI 初始化者结束会话 |
 
-启动过程中只读一次输入文件。根进程保留原始字节，只向 WORLD 广播四个整数，依次为轨迹数、珠子数、每条轨迹的进程数和详细日志开关。启动时只计算批次数和本地区间。[运行时设计](../../modules/pimd/doc_design/runtime.md)说明了字段范围、资源归属和失败后可能留下的文件。
+启动过程中只读一次输入文件。根进程向 WORLD 广播五个整数，依次为轨迹数、珠子数、每条轨迹的进程数、详细日志开关和计算开关。执行 MD 时还要在划分通信域前分发原始输入和输出路径，由各进程解析并准备本地模型。[运行时设计](../../modules/pimd/doc_design/runtime.md)说明了字段范围、资源归属和失败后可能留下的文件。
 
 ## 六、并行布局与通信规则
 
@@ -203,7 +204,7 @@ PIMD 在 `core/` 中采用 RAII 管理 MPI 的生命周期。MPI 尚未初始化
 | --- | --- | --- |
 | `-p` | `param.json` | 指定 JSON 文件，相对路径从运行目录解析 |
 | `-d` | `default` | 指定输出目录，接受相对路径和绝对路径 |
-| `-w` | `false` | 允许复用已有目录，允许更新本次输入快照。未指定时遇到已有目录应报错 |
+| `-w` | `false` | 允许复用已有目录。布局检查可更新快照，MD 要求目录为空。未指定时遇到已有目录应报错 |
 | `-verbose` | `false` | 追加每个进程的 WORLD 编号、所属组、组内编号、是否为组根及珠子区间 |
 | `-timing` | `false` | 报告初始化耗时，注明时间单位 |
 | `-para_flag` | 根据 $W$ 选择 | 显式给定时按第六节校验，未知模式报错 |
@@ -217,7 +218,7 @@ JSON 顶层必须是对象。`{}` 是合法的最小输入。启动程序支持�
 | `solver_parm.nbead` | `solver.nbead` | 默认 1，可少于组内进程数 |
 | `solver_parm.ranks_per_trajectory` | `parallel.ranks_per_trajectory` | 仅 `hybrid_para` 要求提供，且必须整除 $W$。其他模式由布局决定，显式提供时报错 |
 
-`input.json` 逐字节保留原文件。启动程序用 `parse_layout` 提取布局计数。库接口 `parse_run_input` 从同一套解析逻辑取得布局和完整计算参数。两个接口均拒绝重复键和解析时溢出的数字，详见[输入契约](../../modules/pimd/doc_design/runtime.md#input-and-output)。启动成功不代表模型与求解器已经绑定。命令行仍不支持 `-s`、`-r` 和 `-read_seed`。
+`input.json` 逐字节保留原文件。启动程序用 `parse_layout` 提取布局计数。库接口 `parse_run_input` 从同一套解析逻辑取得布局和完整计算参数。两个接口均拒绝重复键和解析时溢出的数字，详见[输入契约](../../modules/pimd/doc_design/runtime.md#input-and-output)。仅检查布局时不绑定模型与求解器。命令行仍不支持 `-s`、`-r` 和 `-read_seed`。
 
 ### 启动示例与预期输出
 
@@ -271,22 +272,22 @@ PIMD solver integration pending.
 
 ### 复核当前 PIMD 迁移进度
 
-在已递归初始化子模块、用 `-DBUILD_TESTS=ON` 配置好 `build/` 的仓库根目录执行以下命令。首次配置可参照[构建指南](../../modules/pimd/doc_guide/startup.md#build-and-install)。
+在已递归初始化子模块、用 `-DBUILD_TESTS=ON` 配置好 `build/` 的仓库根目录执行以下命令。完整测试还需 Eigen 子模块、NumPy 和 h5py。首次配置可参照[构建指南](../../modules/pimd/doc_guide/startup.md#build-and-install)。
 
 ```bash
 cmake --build build --target pimd_tests --parallel 4
 ctest --test-dir build -R '^(pimd_|documentation$)' --output-on-failure --no-tests=error
 ```
 
-有 MPI 启动器且能运行 8 个进程时，应通过 [13 项 PIMD 测试](../../../tests/pimd/CMakeLists.txt)和 1 项文档检查。PIMD 包括 1 项分片、2 项程序启动、下表的 6 项布局和 4 项本地接口测试。缺少启动器时 CMake 不注册多进程用例，须核对实际测试清单。单独检查文档可执行 `python3 docs/check_docs.py`。
+有 MPI 启动器且能运行 8 个进程时，应通过 [25 项 PIMD 测试](../../../tests/pimd/CMakeLists.txt)和 1 项文档检查。原有 13 项覆盖分片、启动、布局和本地接口，新增 12 项覆盖数学工具、势能、动力学、文件与程序执行。缺少启动器时须核对实际测试清单。单独检查文档可执行 `python3 docs/check_docs.py`。
 
 ### 复核两个模块的程序位置和依赖
 
-使用当前 glog 子模块时，在具备 CMake 3.22 或更高版本、C++17 编译器、Python 3 和配套 MPI 的环境中，从仓库根目录分别执行以下两组命令。使用新的构建目录，先单独构建 `psipimd`，再构建全部目标，避免已有 NAD 产物掩盖依赖问题。
+使用当前 glog 子模块时，在具备 CMake 3.22 或更高版本、C、C++17 和 Fortran 编译器、HDF5 C 库、Python 3 和配套 MPI 的环境中，从仓库根目录分别执行以下两组命令。使用新的构建目录，先单独构建 `psipimd`，再构建全部目标，避免已有 NAD 产物掩盖依赖问题。
 
 ```bash
 # GCC
-cmake -S . -B build -DBUILD_TESTS=ON -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+cmake -S . -B build -DBUILD_TESTS=ON -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_Fortran_COMPILER=gfortran
 cmake --build build --target psipimd --verbose -j4
 ./build/psipimd --version
 cmake --build build -j4
@@ -297,7 +298,7 @@ cmake --install build --prefix "$PWD/build/stage"
 
 ```bash
 # Intel oneAPI，在已加载编译器和 MPI 环境的终端执行
-cmake -S . -B build-intel -DBUILD_TESTS=ON -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx
+cmake -S . -B build-intel -DBUILD_TESTS=ON -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx -DCMAKE_Fortran_COMPILER=ifx
 cmake --build build-intel --target psipimd --verbose -j4
 ./build-intel/psipimd --version
 cmake --build build-intel -j4
@@ -361,8 +362,8 @@ cmake --install build-intel --prefix "$PWD/build-intel/stage"
 | 测试与脚本归属 | 已完成 | `tests/nad/`、`tests/pimd/` 分属两模块，`scripts/` 只新增 `pimd/` |
 | PIMD 第一阶段验收 | 已通过 | 独立审查确认通信顺序与所有权。已禁用额外日志链接并在尾写核验后向终端报告完成。见[启动指南](../../modules/pimd/doc_guide/startup.md)和[运行时设计](../../modules/pimd/doc_design/runtime.md) |
 | 阶段 3.1 至 3.7 | 通用接口通过测试替身验证 | [接口与验收用例](../../modules/pimd/doc_design/contracts-zh.md)覆盖结构化输入、数据、绑定、轨迹控制、组内求值、随机流及内存恢复 |
-| 科学输出和文件续算 | 尚未实现 | 待接入 HDF5，验证写入完整性、损坏检测和在新进程中恢复轨迹 |
-| 阶段 4 至 6 | 仅规划 | 后续按各方法的科学验证要求单独记录 |
+| 阶段 4 | 已完成 | 六种势能和经典 MD 的独立验收、HDF5 输出、文件续算和初态导入见下文 |
+| 阶段 5 至 6 | 仅规划 | 后续按各方法的科学验证要求单独记录 |
 
 ### 2026-12-12 首次验收环境与结果
 
@@ -407,3 +408,12 @@ cmake --install build-intel --prefix "$PWD/build-intel/stage"
 另在不含 NAD、configor 和 toml11 的源码副本中构建 `psipimd` 并安装 `pimd` 组件。安装后的程序通过单进程和四进程混合并行启动检查，两个 `input.json` 均与原文件逐字节一致。该副本的 13 项 PIMD 测试也全部通过。
 
 [输入用例](../../../tests/pimd/control.cpp)对同一完整输入核对两种接口的三个计数，并检查科学计数法、64 位种子和时间单位。[启动用例](../../../tests/pimd/startup.py)还覆盖非布局字段中的重复键和数值溢出。旧启动程序会改写供解析的数字副本，因此曾接受 `{"extra":1e400}`。现在两个接口都在解析时拒绝该输入，启动失败时不创建输出目录。
+
+### 2026-12-13 第四阶段小分子势能与经典 MD
+
+以 `5ee8513` 为起点，按第八节命令复核至 `83ef696`。在单机上使用串行 HDF5 1.14.3 和 HighFive 2.2.2。GCC 11.4、gfortran、Open MPI 4.1.2 与 icpx、ifx 2026.2.1、Intel MPI 2021.19.2 的 Release 构建均通过 25 项 PIMD 测试。按组件安装后，两套程序均完成[水分子示例](../../modules/pimd/doc_guide/examples/water-md.json)。另在无 NAD 源码的副本中完成 GCC 构建、25 项测试、安装及示例运行。关闭 PIMD 后单独构建了 `psinad`。
+
+- [六种势能](../../modules/pimd/doc_design/model/smallmol.md#equivalence-and-limits)在存档坐标下与 opendf `d26e2b6e` 的同条件结果一致。保留历史数据和容差，分别记录 H₂O₂、CH₂O 和 H₅O₂⁺ 的既有超差。原项目的 [NH₃ 氢原子交换偏差](../../modules/pimd/doc_proposals/model/nh3-exchange.md)也可复现，未改动拟合公式。
+- [独立动力学检查](../../modules/pimd/doc_design/solvers/md.md#independent-checks)中，谐振子步长减半后，NVE 最大相对能量误差从 0.00375 降至 0.0009375。H₅O₂⁺ 两组初态在 1 ps 内的最大能量偏差分别从 1.31e-6、6.76e-6 降至 3.22e-7、1.53e-6 hartree。BAOAB 协方差相对残差不超过 2.36e-16。8192 条独立轨迹的末态位置和动量二阶矩分别为 1.25915 ± 0.01953、1.02783 ± 0.01641，误差为一个理论标准误，有限步长预期值为 1.25 和 1.05。
+- [程序级检查](../../../tests/pimd/md.py)覆盖四种布局、空分片、尾批和组根错误。第 5 步保存的检查点位于记录步之间，从轨迹并行切换到混合并行续算，逐项对照样本、帧、末态和引擎。独立审阅后补充了恢复边界处末次样本和帧的核对，以及初态导入的分子类型检查。
+- GCC Debug 对 C 和 C++ 启用 AddressSanitizer 与 UndefinedBehaviorSanitizer，Fortran 启用边界检查，25 项均通过。整套运行关闭泄漏检测，单独开启泄漏检测复核 HDF5 用例。结果限于同一工具链内的重放，未验证跨节点、进程崩溃或掉电恢复。

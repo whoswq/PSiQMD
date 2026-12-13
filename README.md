@@ -1,18 +1,18 @@
 # PSiQMD
 
-PSiQMD is a molecular dynamics project developed from PSiNaD. Its [nonadiabatic dynamics module (NAD)](docs/modules/nad/README.md) follows coupled electronic and nuclear motion. In the [path integral molecular dynamics module (PIMD)](docs/modules/pimd/README.md), `psipimd` plans MPI trajectory groups and bead partitions. Tests of the [PIMD library (Chinese)](docs/modules/pimd/doc_design/contracts-zh.md) use stand-ins to check trajectory scheduling, bead evaluation and in-memory restart. Physical models, integrators and file-based restart are pending.
+PSiQMD is a molecular dynamics project developed from PSiNaD. Its [nonadiabatic dynamics module (NAD)](docs/modules/nad/README.md) follows coupled electronic and nuclear motion. In the [path integral molecular dynamics module (PIMD)](docs/modules/pimd/README.md), `psipimd` runs [classical MD](docs/modules/pimd/doc_guide/md.md) for six isolated molecules with velocity Verlet or Langevin BAOAB. It supports parallel trajectories, HDF5 output and restart. Ring-polymer propagation remains pending.
 
 ## Migrating to PSiQMD
 
 If you have a PSiNaD checkout, configure a fresh build directory. NAD sources and tests now live in [src/nad/](src/nad/) and [tests/nad/](tests/nad/). The six [NAD executables](docs/modules/nad/doc_guide/manual.md#basic-usage) keep their names. Read the [MPI and random stream limits](docs/modules/nad/doc_design/overview.md#mpi-and-trajectory-state) before comparing runs with different process counts.
 
-`psipimd` reads [layout settings](docs/modules/pimd/doc_guide/startup.md#choose-a-layout) from either the opendf `solver_parm` object or the `control`, `solver` and `parallel` sections. It saves the original input and logs the layout, then exits before propagation. The [migration record (Chinese)](docs/shared/doc_proposals/psiqmd-pimd-migration-zh.md) maps opendf source files to current implementations and lists the acceptance results and remaining work.
+`psipimd` reads [layout settings](docs/modules/pimd/doc_guide/startup.md#choose-a-layout) from either the opendf `solver_parm` object or the `control`, `solver` and `parallel` sections. Layout probes stop after the snapshot and log. To run dynamics, use a structured input such as the [water example](docs/modules/pimd/doc_guide/examples/water-md.json). The [migration record (Chinese)](docs/shared/doc_proposals/psiqmd-pimd-migration-zh.md) maps opendf source files to current implementations and lists the acceptance results and remaining work.
 
 ## Getting started
 
 The CMake project is named `PSiQMD`. The NAD executables, library names and `PSINAD_*` build options retain their existing names so that current workflows keep working.
 
-Follow the [installation guide](docs/modules/nad/doc_guide/installation.md) for prerequisites. From the repository root, initialize the submodules, build the serial NAD executable and run the supplied FMO input.
+Follow the [installation guide](docs/modules/nad/doc_guide/installation.md) for prerequisites. The default build also needs Fortran and the HDF5 C library for PIMD. For NAD alone add `-DPSIPIMD_BUILD=OFF`. From the repository root, initialize the submodules, build the serial NAD executable and run the supplied FMO input.
 
 ```sh
 git submodule update --init --recursive

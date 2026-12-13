@@ -1,10 +1,10 @@
 # Start psipimd and inspect a parallel layout
 
-Use `psipimd` to check an input and see which MPI ranks would own each trajectory and bead. A successful run writes an input snapshot and a startup log, releases MPI resources and exits. It evaluates no forces and produces no trajectories, HDF5 files or restart data.
+Use `psipimd` to check an input and see which MPI ranks would own each trajectory and bead. A layout probe writes an input snapshot and a startup log, releases MPI resources and exits. For a calculation with forces, HDF5 output and restart, follow the [classical MD guide](md.md).
 
 ## Build and install
 
-Use CMake 3.22 or newer for the bundled glog, a C++17 compiler, Python 3 and an MPI installation with its matching launcher. Run these commands from the repository root. The `pimd` install component installs the executable and the bundled JSON license. Building the `psipimd` target suffices.
+Use CMake 3.22 or newer for the bundled glog, C, C++17 and Fortran compilers, the HDF5 C library (serial suffices), Python 3 and an MPI installation with its matching launcher. Run these commands from the repository root. The `pimd` install component installs the executable and the bundled JSON and HighFive licenses. Set `-DHDF5_ROOT=/prefix` if CMake cannot find the HDF5 installation. Building the `psipimd` target suffices.
 
 ```sh
 git submodule update --init --recursive
@@ -16,7 +16,7 @@ exe="$PWD/build/stage/bin/psipimd"
 "$exe" --help
 ```
 
-The build-tree executable is `build/psipimd`. To configure a separate PIMD-only tree, add `-DPSINAD_BUILD_CXX_BACKENDS=OFF -DPSINAD_BUILD_SHARED_LIB=OFF` with the default static NAD library option left off. For PIMD alone, the only required submodules are `thirdpart/gflags` and `thirdpart/glog`. The JSON header and license are in the repository. Set `-DPSIPIMD_BUILD=OFF` to omit PIMD from an NAD build.
+The build-tree executable is `build/psipimd`. To configure a separate PIMD-only tree, add `-DPSINAD_BUILD_CXX_BACKENDS=OFF -DPSINAD_BUILD_SHARED_LIB=OFF` with the default static NAD library option left off. The PIMD executable requires the `thirdpart/gflags` and `thirdpart/glog` submodules. The full PIMD test suite also needs `thirdpart/Eigen`, NumPy and h5py. The JSON header and license are in the repository. Set `-DPSIPIMD_BUILD=OFF` to omit PIMD from an NAD build.
 
 ## Try an input
 
@@ -65,7 +65,7 @@ For example, the following structured input gives the same layout as the four-ra
 {"control":{"ntraj":3},"solver":{"nbead":7},"parallel":{"ranks_per_trajectory":2}}
 ```
 
-Startup reads only these counts. It does not call the [typed library reader (Chinese)](../doc_design/contracts-zh.md) or check whether scientific components are available. Both `ntraj` and `nbead` default to 1. All three counts must be positive integers in the MPI `int` range. Use `2` for a count of two. Both `2.0` and `2e0` fail this check. Each group needs a trajectory in the first batch, so `ntraj` must be at least the group count. Fewer beads than ranks within a group are allowed.
+Layout probes read only these counts. A structured calculation with `solver.method` goes through [full input validation](../doc_design/runtime.md#input-and-output). Incomplete model or initialization sections in structured input cause an error. Both `ntraj` and `nbead` default to 1. All three counts must be positive integers in the MPI `int` range. Use `2` for a count of two. Both `2.0` and `2e0` fail this check. Each group needs a trajectory in the first batch, so `ntraj` must be at least the group count. Fewer beads than ranks within a group are allowed.
 
 | Mode selected by `-para_flag` | Ranks per trajectory | Number of groups for W ranks |
 | --- | --- | --- |
@@ -79,8 +79,8 @@ Supply `ranks_per_trajectory` only in hybrid mode. The program chooses the singl
 ## Read the output
 
 - `-p` selects the input file. `input.json` preserves the original bytes, including any model, solver and nested fields. The effective defaults appear in the log.
-- `-d` selects the output directory. An existing directory requires `-w`. Reuse updates the snapshot and points `psipimd.INFO` to a new timestamped log ending in `.<pid>.log`. Keep separate directories for independent runs.
+- `-d` selects the output directory. An existing directory requires `-w`. MD requires an empty destination even with `-w`. For probes, reuse updates the snapshot and points `psipimd.INFO` to a new timestamped log ending in `.<pid>.log`. Keep separate directories for independent runs.
 - `-verbose` adds each WORLD rank, group, group-local rank, leader status and half-open bead interval. `-timing` reports elapsed startup time on rank zero in seconds.
-- `--version` and `--help` need no input. Scientific output, restart and seed options (`-s`, `-r`, `-read_seed`) are unavailable.
+- `--version` and `--help` need no input. Configure scientific output, restart and seed in JSON. The flags `-s`, `-r` and `-read_seed` are unavailable.
 
-Check for a zero exit status and `Runtime initialization completed.` in the current log. On failure, read the diagnostic for the stage, rank and offending field or path. An output error can leave files behind. Use a fresh directory after correcting the cause. See the [runtime contract](../doc_design/runtime.md) for synchronization and tests.
+For a probe, check for a zero exit status and `Runtime initialization completed.` in the current log. On failure, read the diagnostic for the stage, rank and offending field or path. An output error can leave files behind. Use a fresh directory after correcting the cause. See the [runtime contract](../doc_design/runtime.md) for synchronization and tests.
