@@ -20,7 +20,7 @@ Set `model.species` to a key from the [atom order table](../doc_design/model/sma
 - For NVT keep `BAOAB` and the Langevin thermostat. Thermal initialization uses the bath temperature unless `initialization.temperature` is supplied.
 - For NVE set `solver.integrator` to `velocity_verlet` and remove `thermostat`. To retain thermal initialization, put `"temperature": "300 K"` in `initialization`. The [MD contract](../doc_design/solvers/md.md) specifies the momentum convention and kinetic energy.
 
-Use positive values for step size, temperature and friction. Bare numbers mean atomic time, thermal energy in hartree and inverse atomic time respectively. Strings such as `"0.1 fs"`, `"300 K"` and `"0.01 fs^-1"` select the indicated units. Supply an unsigned 64-bit `random.seed`. Streams follow global trajectory IDs across group layouts.
+Use positive values for step size, temperature and friction. Bare numbers mean atomic time, thermal energy in hartree and inverse atomic time respectively. Strings such as `"0.1 fs"`, `"300 K"` and `"0.01 fs^-1"` select the indicated units. For reproducible fresh streams supply an unsigned 64-bit `random.seed`. Otherwise WORLD rank zero generates one seed, broadcasts it and records it in `psipimd.INFO`. Streams follow global trajectory IDs across group layouts.
 
 ## Units and isotopes
 
@@ -66,8 +66,6 @@ Unit symbols are case sensitive. Use one unit for the whole array. For example, 
 }
 ```
 
-For resume, keep the same normalized masses, labels and time parameters. Even a rounding difference can prevent exact equality. Use the original units and values when possible. Use [import](../doc_design/md-files.md#recovery) to change isotopes while keeping a saved geometry.
-
 ## Choose output intervals
 
 Set `control.ntraj` and `control.nstep` explicitly. Set `control.initial_sample` to true to sample at step zero. Choose a positive `control.sample_interval` for periodic energy measurements and list each requested estimator once. Available names are `potential_energy`, `kinetic_energy` and `total_energy`.
@@ -86,24 +84,21 @@ Choose any subset of `position`, `momentum` and `gradient`. For example, to save
 
 All selected fields share one interval. It defaults to `control.sample_interval` and must be a positive multiple of that positive interval. Duplicate names, unknown fields and non-string entries fail during setup. The [water input](examples/water-md.json) explicitly enables all three fields.
 
-A positive `output.checkpoint_interval` saves the complete state on multiples of that interval, independently of sample and frame selection. The default is zero. There is no extra save at the terminal step.
+Every successful trajectory writes a final checkpoint, even when frames are disabled. A positive `output.checkpoint_interval` adds checkpoints at multiples of that interval. The default is zero. Each checkpoint replaces the previous one for the same global ID.
 
-## Resume or import
+## Start from saved data
 
-To extend the first run to 2 ps, save a copy of the input as `resume.json`, set `control.nstep` to 20000 and replace the entire `initialization` entry with the following entry.
-
-```json
-"restart": {"mode": "resume", "file": "water"}
-```
-
-Run `./build/psipimd -p resume.json -d water-continued`. Keep the source checkpoint and its matching trajectory file together. For each global ID the reader verifies the checkpoint and copies the valid history through that step. It restores the random stream and endpoint gradient. Keep the same estimators in the same order, the same frame field set and the same effective recording intervals. Only the terminal step, checkpoint interval and MPI layout may change. Use a compatible executable and numerical environment for exact replay.
-
-To start a new segment with the same molecule, replace `initialization` in a fresh copy of the original input with the following entry and select a new seed.
+To run another 1 ps, copy the [water input](examples/water-md.json) to `restart.json` and replace the entire `initialization` entry with the following entry.
 
 ```json
-"restart": {"mode": "import", "file": "water", "momentum": true}
+"restart": {"file": "water", "momentum": true, "restore_rng": true}
 ```
 
-Import starts at step zero and evaluates the potential again. To draw new momenta instead, omit `restart.momentum` and supply an `initialization` object with only `momentum` and any required `temperature`. Without either selection the new momentum is zero.
+Run `./build/psipimd -p restart.json -d water-next`. The new run starts at step zero, recomputes energy and gradient and takes `control.nstep` new steps. Keep the source directory separate. The new files contain only the new segment. For an uninterrupted stochastic sequence keep the same dynamical parameters and a compatible numerical environment.
 
-A directory selects the checkpoint for each global ID. Import falls back to the matching trajectory file when the checkpoint is absent. Give an explicit trajectory file to select its last valid frame even if a checkpoint exists. For a single trajectory, resume also accepts the checkpoint path. A trajectory must contain a valid `position` frame and, if requested, `momentum`. A full checkpoint works even when frames were disabled. Both [recovery modes](../doc_design/md-files.md#recovery) require version 2. Earlier PSiQMD and opendf files are unsupported.
+- A directory reads each global ID's checkpoint. To use a particular file, set `restart.file` to its path. A trajectory file supplies its last valid frame, which can precede the final step. It must contain position and any requested momentum.
+- `restart.momentum` defaults to true. To keep only coordinates, set it to false. Momentum then defaults to zero. To draw new momenta, also supply `"initialization": {"momentum": "thermal"}` with a temperature if there is no bath.
+- `restart.restore_rng` defaults to false. With this default, a supplied seed restarts its stream from the beginning. Omit the seed for a newly generated one. Setting the flag to true restores the checkpoint engine for the same global ID and overrides `random.seed`. A trajectory file has no engine state.
+- Keep the same Cartesian layout and atom order. You may change masses, integrator, thermostat, recording intervals and MPI layout. Changing masses while retaining momentum changes the kinetic energy.
+
+Use [version 3 files](../doc_design/md-files.md#recovery). Remove the old `restart.mode` field. Earlier formats and appending a previous history are unsupported.

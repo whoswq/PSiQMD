@@ -1,13 +1,12 @@
-// From original JSON to typed operations and an ordered event trace. All components are test doubles.
+// From original JSON to a concrete solver and an ordered event trace. All components are test doubles.
 #include <algorithm>
 #include <limits>
 
 #include "check.h"
-#include "core/control/setup.h"
-#include "core/control/trajectory.h"
-#include "core/control/update.h"
-#include "solver/ring_polymer/input.h"
-#include "solver/ring_polymer/state.h"
+#include "core/control/AbstractSolver.h"
+#include "core/evaluation/LocalEvaluator.h"
+#include "solver/ring_polymer/RingPolymerInput.h"
+#include "solver/ring_polymer/RingPolymerState.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -101,7 +100,7 @@ void parse() {
     check(startup.ntraj == run.ntraj && startup.nbead == run.nbead &&
               startup.ranks_per_trajectory == run.ranks_per_trajectory,
           "startup and typed layouts disagree");
-    check(def.system.physical_mass == Array{12} && def.model.parameters.at("parameters").at("offset") == 0.00225 &&
+    check(def.system.physical_mass == Array{12} && def.model.at("parameters").at("offset") == 0.00225 &&
               parsed.initial->position[0] == .02 && parsed.initial->momentum[0] == 0 &&
               def.seed == std::numeric_limits<std::uint64_t>::max(),
           "raw numeric tokens or unsigned seed changed");
@@ -109,10 +108,12 @@ void parse() {
               def.solver.dt == 41.34137333518211,
           "layout or time units");
     check(parse_run_input(replace("\"1 fs\"", "3.5e-1")).definition.solver.dt == 0.35, "atomic time");
-    const auto resume = parse_run_input(replace(initial, R"("restart":{"mode":"resume","file":"saved"})"));
-    check(resume.restart.mode == Start::resume && !resume.initial && compatible(def, resume.definition), "resume");
-    const auto fresh = parse_run_input(replace(initial, R"("restart":{"mode":"import","file":"saved","cell":true})"));
-    check(fresh.restart.mode == Start::import && fresh.restart.cell && !fresh.restart.momentum, "import options");
+    const auto saved = parse_run_input(replace(initial, R"("restart":{"file":"saved"})"));
+    check(!saved.initial && saved.restart_file == "saved" && saved.read_momentum && !saved.restore_rng,
+          "restart defaults");
+    const auto fresh =
+        parse_run_input(replace(initial, R"("restart":{"file":"saved","momentum":false,"restore_rng":true})"));
+    check(!fresh.read_momentum && fresh.restore_rng, "independent restart choices");
 
     reject("seed", [] { parse_run_input(replace("18446744073709551615", "18446744073709551616")); });
     reject("dt", [] { parse_run_input(replace("1 fs", "1 day")); });
@@ -122,9 +123,11 @@ void parse() {
     reject("block_length", [] { parse_run_input(replace("md_mc", "time_evolution")); });
     reject("substeps", [] { parse_run_input(replace("\"dt\"", "\"substeps\":[1],\"dt\"")); });
     reject("estimators", [] { parse_run_input(replace("[\"tag\"]", "[]")); });
-    reject("conflicts", [] { parse_run_input(replace(initial, initial + ",\"restart\":{}")); });
-    reject("momentum",
-           [] { parse_run_input(replace(initial, R"("restart":{"mode":"resume","file":"saved","momentum":true})")); });
+    reject("file", [] { parse_run_input(replace(initial, R"("restart":{})")); });
+    reject("momentum", [] {
+        parse_run_input(replace(initial, R"("restart":{"file":"saved"},"initialization":{"momentum":"zero"})"));
+    });
+    reject("mode", [] { parse_run_input(replace(initial, R"("restart":{"mode":"resume","file":"saved"})")); });
 }
 
 void physical_inputs() {
@@ -158,7 +161,9 @@ void physical_inputs() {
         {"atom_types",    {"H"}                                         },
         {"physical_mass", {{"unit", "amu"}, {"values", {2.01410177812}}}}
     };
-    check(compatible(d, parse_run_input(root.dump()).definition), "equivalent mass for restart");
+    const auto explicit_mass = parse_run_input(root.dump()).definition.system;
+    check(explicit_mass.physical_mass == d.system.physical_mass && explicit_mass.atom_types == d.system.atom_types,
+          "equivalent isotope and explicit masses");
     root["system"]["isotopes"] = {"2H"};
     reject("physical_mass", [&] { parse_run_input(root.dump()); });
     root["system"].erase("physical_mass");
@@ -184,146 +189,93 @@ void physical_inputs() {
     }
 }
 
-struct State {
-    RingPolymerState polymer{2, 1};
-    ForceFrame       frame{2, 1};
+// Tags expose stale force frames after either of the two test updates.
+class TagModel final : public AbstractModel {
+   public:
+    ModelCapabilities capabilities() const override { return {1}; }
+    void              evaluate(ConfigurationView input, ModelResult output) override {
+        output.energy      = input.position[0];
+        output.gradient[0] = 3;
+    }
 };
 
-// Scratch is specific to this pair of updates. It never enters the trajectory checkpoint.
-struct Workspace {
-    Array       scratch = Array(2);  // [B,1] arbitrary tags
+class TraceSolver final : public AbstractSolver {
+   public:
+    TraceSolver(const RunInput& parsed, const LocalEvaluator& evaluator)
+        : AbstractSolver(parsed.definition.schedule, true),
+          run(parsed.definition.seed, 0),
+          initial_position_(parsed.initial->position[0]),
+          first_(parsed.definition.solver.integrator == "first"),
+          evaluator_(evaluator) {}
+
+    const char* completion_message() const override { return "trace complete"; }
+    RunState    run;
     std::string trace;
+
+   private:
+    RunState& initialize_trajectory(Step id) override {
+        check(id == run.trajectory_id, "trajectory identity");
+        trace += 'P';
+        std::fill(polymer_.q.begin(), polymer_.q.end(), initial_position_);
+        refresh();
+        return run;
+    }
+    void refresh() {
+        trace += 'R';
+        frame_.update_position([&](View out) { std::copy(polymer_.q.begin(), polymer_.q.end(), out.begin()); });
+        frame_.evaluate([&](ConstView position, View energy, View gradient) {
+            evaluator_.evaluate(position, {}, {energy, gradient, {}, {}, {}});
+        });
+        frame_.update_sampling([](const PhysicalFrame& raw, View out) {
+            std::copy(raw.gradient.begin(), raw.gradient.end(), out.begin());
+        });
+        frame_.update_integration(
+            [](ConstView sampling, View out) { std::copy(sampling.begin(), sampling.end(), out.begin()); });
+    }
+    void advance_step(Step step) override {
+        check(run.next_step == step && run.phase == Phase::updating, "advance phase");
+        trace += first_ ? 'A' : 'B';
+        frame_.invalidate();
+        polymer_.q[0] += first_ ? 1 : 2;
+        refresh();
+    }
+    void check_state() override {
+        check(run.next_step % 2 == 0 && frame_.integration_gradient()[0] == 3, "check before commit");
+        trace += 'C';
+    }
+    void sample_observables(Step step) override {
+        check(run.next_step == step + 1 && frame_.physical().energy[0] == polymer_.q[0], "sample endpoint");
+        trace += 'S';
+    }
+    void exchange(Step step) override {
+        check(run.output.last_sample == step && run.phase == Phase::updating, "exchange after sample");
+        trace += 'X';
+    }
+    void write_checkpoint() override {
+        check(run.phase == Phase::committed, "incomplete checkpoint");
+        trace += 'K';
+    }
+    void finalize_trajectory() override { trace += 'F'; }
+
+    const Real            initial_position_;
+    const bool            first_;
+    const LocalEvaluator& evaluator_;
+    RingPolymerState      polymer_{2, 1};
+    ForceFrame            frame_{2, 1};
 };
-
-using Refresh = ForceUpdate<State, Workspace>;
-using Update  = Advance<SolverInput, State, Workspace>;
-
-void first(const SolverInput&, State& state, Workspace& work, const Refresh& refresh, RandomEngine&, StepInfo info) {
-    work.trace += 'A';
-    state.frame.invalidate();
-    ++state.polymer.q[0];
-    refresh(state, work, info);
-}
-
-void second(const SolverInput&, State& state, Workspace& work, const Refresh& refresh, RandomEngine&, StepInfo info) {
-    work.trace += 'B';
-    state.frame.invalidate();
-    state.polymer.q[0] += 2;
-    refresh(state, work, info);
-}
 
 void components(const RunInput& parsed, const char* expected) {
-    const auto&         def = parsed.definition;
-    const ModelRegistry models{
-        {"tag", [](const input::Json& section) {
-             ModelDefinition binding{};
-             binding.parameters     = section;
-             const Real offset      = section.at("parameters").at("offset");
-             binding.make_potential = [offset](const System& system) {
-                 check(system.ndof() == 1 && offset == .00225, "factory parameters");
-                 return Potential{{1}, [](ConfigurationView in, PotentialResult out) {
-                                      out.energy      = in.position[0];
-                                      out.gradient[0] = 3;
-                                  }};
-             };
-             return binding;
-         }}
-    };
-    const auto             model = read_model(def.model.parameters, models).make_potential(def.system);
-    const Registry<Update> updates{
-        {"first",  {first, {}} },
-        {"second", {second, {}}}
-    };
-    const Registry<void (*)(const PhysicalFrame&, View)> actions{
-        {"copy",
-         {[](const PhysicalFrame& raw, View out) { std::copy(raw.gradient.begin(), raw.gradient.end(), out.begin()); },
-          {true}}}
-    };
-    const Registry<Real (*)(const State&)> estimators{
-        {"tag",       {[](const State& s) { return s.frame.physical().energy[0]; }, {}}},
-        {"curvature", {[](const State&) { return 0.; }, {false, true}}                 }
-    };
+    const auto&          definition = parsed.definition;
+    TagModel             model;
+    EvaluationLayout     layout{definition.system.ndof(), definition.system.dimension, false, {true}};
+    const LocalEvaluator evaluator(model, layout, definition.solver.nbead);
+    layout.request.hessian = true;
+    reject("Hessian", [&] { validate_potential(model, layout); });
 
-    EvaluationLayout     layout{def.system.ndof(), def.system.dimension, false, {}};
-    const auto           advance  = select_component(updates, "integrator", def.solver.integrator, layout.request);
-    const auto           correct  = select_component(actions, "action", def.solver.action, layout.request);
-    const auto           estimate = select_component(estimators, "estimator", def.estimators.at(0), layout.request);
-    const LocalEvaluator evaluator(model, layout, def.solver.nbead);
-    reject("model.type", [&] { read_model(def.model.parameters, {}); });
-    reject("integrator", [&] { select_component(updates, "integrator", "unknown", layout.request); });
-    auto extra = layout;
-    select_component(estimators, "estimator", "curvature", extra.request);
-    reject("Hessian", [&] { validate_potential(model, extra); });
-
-    State         state;
-    Workspace     work;
-    RunState      run(def.seed, 0);
-    const Refresh refresh = [&](State& s, Workspace& w, StepInfo) {
-        w.trace += 'R';
-        s.frame.update_position([&](View out) { std::copy(s.polymer.q.begin(), s.polymer.q.end(), out.begin()); });
-        s.frame.evaluate([&](ConstView position, View energy, View gradient) {
-            evaluator.evaluate(position, {}, {energy, gradient, {}, {}, {}});
-        });
-        s.frame.update_sampling(correct);
-        s.frame.update_integration([&](ConstView sampling, View out) {
-            std::copy(sampling.begin(), sampling.end(), w.scratch.begin());
-            std::copy(w.scratch.begin(), w.scratch.end(), out.begin());
-        });
-    };
-    Operations ops;
-    ops.prepare = [&](StepInfo step) {
-        work.trace += 'P';
-        std::fill(state.polymer.q.begin(), state.polymer.q.end(), parsed.initial->position[0]);
-        refresh(state, work, step);
-    };
-    ops.advance = [&](StepInfo step) { advance(def.solver, state, work, refresh, run.rng, step); };
-    ops.check   = [&](StepInfo step) {
-        check(run.next_step == step.step && state.frame.integration_gradient()[0] == 3, "check before commit");
-        work.trace += 'C';
-    };
-    ops.record = [&](StepInfo step) {
-        check(run.next_step == step.step + 1 && estimate(state) == state.polymer.q[0], "record after commit");
-        work.trace += 'S';
-    };
-    ops.exchange   = [&](StepInfo) { work.trace += 'X'; };
-    ops.checkpoint = [&](const RunState& committed) {
-        validate_progress(def.schedule, committed);
-        work.trace += 'K';
-    };
-    ops.finish = [&](StepInfo) { work.trace += 'F'; };
-    run_trajectory(def.schedule, run, ops);
-    check(work.trace == expected && run.output.samples == 3 && run.output.last_sample == 4, "control sequence");
-}
-
-void failures() {
-    const Schedule schedule{Flow::time_evolution, 3, 1, 1, 1};
-    RunState       run(9, 1);
-    Operations     ops;
-    ops.advance = [](StepInfo) {};
-    reject("control.nstep", [&] { run_trajectory({}, run, ops); });
-    check(run.phase == Phase::initial, "invalid schedule changed initial state");
-    run.phase = Phase::committed;
-    reject("control.nstep", [&] { run_trajectory({}, run, ops); });
-    check(run.phase == Phase::committed && run.next_step == 1, "invalid schedule changed committed state");
-    run.phase = Phase::initial;
-    reject("check", [&] { run_trajectory(schedule, run, ops); });
-    ops.check = [](StepInfo) {};
-    reject("record", [&] { run_trajectory(schedule, run, ops); });
-    int checkpoints = 0;
-    ops.record      = [](StepInfo step) {
-        if (step.step == 2) { throw std::runtime_error("write failed"); }
-    };
-    ops.checkpoint = [&](const RunState&) { ++checkpoints; };
-    reject<std::runtime_error>("write failed", [&] { run_trajectory(schedule, run, ops); });
-    check(run.phase == Phase::failed && run.output.samples == 1 && run.output.last_sample == 1 && checkpoints == 1,
-          "failed record published");
-    reject("committed", [&] { run_trajectory(schedule, run, ops); });
-
-    run       = RunState(9, 1);
-    ops.check = [](StepInfo) { throw std::runtime_error("check failed"); };
-    reject<std::runtime_error>("check failed", [&] { run_trajectory(schedule, run, ops); });
-    check(run.phase == Phase::failed && run.next_step == 1 && !run.output.samples && checkpoints == 1,
-          "failed update committed");
+    TraceSolver solver(parsed, evaluator);
+    solver.run_trajectory(0);
+    check(solver.trace == expected && solver.run.output.samples == 3 && solver.run.output.last_sample == 4,
+          "control sequence");
 }
 }  // namespace
 
@@ -332,9 +284,8 @@ int main() {
         layouts();
         parse();
         physical_inputs();
-        components(parse_run_input(input_text), "PRSARARCSXKARARCSXKARF");
-        components(parse_run_input(replace("first", "second")), "PRSBRBRCSXKBRBRCSXKBRF");
-        failures();
+        components(parse_run_input(input_text), "PRSARARCSXKARARCSXKARKF");
+        components(parse_run_input(replace("first", "second")), "PRSBRBRCSXKBRBRCSXKBRKF");
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

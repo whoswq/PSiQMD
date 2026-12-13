@@ -17,10 +17,10 @@ constexpr double kRigidEnergyTolerance     = 5.0e-11;
 constexpr double kRigidGradientTolerance   = 2.0e-11;
 
 using Evaluation = Result<kNdof>;
-Potential make_h5o2_forcefield() { return smallmol(Species::h5o2, molecular_system(Species::h5o2)); }
+SmallMoleculeModel make_h5o2_forcefield() { return SmallMoleculeModel(MolecularSpecies::h5o2); }
 
 std::array<double, kNdof> perturbed_geometry() {
-    auto position = fixed<kNdof>(reference_position(Species::h5o2));
+    auto position = fixed<kNdof>(reference_position(MolecularSpecies::h5o2));
     // Fixed, asymmetric displacement exercises all atoms without leaving the fitted PES region.
     for (int i = 0; i < kNdof; ++i) position[i] += 0.012 * std::sin(0.71 * static_cast<double>(i + 1));
     return position;
@@ -39,7 +39,7 @@ double hessian_element(const Evaluation& evaluation, const int row, const int co
 
 void equilibrium_energy_gradient_and_flag_contract_are_finite() {
     auto             forcefield    = make_h5o2_forcefield();
-    const auto       position      = fixed<kNdof>(reference_position(Species::h5o2));
+    const auto       position      = fixed<kNdof>(reference_position(MolecularSpecies::h5o2));
     const Evaluation energy_only   = evaluate(forcefield, position, 0);
     const Evaluation with_gradient = evaluate(forcefield, position, 1);
 
@@ -104,7 +104,7 @@ void analytic_gradient_matches_central_energy_difference_all_coordinates() {
 
 void generated_dag_value_and_gradient_match_legacy_tapenade_path() {
     auto       forcefield                = make_h5o2_forcefield();
-    const auto equilibrium               = fixed<kNdof>(reference_position(Species::h5o2));
+    const auto equilibrium               = fixed<kNdof>(reference_position(MolecularSpecies::h5o2));
     double     max_abs_energy_error      = 0.0;
     double     max_abs_gradient_error    = 0.0;
     double     max_scaled_gradient_error = 0.0;

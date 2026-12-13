@@ -1,6 +1,6 @@
 # Isolated molecular potentials
 
-[smallmol](../../../../../src/pimd/model/molecular_pes/smallmol.cpp) binds one three-dimensional molecule. The [system reader](../../../../../src/pimd/model/molecular_pes/species.cpp) supplies neutral isotope masses and reference positions. The [isotope and mass rules](../units.md#mass-selection) apply to both explicit systems and the built-in reader. Explicit masses may differ. If atom labels are supplied, they must match the order below.
+[smallmol](../../../../../src/pimd/model/molecular_pes/SmallMoleculeModel.cpp) binds one three-dimensional molecule. The [system reader](../../../../../src/pimd/model/molecular_pes/MolecularSpecies.cpp) supplies neutral isotope masses and reference positions. The [isotope and mass rules](../units.md#mass-selection) apply to both explicit systems and the built-in reader. Explicit masses may differ. If atom labels are supplied, they must match the order below.
 
 | Species | Atom order | Cartesian dimension | Backend |
 | --- | --- | ---: | --- |
@@ -11,7 +11,7 @@
 | `#nh3` | N H H H | 12 | Generated polynomial graph with expanded reference |
 | `#h5o2` | O O H H H H H | 21 | Protonated water dimer, generated gradient and specialized Hessian |
 
-The model takes Cartesian positions in bohr, atom then xyz. It overwrites the energy in hartree and any requested positive gradient and row-major Cartesian Hessian in hartree per bohr and hartree per bohr squared. The factory selects the Fortran entry point for the species. The local evaluator binds the derivative order after checking the Cartesian layout and model capabilities. Direct calls with new views check shapes and unsupported outputs on entry. The adapter copies coordinates, supplies private gradient storage for Hessian-only requests and transposes Fortran storage. A cell, strain response, pressure or higher derivatives are unsupported. Coincident atoms and reported internal coordinate failures invalidate the request. The local evaluator checks finite inputs and outputs. Serialize calls within each process because AD stack and error status are shared. The 12- and 21-direction modules are distinct. AD stack allocation failure terminates the process with failure status.
+The model takes Cartesian positions in bohr, atom then xyz. It overwrites the energy in hartree and any requested positive gradient and row-major Cartesian Hessian in hartree per bohr and hartree per bohr squared. The factory selects the Fortran entry point for the species. The local evaluator checks the requested derivatives against the Cartesian layout and model capabilities before propagation. Direct calls with new views check shapes and unsupported outputs on entry. The adapter copies coordinates, supplies private gradient storage for Hessian-only requests and transposes Fortran storage. A cell, strain response, pressure or higher derivatives are unsupported. Coincident atoms and reported internal coordinate failures invalidate the request. The local evaluator checks finite inputs and outputs. Serialize calls within each process because AD stack and error status are shared. The 12- and 21-direction modules are distinct. AD stack allocation failure terminates the process with failure status.
 
 ## Equivalence and limits
 

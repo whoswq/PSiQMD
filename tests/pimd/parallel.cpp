@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-#include "core/parallel/runtime.h"
+#include "core/parallel/MpiRuntime.h"
 
 bool check_evaluation(const psiqmd::pimd::TrajectoryGroups& groups, int beads, int trajectories, int expected_local);
 bool check_evaluation_errors(const psiqmd::pimd::TrajectoryGroups& groups);

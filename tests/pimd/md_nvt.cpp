@@ -4,15 +4,16 @@
 #include <cmath>
 
 #include "check.h"
-#include "solver/md/dynamics.h"
+#include "solver/md/MdIntegrator.h"
 
 namespace {
 using namespace psiqmd::pimd;
 
+const Array             unit_mass{1};
 constexpr Real          temperature = 1 / 0.8;
 constexpr LangevinInput bath{temperature, 0.37};
 
-void oscillator(MdState& state, MdWorkspace&, StepInfo) {
+void oscillator(MdState& state) {
     const Real x            = state.particles.position[0];
     state.force.energy[0]   = 0.5 * x * x;
     state.force.gradient[0] = x;
@@ -30,19 +31,20 @@ void thermal_draws() {
 
     const Array        mass{1, 2, 3, 4, 5};
     constexpr Real     dt = 0.025;
-    const MdParameters params(mass, dt, bath);
-    MdState            state(mass.size());
-    MdWorkspace        work;
-    Array              sampled(mass.size());
+    const MdParameters params(mass, dt, "BAOAB", bath);
+    MdTrajectory       trajectory{RunState(0, 0), MdState(mass.size())};
+    trajectory.run.rng = rng;
+    auto& state        = trajectory.state;
+    Array sampled(mass.size());
     sample_momenta(mass, temperature, sampled, initial_rng);
     for (std::size_t i = 0; i < mass.size(); ++i) { state.particles.momentum[i] = -0.5 + (i + 5) * 1.3 / 9; }
     const auto initial       = state.particles.momentum;
-    const auto free_particle = [](MdState& s, MdWorkspace&, StepInfo) {
-        s.force.energy[0] = 0;
-        std::fill(s.force.gradient.begin(), s.force.gradient.end(), 0);
+    const auto free_particle = [&] {
+        state.force.energy[0] = 0;
+        std::fill(state.force.gradient.begin(), state.force.gradient.end(), 0);
     };
-    free_particle(state, work, {0, 0});
-    baoab(params, state, work, free_particle, rng, {0, 1});
+    free_particle();
+    integrate_md_step(params, trajectory, free_particle);
 
     const Real decay = std::exp(-0.37 * dt);
     Real       error = 0;
@@ -58,7 +60,8 @@ void thermal_draws() {
         error = std::hypot(error, state.particles.momentum[i] - p);
     }
     check(error < 1e-13, "Ornstein-Uhlenbeck momentum update");
-    check(initial_rng == reference && rng == reference, "expected two mt19937 words per Cartesian momentum");
+    check(initial_rng == reference && trajectory.run.rng == reference,
+          "expected two mt19937 words per Cartesian momentum");
 }
 
 struct Point {
@@ -69,19 +72,17 @@ struct Point {
 // The same engine state fixes the additive noise in each probe. The default mt19937
 // starts with 3499211612 and 581869302, giving the scalar midpoint Box-Muller draw below.
 Point probe(const MdParameters& params, Point start) {
-    RandomEngine rng;
-    MdState      state(1);
-    MdWorkspace  work;
+    MdTrajectory trajectory{RunState(0, 0), MdState(1)};
+    trajectory.run.rng          = RandomEngine{};
+    auto& state                 = trajectory.state;
     state.particles.position[0] = start.x;
     state.particles.momentum[0] = start.p;
-    oscillator(state, work, {0, 0});
+    oscillator(state);
     int calls = 0;
-    baoab(params, state, work,
-          [&](MdState& s, MdWorkspace& w, StepInfo step) {
-              ++calls;
-              oscillator(s, w, step);
-          },
-          rng, {0, 1});
+    integrate_md_step(params, trajectory, [&] {
+        ++calls;
+        oscillator(state);
+    });
     check(calls == 1 && state.force.gradient[0] == state.particles.position[0], "BAOAB final force refresh");
     return {state.particles.position[0], state.particles.momentum[0]};
 }
@@ -90,7 +91,7 @@ Point probe(const MdParameters& params, Point start) {
 // T diag(1,a) to T diag(a,1), invariant under the OU step. The final drift and
 // kick recover T diag(1,a). Test the actual map A and noise response B against this fixed point.
 void covariance(Real dt) {
-    const MdParameters params({1}, dt, bath);
+    const MdParameters params(unit_mass, dt, "BAOAB", bath);
     const Point        zero = probe(params, {0, 0});
     const Point        pos  = probe(params, {1, 0});
     const Point        mom  = probe(params, {0, 1});
@@ -114,16 +115,17 @@ void equilibrium() {
     // At h = 0.8 the two eigenvalues have modulus exp(-gamma*h/2).
     // From rest the transient covariance after 100 steps is of order exp(-29.6).
     constexpr Real     dt = 0.8;
-    const MdParameters params({1}, dt, bath);
+    const MdParameters params(unit_mass, dt, "BAOAB", bath);
     constexpr int      replicas = 8192;
     Real               xx = 0, pp = 0, xp = 0;
     Real               x = 0, p = 0;
-    MdWorkspace        work;
     for (std::uint64_t id = 0; id < replicas; ++id) {
-        auto    rng = make_random_engine(2026, id);
-        MdState state(1);
-        oscillator(state, work, {id, 0});
-        for (Step step = 1; step <= 100; ++step) { baoab(params, state, work, oscillator, rng, {id, step}); }
+        MdTrajectory trajectory{RunState(2026, id), MdState(1)};
+        auto&        state = trajectory.state;
+        oscillator(state);
+        for (Step step = 1; step <= 100; ++step) {
+            integrate_md_step(params, trajectory, [&] { oscillator(state); });
+        }
         const Real q = state.particles.position[0];
         const Real r = state.particles.momentum[0];
         x += q;
@@ -151,7 +153,7 @@ int main() {
     try {
         thermal_draws();
         // Direct affine-map evaluation at h = 0.8 with the fixed default-engine draw.
-        const auto end = probe(MdParameters({1}, 0.8, bath), {0.375, -0.625});
+        const auto end = probe(MdParameters(unit_mass, 0.8, "BAOAB", bath), {0.375, -0.625});
         check(std::abs(end.x + 0.03945524509192769) < 1e-13, "fixed-noise harmonic BAOAB position");
         check(std::abs(end.p + 0.24535601469304824) < 1e-13, "fixed-noise harmonic BAOAB momentum");
         for (Real dt : {0.2, 0.4, 0.8}) { covariance(dt); }

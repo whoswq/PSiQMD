@@ -4,7 +4,7 @@ The `psipimd` executable runs classical MD for six isolated molecules or checks 
 
 ## User guides
 
-Use the [classical MD guide](doc_guide/md.md) to run the [water example](doc_guide/examples/water-md.json), select NVE or NVT and resume from a checkpoint.
+Use the [classical MD guide](doc_guide/md.md) to run the [water example](doc_guide/examples/water-md.json), select NVE or NVT and start a new simulation from a checkpoint.
 
 Follow the [startup guide](doc_guide/startup.md) to build and install `psipimd`, run a minimal input, and inspect the snapshot and log.
 
@@ -15,20 +15,20 @@ The [MD file contract](doc_design/md-files.md) describes HDF5 fields, checkpoint
 - The [design principles (Chinese)](doc_design/architecture-zh.md) describe the seven core directories, where to put new physics, which state each method owns and how to keep scheduling independent of the update rule.
 - The [interface contracts (Chinese)](doc_design/contracts-zh.md) cover input, state ownership, execution, parallel evaluation and recovery.
 - The [physical units and isotope masses guide](doc_design/units.md) describes the conversion scales, element tables and numerical checks.
-- The [input interfaces](../../../src/pimd/core/io/input.h) share JSON parsing and layout checks. Use `parse_layout` for startup. The [solver registry](../../../src/pimd/solver/registry.cpp) selects the method reader. The [model registry](../../../src/pimd/model/registry.cpp) selects the potential and its parameter reader. The [input and output contract](doc_design/runtime.md#input-and-output) explains which inputs each accepts.
+- The [input interfaces](../../../src/pimd/core/io/input.h) share JSON parsing and layout checks. Use `parse_layout` for startup. The [solver factory](../../../src/pimd/solver/SolverFactory.cpp) creates a concrete solver. The [model factory](../../../src/pimd/model/ModelFactory.cpp) creates a rank-local model. The [input and output contract](doc_design/runtime.md#input-and-output) explains which inputs each accepts.
 - The [runtime contract](doc_design/runtime.md) covers executable startup, MPI ownership, trajectory groups, bead evaluation and the [test command](doc_design/runtime.md#failure-handling-and-checks).
 
 See the [module layout and build targets (Chinese)](../../shared/doc_design/module-layout-zh.md) for dependencies, the [project map](../../../PSiQMD.md) for source and test entry points, and the [shared standards](../../shared/README.md) for scientific checks.
 
 ### Models
 
-The [single-configuration binding](../../../src/pimd/core/evaluation/potential.h) supplies energy and requested derivatives. The [evaluator](../../../src/pimd/core/evaluation/local.h) schedules configurations. A model must specify units, sign, supported geometries and output capabilities. The [small-molecule contract](doc_design/model/smallmol.md) gives atom order, derivative conventions and comparison limits.
+The [single-configuration binding](../../../src/pimd/core/evaluation/AbstractModel.h) supplies energy and requested derivatives. The [evaluator](../../../src/pimd/core/evaluation/LocalEvaluator.h) schedules configurations. A model must specify units, sign, supported geometries and output capabilities. The [small-molecule contract](doc_design/model/smallmol.md) gives atom order, derivative conventions and comparison limits.
 
 ### Solvers
 
 The [classical MD contract](doc_design/solvers/md.md) covers velocity Verlet, BAOAB, kinetic energy and harmonic checks.
 
-A [complete update](../../../src/pimd/core/control/update.h) controls its internal stages and evaluation points. The [schedule](../../../src/pimd/core/control/schedule.h) defines the time grid. The [trajectory controller](../../../src/pimd/core/control/trajectory.h) schedules checks, sampling, exchange and checkpoints. New methods need their own validation of update order, carried state and the physical and spring contributions.
+The [MD solver header](../../../src/pimd/solver/md/MdSolver.h) defines the parameters, state, trajectory and solver together. A [complete MD update](../../../src/pimd/solver/md/MdIntegrator.h) controls its internal stages and evaluation points. The [schedule](../../../src/pimd/core/control/Schedule.h) defines the time grid. The [trajectory controller](../../../src/pimd/core/control/AbstractSolver.h) schedules checks, sampling, exchange and checkpoints. New methods need their own validation of update order, carried state and the physical and spring contributions.
 
 ## Theory
 

@@ -2,7 +2,7 @@
 #include <Eigen/Dense>
 
 #include "reference.h"
-#include "solver/md/dynamics.h"
+#include "solver/md/MdIntegrator.h"
 
 
 extern "C" {
@@ -36,9 +36,10 @@ struct NveStatistics {
 
 enum class ForcePath { Production, Legacy };
 
-Potential    make_forcefield() { return smallmol(Species::h5o2, molecular_system(Species::h5o2)); }
-InitialState initial_state() {
-    return {fixed<kDof>(reference_position(Species::h5o2)), fixed<kDof>(molecular_system(Species::h5o2).physical_mass)};
+SmallMoleculeModel make_forcefield() { return SmallMoleculeModel(MolecularSpecies::h5o2); }
+InitialState       initial_state() {
+    return {fixed<kDof>(reference_position(MolecularSpecies::h5o2)),
+            fixed<kDof>(molecular_system(MolecularSpecies::h5o2).physical_mass)};
 }
 
 Evaluation evaluate_legacy(const Geometry& position, const int flag) {
@@ -77,7 +78,7 @@ HessianMatrix stored_hessian(const Evaluation& evaluation) {
     return result;
 }
 
-HessianMatrix finite_difference_hessian(const Potential& forcefield, const Geometry& position, const double step) {
+HessianMatrix finite_difference_hessian(SmallMoleculeModel& forcefield, const Geometry& position, const double step) {
     HessianMatrix result;
     for (int column = 0; column < kDof; ++column) {
         Geometry plus  = position;
@@ -163,27 +164,26 @@ Geometry initial_momentum(const Geometry& mass, const int seed) {
     return momentum;
 }
 
-NveStatistics run_nve(const Potential& forcefield, const Geometry& initial_position, const Geometry& mass,
+NveStatistics run_nve(SmallMoleculeModel& forcefield, const Geometry& initial_position, const Geometry& mass,
                       const int seed, const double timestep_fs, const double duration_fs, const ForcePath path) {
     const auto         momentum = initial_momentum(mass, seed);
     const int          steps    = static_cast<int>(std::llround(duration_fs / timestep_fs));
-    const MdParameters params(Array(mass.begin(), mass.end()), timestep_fs * kAtomicTimePerFemtosecond);
-    MdState            state(kDof);
-    MdWorkspace        work;
-    auto               rng = make_random_engine(seed, 0);
+    const MdParameters params(mass, timestep_fs * kAtomicTimePerFemtosecond, "velocity_verlet");
+    MdTrajectory       trajectory{RunState(seed, 0), MdState(kDof)};
+    auto&              state = trajectory.state;
     state.particles.position.assign(initial_position.begin(), initial_position.end());
     state.particles.momentum.assign(momentum.begin(), momentum.end());
-    const MdRefresh refresh = [&](MdState& current, MdWorkspace&, StepInfo) {
+    const std::function<void()> refresh = [&] {
         if (path == ForcePath::Production) {
-            forcefield.evaluate({current.particles.position, {}},
-                                {current.force.energy[0], current.force.gradient, {}, {}, {}});
+            forcefield.evaluate({state.particles.position, {}},
+                                {state.force.energy[0], state.force.gradient, {}, {}, {}});
         } else {
-            const auto legacy       = evaluate_legacy(fixed<kDof>(current.particles.position), 1);
-            current.force.energy[0] = legacy.energy;
-            std::copy(legacy.gradient.begin(), legacy.gradient.end(), current.force.gradient.begin());
+            const auto legacy     = evaluate_legacy(fixed<kDof>(state.particles.position), 1);
+            state.force.energy[0] = legacy.energy;
+            std::copy(legacy.gradient.begin(), legacy.gradient.end(), state.force.gradient.begin());
         }
     };
-    refresh(state, work, {0, 0});
+    refresh();
     NveStatistics result;
     result.initial_energy = state.force.energy[0] + kinetic_energy(params, state);
 
@@ -198,7 +198,7 @@ NveStatistics run_nve(const Potential& forcefield, const Geometry& initial_posit
     double regression_xy_sum = 0.0;
 
     for (int step = 1; step <= steps; ++step) {
-        velocity_verlet(params, state, work, refresh, rng, {0, static_cast<Step>(step)});
+        integrate_md_step(params, trajectory, refresh);
         const double error = state.force.energy[0] + kinetic_energy(params, state) - result.initial_energy;
         if (!std::isfinite(error)) {
             throw std::runtime_error("non-finite NVE energy at step " + std::to_string(step));

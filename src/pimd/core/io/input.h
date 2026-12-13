@@ -6,7 +6,7 @@
 #include <string_view>
 
 #include "core/math/physics.h"
-#include "core/state/system.h"
+#include "core/state/System.h"
 
 namespace psiqmd::pimd {
 

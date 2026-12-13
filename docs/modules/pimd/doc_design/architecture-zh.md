@@ -6,27 +6,37 @@
 
 ## 核心目录与依赖
 
-`src/pimd/cpprun/` 只放[主程序](../../../../src/pimd/cpprun/psipimd.cpp)。[启动流程](../../../../src/pimd/core/control/startup.cpp)负责读入参数、准备并行环境和日志。[经典 MD 运行入口](../../../../src/pimd/solver/md/run.cpp)选择模型与积分器，组装轨迹并绑定输出。`core/` 的七个子目录提供各方法共用的类型、计算工具和运行接口。
+`src/pimd/cpprun/` 包含[主程序](../../../../src/pimd/cpprun/psipimd.cpp)。[启动流程](../../../../src/pimd/cpprun/Simulation.cpp)负责读入参数、准备并行环境和日志。[经典 MD 运行入口](../../../../src/pimd/solver/md/MdSolver.cpp)选择积分器、建立轨迹并请求求值。`core/` 的七个子目录提供各方法共用的类型、计算工具和运行接口。
 
 | 目录 | 职责与依赖 |
 | --- | --- |
 | `types/` | [标量](../../../../src/pimd/core/types/scalar.h)、[数组与视图](../../../../src/pimd/core/types/array.h)。公共枚举及其通用映射也归这里。基础类型独立于其他 PIMD 模块、JSON、MPI 和文件系统 |
 | `math/` | [随机引擎的构造](../../../../src/pimd/core/math/random.h)、[单位换算与元素查询](units.md)和通用数值算法。可使用基础类型，不读取模拟状态或运行参数 |
-| `state/` | [体系与初始构型](../../../../src/pimd/core/state/system.h)、[相空间](../../../../src/pimd/core/state/phase_space.h)、[力计算结果](../../../../src/pimd/core/state/force_frame.h)和[运行进度](../../../../src/pimd/core/state/run_state.h)各自持有数据。每条轨迹的随机引擎由 `RunState` 持有 |
-| `io/` | [解析输入和换算单位](../../../../src/pimd/core/io/input.cpp)、[读写原始字节](../../../../src/pimd/core/io/snapshot.cpp)、[构造和恢复检查点](../../../../src/pimd/core/io/restart.h)。写出时只接收已算好的结果 |
-| `control/` | 协调程序启动，[选择组件](../../../../src/pimd/core/control/setup.h)，按[时间表](../../../../src/pimd/core/control/schedule.h)调度完整更新、采样和检查点。输入只需引用 `Schedule` 和 `Flow` 的定义 |
-| `evaluation/` | [检查模型能力并执行本地求值](../../../../src/pimd/core/evaluation/local.cpp)，[分发珠子并收集结果](../../../../src/pimd/core/evaluation/group.cpp) |
-| `parallel/` | [管理 MPI 会话和通信域](../../../../src/pimd/core/parallel/runtime.cpp)，划分轨迹组、批次和珠子区间 |
+| `state/` | [体系与初始构型](../../../../src/pimd/core/state/System.h)、[相空间](../../../../src/pimd/core/state/PhaseSpace.h)、[力计算结果](../../../../src/pimd/core/state/PhaseSpace.h)和[运行进度](../../../../src/pimd/core/state/Trajectory.h)各自持有数据。每条轨迹的随机引擎由 `RunState` 持有 |
+| `io/` | [解析输入和换算单位](../../../../src/pimd/core/io/input.cpp)、[读写原始字节](../../../../src/pimd/core/io/snapshot.cpp)、串行 HDF5 读写。写出时只接收已算好的结果 |
+| `control/` | [公共时间循环](../../../../src/pimd/core/control/AbstractSolver.cpp)按[时间表](../../../../src/pimd/core/control/Schedule.h)调度完整更新、采样和检查点。输入只需引用 `Schedule` 和 `Flow` 的定义 |
+| `evaluation/` | [检查模型能力并执行本地求值](../../../../src/pimd/core/evaluation/LocalEvaluator.cpp)，[分发珠子并收集结果](../../../../src/pimd/core/evaluation/GroupEvaluator.cpp) |
+| `parallel/` | [管理 MPI 会话和通信域](../../../../src/pimd/core/parallel/MpiRuntime.cpp)，[按批次分配轨迹](../../../../src/pimd/core/parallel/TrajectoryExecutor.cpp)并划分珠子区间 |
 
 迁入新方法时，通用线性代数和傅里叶变换可放入 `math/`。简正模和 Staging 变换取决于路径表示，归 `solver/`。热浴、压浴、MT-PIMD 质量张量及其分解工作区由使用它们的方法管理。力场专用的几何计算和邻居表归 `model/`。相应功能迁入时再创建文件。
 
-扩展已有公共接口时，先确定谁需要知道具体方法。核心层的[势能接口](../../../../src/pimd/core/evaluation/potential.h)、[模型定义](../../../../src/pimd/core/evaluation/model.h)、[执行接口](../../../../src/pimd/core/control/calculation.h)和[更新接口](../../../../src/pimd/core/control/update.h)独立于具体实现。`core/` 不包含 `model/` 或 `solver/` 的头文件，也不链接其实现。
+## 从入口读到积分器
 
-- 新增模型时，在模型目录实现参数读取、体系与参考构型、势能构造和导入兼容性判断。将规范化参数保存在 `ModelDefinition` 中。在[模型注册表](../../../../src/pimd/model/registry.cpp)按 `model.type` 登记，并在模型目录添加构建目标。
-- 新增求解器时，在求解器目录实现准备、运行、状态和文件格式。准备函数返回 `PreparedCalculation`，持有各进程的运行对象。在[求解器注册表](../../../../src/pimd/solver/registry.cpp)按 `solver.method` 登记，并在求解器目录添加构建目标。
-- [公共输入函数](../../../../src/pimd/core/io/input.h)处理 JSON、类型、布局、显式体系和单位换算。[经典 MD 输入](../../../../src/pimd/solver/md/input.cpp)、[小分子输入](../../../../src/pimd/model/molecular_pes/input.cpp)和[热浴输入](../../../../src/pimd/solver/thermostat/input.cpp)各自解释专用字段。工厂查找、固定尺寸检查和输出列绑定在初始化时完成。
+[Simulation](../../../../src/pimd/cpprun/Simulation.cpp) 的 `initialize` 读取输入，构造当前进程的模型、体系与求解器并建立通信组。`execute` 调用 `TrajectoryExecutor`，只有组根进入 [AbstractSolver 的时间循环](../../../../src/pimd/core/control/AbstractSolver.cpp)。`finalize` 检查执行结果和日志，资源随对象离开作用域释放。模型和质量数组的寿命覆盖求解器及其借用的视图。
 
-[串行 HDF5 接口](../../../../src/pimd/core/io/hdf5_io.h)提供标量和向量序列、完整数组及属性读写。[MD 文件格式](md-files.md)由 `solver/md/io/` 定义。环聚合物专用的[状态和梯度阶段](../../../../src/pimd/solver/ring_polymer/state.h)归 `solver/ring_polymer/`。
+阅读经典 MD 时先打开 [MdSolver.h](../../../../src/pimd/solver/md/MdSolver.h)。其中依次定义固定参数 `MdParameters`、动力学状态 `MdState`、完整轨迹 `MdTrajectory` 和求解器 `MdSolver`。[MdSolver.cpp](../../../../src/pimd/solver/md/MdSolver.cpp) 实现 [AbstractSolver](../../../../src/pimd/core/control/AbstractSolver.h) 约定的轨迹操作。[MdIntegrator.cpp](../../../../src/pimd/solver/md/MdIntegrator.cpp) 中的 `integrate_md_step` 给出完整单步传播顺序。[输入](../../../../src/pimd/solver/md/io/MdInput.cpp)及[文件读写](md-files.md)归 MD 方法所有。
+
+## 新增求解器
+
+1. 在 `solver/` 下直接继承 `AbstractSolver`，将具体类标为 `final`。构造时校验参数与时间表，注册所需模型和导数。用 `Trajectory<State>` 组合公共进度和方法状态。
+2. 在 `initialize_trajectory` 中重建独立轨迹，返回由该方法持有的 `RunState`。实现完整单步、检查、采样、保存和结束操作。只有提供交换的实现才声明支持 `md_mc`。数值内核使用普通函数。
+3. 在[求解器工厂](../../../../src/pimd/solver/SolverFactory.cpp)映射 `solver.method`，更新构建目标。测试真实输入、手算单步、事件顺序、失败与重新启动。
+
+## 新增模型
+
+1. 在 `model/` 下直接继承 [AbstractModel](../../../../src/pimd/core/evaluation/AbstractModel.h)，将具体类标为 `final`。说明原子顺序、单位和支持的导数，实现单构型求值和体系检查。可参考 [SmallMoleculeModel](../../../../src/pimd/model/molecular_pes/SmallMoleculeModel.cpp)。
+2. 在[模型工厂](../../../../src/pimd/model/ModelFactory.cpp)解析 `model.type` 及专用参数，更新构建目标。用独立参考值验证能量和导数，并覆盖不支持的输入。
+3. C++ 调用者可在同一 `GroupEvaluator` 上按相同顺序调用 `add_model`，用 `model_index` 按名称取得编号，再用 `evaluate` 分别求值。每个请求指定独立的输出缓冲区和导数需求。求解器决定哪一项参与传播。参见[双模型测试](../../../../tests/pimd/group_evaluation.cpp)。命令行目前仍只读取一个模型。
 
 ## 从一个构型到一次观测
 
@@ -68,7 +78,7 @@
 
 ## 把动态选择放在完整操作的边界
 
-模型用普通类管理参数和私有资源，通过一次函数绑定提供单构型求值。模型之间可以有完全不同的内部布局。原子对遍历、几何计算和静电数值内核可以在内部直接复用，无须对每个原子对做动态分派。
+模型用普通类管理参数和私有资源，通过一次虚函数调用完成单构型求值。模型之间可以有完全不同的内部布局。原子对遍历、几何计算和静电数值内核可以在内部直接复用，无须对每个原子对做动态分派。
 
 积分器同样用普通函数表达。打开一个完整更新函数，应能读出子步次序、系数、随机抽样位置和求值点。控制流程只调用完整更新。输入可以选择已定义的流程和组件，不能拼写任意子步序列。一个新序列需要自己的算法定义、适用条件和独立测试。
 
@@ -84,7 +94,7 @@
 
 试探计算在独立缓冲区中准备耦合状态。接受时一起提交坐标、粒子布局和相关缓存的有效性。正常拒绝保留原状态，并按算法保留已经消耗的随机数。计算失败则中止本次运行，不能把缺失的能量当作一次拒绝计入统计。
 
-完整续算回答“原轨迹下一步该做什么”。它需要恢复指定阶段的状态、随机流、统计历史和已写出的样本位置。初态导入回答“新轨迹从哪些已知量开始”。它按明确选择读入字段，其余变量按新方法初始化。两者应有不同入口，避免文件缺少字段时无意改变任务。
+完整续算回答“原轨迹下一步该做什么”。它需要恢复指定阶段的状态、随机流、统计历史和已写出的样本位置。初态导入回答“新轨迹从哪些已知量开始”。它按明确选择读入字段，其余变量按新方法初始化。当前经典 MD 的外部 restart 只提供初态导入。
 
 ## 新功能应改在哪里
 

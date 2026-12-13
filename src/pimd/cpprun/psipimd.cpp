@@ -7,8 +7,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "core/control/startup.h"
-#include "solver/registry.h"
+#include "cpprun/Simulation.h"
 #include "version.h"
 
 DECLARE_bool(help);
@@ -48,7 +47,10 @@ int main(int argc, char* argv[]) {
         const auto options = parse_options(argc, argv);
         if (!options) { return 0; }
         const psiqmd::pimd::MpiSession session(argc, argv);
-        return psiqmd::pimd::initialize(session, *options, start, psiqmd::pimd::prepare_solver) ? 0 : 1;
+        psiqmd::pimd::Simulation       simulation;
+        if (!simulation.initialize(session, *options, start)) { return 1; }
+        const bool success = simulation.execute();
+        return simulation.finalize(success) ? 0 : 1;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "psipimd: %s\n", error.what());
         return 1;

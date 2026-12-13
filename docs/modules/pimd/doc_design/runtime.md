@@ -1,6 +1,6 @@
 # PIMD startup and MPI ownership
 
-[psipimd](../../../../src/pimd/cpprun/psipimd.cpp) handles command-line queries, starts a session and calls [initialize](../../../../src/pimd/core/control/startup.cpp). Its [CMake target](../../../../src/pimd/CMakeLists.txt) links the group evaluator, molecular kernels, serial HDF5 writer, MPI, gflags and glog. The generated repository version supplies the log revision. Layout probes create no trajectory state or random stream. Neither path uses NAD.
+[psipimd](../../../../src/pimd/cpprun/psipimd.cpp) handles command-line queries, starts a session and calls [Simulation::initialize, execute and finalize](../../../../src/pimd/cpprun/Simulation.cpp). Its [CMake target](../../../../src/pimd/CMakeLists.txt) links the group evaluator, molecular kernels, serial HDF5 writer, MPI, gflags and glog. The generated repository version supplies the log revision. Layout probes create no trajectory state or random stream. Neither path uses NAD.
 
 ## Input and output
 
@@ -8,15 +8,15 @@ The [startup guide](../doc_guide/startup.md#choose-a-layout) defines the flags, 
 
 Layout probes and calculations use [one JSON reader](../../../../src/pimd/core/io/input.cpp) with the bundled [nlohmann JSON 3.11.3 header](../../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp) and its [MIT license](../../../../thirdpart/nlohmann_json/LICENSE.MIT). Each call parses the original bytes once. The reader checks the entire document, including numeric overflow and duplicate keys within each object, before interpreting layout counts. It leaves number tokens and snapshot bytes intact.
 
-| Input | `parse_layout` in startup | `prepare_solver` during calculation setup |
+| Input | `parse_layout` in startup | `read_layout` in run mode |
 | --- | --- | --- |
 | `{}` or missing counts | Defaults each absent trajectory or bead count to 1 | Requires both counts |
 | Legacy `solver_parm` | Reads counts from that object | Rejects legacy input |
 | Only structured layout fields | Accepts | Requires the remaining run fields |
-| Complete structured input | Returns the layout | Passes the layout to the selected solver and validates the [scientific fields (Chinese)](contracts-zh.md) |
+| Complete structured input | Returns the layout | Checks the layout before the solver validates the [scientific fields (Chinese)](contracts-zh.md) |
 | Mixed layout formats, duplicate keys or invalid counts | Rejects | Rejects |
 
-The [solver registry](../../../../src/pimd/solver/registry.cpp) dispatches `solver.method` once per rank. The `md` factory enters [MD assembly](../../../../src/pimd/solver/md/run.cpp). Unknown methods fail during preparation. Structured scientific sections or solver choices without the required run fields fail. Layout-only inputs including the legacy `solver_parm` form stop after the snapshot and log. A successful probe says nothing about model availability.
+The [solver factory](../../../../src/pimd/solver/SolverFactory.cpp) dispatches `solver.method` once per rank. The `md` factory enters [MD assembly](../../../../src/pimd/solver/md/MdSolver.cpp). Unknown methods fail during preparation. Structured scientific sections or solver choices without the required run fields fail. Layout-only inputs including the legacy `solver_parm` form stop after the snapshot and log. A successful probe says nothing about model availability.
 
 The root broadcasts success before sending five integers in order, `ntraj`, `nbead`, ranks per trajectory, verbose flag and calculation flag. For MD, ranks coordinate buffer allocation before receiving the original bytes and output path. Each rank parses the same input and constructs its local model before communicator splitting. On an input failure no communicator is split and no output is created.
 
@@ -24,7 +24,7 @@ After collective preparation the root creates the directory or checks reuse perm
 
 ## Communicators and batches
 
-[MpiSession and TrajectoryGroups](../../../../src/pimd/core/parallel/runtime.cpp) borrow `MPI_COMM_WORLD`. The session initializes MPI only when needed and refuses entry after finalization. The two group communicators last for the whole schedule. Startup on WORLD rank zero and group construction on every rank use the same `checked_group_count` function before splitting communicators. WORLD size W and ranks per trajectory R must be positive, R must divide W, and `ntraj` must be at least the group count G = W / R. All indices start at zero.
+[MpiSession and TrajectoryGroups](../../../../src/pimd/core/parallel/MpiRuntime.cpp) borrow `MPI_COMM_WORLD`. The session initializes MPI only when needed and refuses entry after finalization. The two group communicators last for the whole schedule. Startup on WORLD rank zero and group construction on every rank use the same `checked_group_count` function before splitting communicators. WORLD size W and ranks per trajectory R must be positive, R must divide W, and `ntraj` must be at least the group count G = W / R. All indices start at zero.
 
 1. Every rank r splits WORLD by group `r / R` using integer division, ordered by local rank `r % R`. The resulting `bead_comm` has R ranks.
 2. All ranks split WORLD again. Local rank zero joins `leaders_comm` ordered by group number. Workers pass `MPI_UNDEFINED` and receive `MPI_COMM_NULL`.
@@ -39,9 +39,9 @@ A rank assigned no beads in an active group participates in group collectives wi
 
 ## Evaluation service
 
-The library entry [run_trajectories](../../../../src/pimd/core/evaluation/group.cpp) reuses the schedule independently of executable startup. The caller provides one local potential per rank. Each group checks that its ranks agree on the request layout. During setup, each [LocalEvaluator](../../../../src/pimd/core/evaluation/local.cpp) checks the model capabilities and caches element counts for its partition. The service sets `distributed` whenever WORLD has multiple ranks. This requires independent model instances both for one group with several ranks and for multiple one-rank groups. If setup fails on any rank, no leader starts a trajectory.
+[TrajectoryExecutor::execute](../../../../src/pimd/core/parallel/TrajectoryExecutor.cpp) runs batches independently of executable startup. Each rank registers its local models with [GroupEvaluator](../../../../src/pimd/core/evaluation/GroupEvaluator.h). Ranks within a group must agree on model count, ordered names and request layouts. Each [LocalEvaluator](../../../../src/pimd/core/evaluation/LocalEvaluator.cpp) checks capabilities and prepares storage for its partition. Multi-rank runs require independent model instances. If setup fails on any rank, no leader starts a trajectory.
 
-Only the leader receives the trajectory ID and [evaluation interface](../../../../src/pimd/core/evaluation/group.h). A one-shot call checks sizes, storage and overlap for the supplied views. For repeated requests on fixed storage, `EvaluateBeads::bind` checks these conditions once and returns a callback that borrows the views for the active trajectory. Rebind after replacing, resizing or swapping storage. Both paths check the current positions and shared cell for finite values before every dispatch.
+The executable reads one model named `primary` in the solver. In C++, a solver can resolve multiple names with `model_index` and evaluate them independently into separate buffers. The leader sends the model index with each request. A one-shot call checks sizes, storage and overlap for the supplied views. For repeated requests on fixed storage, `GroupEvaluator::bind` checks these conditions once and returns a callback that borrows the views for the active trajectory. Rebind after replacing, resizing or swapping storage. Both paths check the current positions and shared cell for finite values before every dispatch.
 
 A one-rank group evaluates directly. For larger groups the leader caches the full path sizes at setup. It then broadcasts a command and any cell, scatters positions, and joins the local evaluation. Each rank uses disjoint buffers allocated for its fixed partition, so the local loop can use the validated inputs without rescanning them. Every rank checks its model results for finite values before the group decides whether to gather.
 
@@ -49,7 +49,7 @@ All ranks reduce status within the group before gathering successful fields. The
 
 ## Failure handling and checks
 
-[Collective operations](../../../../src/pimd/core/parallel/runtime.h) require every member of a valid communicator to call them in the same order. The callbacks do local work. A root exception is broadcast within the supplied communicator. A rank-local exception is combined with all other outcomes by an all-reduce. This protects both the bead tables and the verbose root receive buffer before the optional WORLD gather. Group errors reach idle groups at the next WORLD status reduction. The protocol assumes working MPI communication and participating processes.
+[Collective operations](../../../../src/pimd/core/parallel/MpiRuntime.h) require every member of a valid communicator to call them in the same order. The callbacks do local work. A root exception is broadcast within the supplied communicator. A rank-local exception is combined with all other outcomes by an all-reduce. This protects both the bead tables and the verbose root receive buffer before the optional WORLD gather. Group errors reach idle groups at the next WORLD status reduction. The protocol assumes working MPI communication and participating processes.
 
 With tests enabled, run from the repository root using a launcher with eight available ranks.
 
@@ -60,13 +60,13 @@ ctest --test-dir build -R '^pimd_' --output-on-failure --no-tests=error
 
 With an MPI launcher, the [PIMD suite](../../../../tests/pimd/CMakeLists.txt) registers 27 cases. Without the multi-process cases, MPI behavior remains unverified.
 
-- [Startup](../../../../tests/pimd/startup.py) checks command-line flags, snapshots, logs, duplicate keys, filesystem errors and invalid group sizes. The [registry check](../../../../tests/pimd/registry.cpp) binds an independent model and solver.
-- [Partitioning](../../../../tests/pimd/partition.cpp) uses hand-computed scalar and vector offsets. The [parallel cases](../../../../tests/pimd/parallel.cpp) check communicator membership, coverage, transfers and MPI session ownership. The [group service](../../../../tests/pimd/group_evaluation.cpp) exercises empty partitions, idle groups, overlapping views and worker failures. A failed evaluation leaves the leader’s result buffer untouched.
+- [Startup](../../../../tests/pimd/startup.py) checks command-line flags, snapshots, logs, duplicate keys, filesystem errors and invalid group sizes. The [registry check](../../../../tests/pimd/registry.cpp) constructs the production model and solver through their factories.
+- [Partitioning](../../../../tests/pimd/partition.cpp) uses hand-computed scalar and vector offsets. The [parallel cases](../../../../tests/pimd/parallel.cpp) check communicator membership, coverage, transfers and MPI session ownership. The [group service](../../../../tests/pimd/group_evaluation.cpp) exercises empty partitions, idle groups, overlapping views and worker failures. On a worker failure the group skips the gather. A one-rank group evaluates directly into the caller’s buffers and can leave partial results. Discard every output of a failed request.
 - [Local contracts](contracts-zh.md) cover inputs, storage, binding, update order and restart. Numerical checks exercise the six [molecular surfaces](model/smallmol.md) and [MD integrators](solvers/md.md).
-- [File checks](md-files.md) and [program tests](../../../../tests/pimd/md.py) cover all eight frame selections, both recovery modes, rejection of old files, four parallel layouts and replay across different group sizes. The five-trajectory case uses four ranks to exercise an uneven final batch.
+- [File checks](md-files.md) and [program tests](../../../../tests/pimd/md.py) cover all eight frame selections, checkpoint and last-frame imports, rejection of old files, four parallel layouts and replay across different group sizes. The five-trajectory case uses four ranks to exercise an uneven final batch.
 
 ## Classical execution foundations
 
 The PIMD build enables Fortran and finds the HDF5 C library. Set `HDF5_ROOT` to the serial installation prefix if discovery fails. The bundled HighFive 2.2.2 headers and license are confined to PIMD. The [unit conversions and element tables](units.md) preserve the time scale and built-in molecular masses. [Scalar Box–Muller draws](../../../../src/pimd/core/math/random.cpp) consume two 32-bit words per coordinate with no saved partner. Replay requires a compatible 624-word MT representation plus cursor. The [math test](../../../../tests/pimd/math.cpp) checks conversion values, independent midpoint draws and odd and even continuation.
 
-[PhysicalResults](../../../../src/pimd/core/state/force_frame.h) owns only energies and positive gradients. A path frame adds physical positions. The [schedule](../../../../src/pimd/core/control/schedule.h) allows a separate frame interval that must be a multiple of the sampling interval. The recorder commits any due frame with its sample, including step zero if enabled. Both counts and last steps must match the committed time grid and existing output before [continuation](../../../../src/pimd/core/io/restart.h).
+[PhysicalResults](../../../../src/pimd/core/state/PhaseSpace.h) owns only energies and positive gradients. A path frame adds physical positions. The [schedule](../../../../src/pimd/core/control/Schedule.h) allows a separate frame interval that must be a multiple of the sampling interval. The recorder commits any due frame with its sample, including step zero if enabled. Each [import](md-files.md#recovery) begins a fresh time grid.

@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include "core/parallel/runtime.h"
+#include "core/parallel/MpiRuntime.h"
 
 namespace {
 using psiqmd::pimd::BeadPartition;

@@ -59,8 +59,8 @@ Vec3 reflect_vector(const Vec3& vector, const Vec3& normal) {
 }
 
 void initial_geometry_defines_expected_umbrella_orientation() {
-    auto             forcefield = smallmol(Species::nh3, molecular_system(Species::nh3));
-    const auto       position   = fixed<kNdof>(reference_position(Species::nh3));
+    auto             forcefield = SmallMoleculeModel(MolecularSpecies::nh3);
+    const auto       position   = fixed<kNdof>(reference_position(MolecularSpecies::nh3));
     const Evaluation evaluation = evaluate(forcefield, position, 1);
 
     check(std::isfinite(evaluation.energy), "std::isfinite(evaluation.energy)");
@@ -68,7 +68,7 @@ void initial_geometry_defines_expected_umbrella_orientation() {
     const double height = signed_nitrogen_height(position);
     near(height, 0.718373983640365, 2.0e-12, "height");
 
-    const auto mass = fixed<kNdof>(molecular_system(Species::nh3).physical_mass);
+    const auto mass = fixed<kNdof>(molecular_system(MolecularSpecies::nh3).physical_mass);
     for (int dimension = 1; dimension < 3; ++dimension) { check(mass[dimension] == mass[0], "mass[dimension]"); }
     for (int coordinate = 4; coordinate < kNdof; ++coordinate) {
         check(mass[coordinate] == mass[3], "mass[coordinate]");
@@ -77,8 +77,8 @@ void initial_geometry_defines_expected_umbrella_orientation() {
 }
 
 void evaluation_does_not_modify_input_coordinates() {
-    auto forcefield = smallmol(Species::nh3, molecular_system(Species::nh3));
-    auto position   = fixed<kNdof>(reference_position(Species::nh3));
+    auto forcefield = SmallMoleculeModel(MolecularSpecies::nh3);
+    auto position   = fixed<kNdof>(reference_position(MolecularSpecies::nh3));
     for (int coordinate = 0; coordinate < kNdof; ++coordinate) {
         position[coordinate] += 0.007 * std::sin(0.53 * static_cast<double>(coordinate + 1));
     }
@@ -88,8 +88,8 @@ void evaluation_does_not_modify_input_coordinates() {
 }
 
 void dag_value_and_gradient_match_expanded_hessian_path() {
-    auto       forcefield  = smallmol(Species::nh3, molecular_system(Species::nh3));
-    const auto equilibrium = fixed<kNdof>(reference_position(Species::nh3));
+    auto       forcefield  = SmallMoleculeModel(MolecularSpecies::nh3);
+    const auto equilibrium = fixed<kNdof>(reference_position(MolecularSpecies::nh3));
 
     for (int sample = 0; sample < 32; ++sample) {
         auto         position  = equilibrium;
@@ -116,8 +116,8 @@ void dag_value_and_gradient_match_expanded_hessian_path() {
 }
 
 void hydrogen_plane_reflection_exchanges_the_two_umbrella_wells() {
-    auto forcefield = smallmol(Species::nh3, molecular_system(Species::nh3));
-    auto position   = fixed<kNdof>(reference_position(Species::nh3));
+    auto forcefield = SmallMoleculeModel(MolecularSpecies::nh3);
+    auto position   = fixed<kNdof>(reference_position(MolecularSpecies::nh3));
     for (int coordinate = 0; coordinate < kNdof; ++coordinate) {
         position[coordinate] += 0.006 * std::sin(0.73 * static_cast<double>(coordinate + 1));
     }
@@ -139,8 +139,8 @@ void hydrogen_plane_reflection_exchanges_the_two_umbrella_wells() {
 }
 
 void analytic_gradient_matches_central_energy_difference() {
-    auto forcefield = smallmol(Species::nh3, molecular_system(Species::nh3));
-    auto position   = fixed<kNdof>(reference_position(Species::nh3));
+    auto forcefield = SmallMoleculeModel(MolecularSpecies::nh3);
+    auto position   = fixed<kNdof>(reference_position(MolecularSpecies::nh3));
     for (int coordinate = 0; coordinate < kNdof; ++coordinate) {
         position[coordinate] += 0.009 * std::cos(0.41 * static_cast<double>(coordinate + 1));
     }

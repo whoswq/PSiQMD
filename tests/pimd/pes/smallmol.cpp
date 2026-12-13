@@ -5,7 +5,7 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 
-#include "core/evaluation/local.h"
+#include "core/evaluation/LocalEvaluator.h"
 #include "reference.h"
 
 extern "C" {
@@ -23,19 +23,19 @@ namespace {
 using Json = nlohmann::json;
 using Raw  = void (*)(double*, double*, double*, double*, int*);
 struct Model {
-    Species     species;
-    const char* name;
-    Raw         raw;
-    bool        position_first;
+    MolecularSpecies species;
+    const char*      name;
+    Raw              raw;
+    bool             position_first;
 };
 
 constexpr Model models[] = {
-    {Species::h2o,  "h2o",  h2opot_ccall,        false},
-    {Species::h2o2, "h2o2", h2o2_pot_cart_ccall, true },
-    {Species::nh3,  "nh3",  nh3_pot_cart_ccall,  false},
-    {Species::ch2o, "ch2o", ch2o_pot_cart_ccall, true },
-    {Species::ch4,  "ch4",  ch4_pot_cart_ccall,  false},
-    {Species::h5o2, "h5o2", h5o2_pot_cart_ccall, true }
+    {MolecularSpecies::h2o,  "h2o",  h2opot_ccall,        false},
+    {MolecularSpecies::h2o2, "h2o2", h2o2_pot_cart_ccall, true },
+    {MolecularSpecies::nh3,  "nh3",  nh3_pot_cart_ccall,  false},
+    {MolecularSpecies::ch2o, "ch2o", ch2o_pot_cart_ccall, true },
+    {MolecularSpecies::ch4,  "ch4",  ch4_pot_cart_ccall,  false},
+    {MolecularSpecies::h5o2, "h5o2", h5o2_pot_cart_ccall, true }
 };
 constexpr Real sentinel = 12345.25;
 
@@ -85,15 +85,16 @@ void compare(const char* field, ConstView values, const Json& frozen, const Json
 
 // Exchanging identical hydrogens (and the two oxygens for HOOH) and
 // translating the molecule must commute with both Cartesian derivatives.
-void check_symmetry(Species species, const Potential& pes, const Array& x, Real energy, ConstView g, ConstView h) {
+void check_symmetry(MolecularSpecies species, AbstractModel& pes, const Array& x, Real energy, ConstView g,
+                    ConstView h) {
     const auto               n = x.size();
     std::vector<std::size_t> atoms(n / 3);
     std::iota(atoms.begin(), atoms.end(), 0);
-    if (species == Species::h2o2) {
+    if (species == MolecularSpecies::h2o2) {
         std::reverse(atoms.begin(), atoms.end());
-    } else if (species == Species::h2o) {
+    } else if (species == MolecularSpecies::h2o) {
         std::swap(atoms.front(), atoms.back());
-    } else if (species == Species::nh3) {
+    } else if (species == MolecularSpecies::nh3) {
         std::rotate(atoms.begin() + 1, atoms.begin() + 2, atoms.end());
     } else {
         std::iter_swap(atoms.end() - 1, atoms.end() - 2);
@@ -113,7 +114,7 @@ void check_symmetry(Species species, const Potential& pes, const Array& x, Real 
         }
     }
 
-    if (species == Species::nh3) {
+    if (species == MolecularSpecies::nh3) {
         // The original NH3 fit preserves cyclic H permutations but differs
         // under an odd exchange. Pin the defect measured independently with
         // the original opendf gfortran kernels, pending a scientific correction.
@@ -134,13 +135,14 @@ void check_symmetry(Species species, const Potential& pes, const Array& x, Real 
 }
 
 void check_model(Model model, const Json& old, const Json& frozen) {
-    const auto system      = molecular_system(model.species);
-    const auto pes         = smallmol(model.species, system);
+    const auto         system = molecular_system(model.species);
+    SmallMoleculeModel pes(model.species);
+    pes.validate_system(system);
     const auto x           = old.at("position").get<Array>();
     const auto n           = x.size();
     const auto equilibrium = reference_position(model.species);
     check(n == system.ndof() && n == equilibrium.size(), "system size");
-    check(pes.capabilities.max_derivative_order == 2, "missing second derivatives");
+    check(pes.capabilities().max_derivative_order == 2, "missing second derivatives");
     for (std::size_t i = 0; i < n; ++i) {
         near(equilibrium[i] + 0.012 * std::sin(0.71 * (i + 1)), x[i], tolerance(x[i]), "position");
     }
@@ -175,7 +177,7 @@ void check_model(Model model, const Json& old, const Json& frozen) {
             for (std::size_t i = 0; i < n; ++i) {
                 for (std::size_t j = 0; j < n; ++j) { column_major[i + n * j] = h[i * n + j]; }
             }
-            compare("hessian", column_major, oracle, old, model.species == Species::h2o2 ? 0.5291772109 : 1.);
+            compare("hessian", column_major, oracle, old, model.species == MolecularSpecies::h2o2 ? 0.5291772109 : 1.);
             std::cout << '\n';
 
             const EvaluationLayout layout{
@@ -184,7 +186,7 @@ void check_model(Model model, const Json& old, const Json& frozen) {
             EvaluationBuffers output(layout, 1);
             LocalEvaluator(pes, layout, 1).evaluate(x, {}, output.view());
             check(output.energy[0] == v && output.gradient.empty() && output.hessian == h, "Hessian-only request");
-            if (model.species == Species::ch2o) {
+            if (model.species == MolecularSpecies::ch2o) {
                 // Also exercise the legacy 12-direction entry against an
                 // asymmetric geometry before switching to the H5O2 AD stack.
                 Array collinear{1, 0, 0, 0, 0, 0, 0, 1, 0, -1, 0, 0};
@@ -200,10 +202,10 @@ void check_model(Model model, const Json& old, const Json& frozen) {
     auto wrong      = system;
     wrong.dimension = 1;
     wrong.atom_types.clear();
-    reject("three-dimensional", [&] { smallmol(model.species, wrong); });
+    reject("three-dimensional", [&] { pes.validate_system(wrong); });
     wrong               = system;
     wrong.atom_types[0] = "X";
-    reject("order", [&] { smallmol(model.species, wrong); });
+    reject("order", [&] { pes.validate_system(wrong); });
     reject("dimensions", [&] { LocalEvaluator(pes, {n + 3, 3, false, {true}}, 1); });
     reject("dimensions", [&] { LocalEvaluator(pes, {n, 1, false, {}}, 1); });
     Real  energy = sentinel;
@@ -224,10 +226,11 @@ void check_model(Model model, const Json& old, const Json& frozen) {
     auto bad = x;
     bad[0]   = std::numeric_limits<Real>::infinity();
     reject<std::domain_error>("nonfinite", [&] { local.evaluate(bad, {}, output.view()); });
-    if (model.species == Species::ch2o || model.species == Species::ch4 || model.species == Species::nh3) {
+    if (model.species == MolecularSpecies::ch2o || model.species == MolecularSpecies::ch4 ||
+        model.species == MolecularSpecies::nh3) {
         bad.assign(n, 0.);
         for (std::size_t i = 3; i < n; i += 3) { bad[i] = i; }
-        if (model.species == Species::nh3) { bad[3] = 1.e-19; }
+        if (model.species == MolecularSpecies::nh3) { bad[3] = 1.e-19; }
         reject<std::domain_error>("internal coordinates", [&] { local.evaluate(bad, {}, output.view()); });
         // A failed Fortran call must not poison the next trajectory.
         local.evaluate(x, {}, output.view());

@@ -1,48 +1,50 @@
-// Exercise an independent solver and model using only the public setup interfaces.
-#include "model/registry.h"
+// Follow the executable's factory path without creating any trajectory files.
+#include <string_view>
 
 #include "check.h"
-#include "core/parallel/runtime.h"
-#include "solver/registry.h"
+#include "model/ModelFactory.h"
+#include "solver/SolverFactory.h"
 
-namespace {
-using namespace psiqmd::pimd;
+int main() {
+    using namespace psiqmd::pimd;
+    auto root = input::read_json(R"({
+        "model":{"type":"smallmol","species":"#h2o"},
+        "system":{"reader":"smallmol"},
+        "solver":{"method":"md","integrator":"velocity_verlet","dt":"0.1 fs",
+                  "nbead":1,"representation":"cartesian","action":"classical"},
+        "initialization":{"position":"reference"},
+        "control":{"type":"time_evolution","ntraj":1,"nstep":1},
+        "random":{"seed":2026}
+    })");
 
-ModelDefinition constant_model(const input::Json& section) {
-    const Real      value = input::number(section.at("constant"), "constant");
-    ModelDefinition model{};
-    model.parameters     = section;
-    model.make_potential = [value](const System&) {
-        return Potential{{}, [value](ConfigurationView, PotentialResult result) { result.energy = value; }};
+    auto       model  = create_model(root.at("model"));
+    const auto system = read_model_system(root.at("system"), *model);
+    check(system.ndof() == 9 && model->parameters() == root.at("model"), "registered water model");
+    const input::Json explicit_input{
+        {"dimension",     3u                  },
+        {"physical_mass", system.physical_mass}
     };
-    return model;
-}
-
-PreparedCalculation probe(const input::Json& root, const LayoutCounts& layout, const std::string&) {
-    const auto model     = read_model(root.at("model"), {
-                                                            {"constant", constant_model}
+    const auto explicit_system = read_model_system(explicit_input, *model);
+    check(explicit_system.atom_types == system.atom_types, "omitted labels lost molecular identity");
+    GroupEvaluator evaluator;
+    auto           solver = create_solver(root, system, *model, evaluator, "", 2026);
+    check(std::string_view(solver->completion_message()) == "Classical MD completed.", "registered MD solver");
+    reject("model.type", [&] {
+        create_model({
+            {"type", "unknown"}
+        });
     });
-    const auto system    = read_model_system(root.at("system"), model);
-    auto       potential = model.make_potential(system);
-    return {[potential, layout](const TrajectoryGroups& groups) {
-                Real        energy = 0;
-                const Array x{1};
-                potential.evaluate({x, {}}, {energy, {}, {}, {}, {}});
-                return groups.is_leader() && layout.nbead == 2 && energy == 7;
-            },
-            "probe completed"};
-}
-}  // namespace
-
-int main(int argc, char** argv) {
-    const MpiSession       session(argc, argv);
-    const TrajectoryGroups groups(session, 1, 1);
-    const auto             snapshot = R"({"solver":{"method":"probe","nbead":2},"control":{"ntraj":1},
-        "model":{"type":"constant","constant":7},"system":{"dimension":1,"physical_mass":[1]}})";
-    const auto             prepared = select_solver(snapshot, "",
-                                                    {
-                                                        {"probe", probe}
+    reject("species", [&] {
+        create_model({
+            {"type",    "smallmol"},
+            {"species", "#unknown"}
+        });
     });
-    check(prepared.run(groups) && prepared.completion_message == "probe completed", "injected calculation");
-    reject("solver.method", [&] { prepare_solver(snapshot, ""); });
+    root["solver"]["method"] = "unknown";
+    reject("solver.method", [&] { create_solver(root, system, *model, evaluator, "", 2026); });
+
+    check(evaluator.model_index("primary") == 0, "missing primary MD model");
+    const EvaluationLayout layout{9, 3, false, {true}};
+    reject("duplicate", [&] { evaluator.add_model("primary", *model, layout); });
+    reject("unknown model name", [&] { evaluator.model_index("secondary"); });
 }

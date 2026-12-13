@@ -1,10 +1,10 @@
 # Classical molecular dynamics
 
-The [MD update](../../../../../src/pimd/solver/md/dynamics.cpp) propagates unconstrained Cartesian positions and canonical momenta with diagonal physical masses, one bead and no cell. All quantities are in atomic units. Its state includes the endpoint potential and positive gradient. At preparation, evaluate once. Each complete step of duration $h$ uses the following operations.
+The [MD update](../../../../../src/pimd/solver/md/MdIntegrator.cpp) propagates unconstrained Cartesian positions and canonical momenta with diagonal physical masses, one bead and no cell. All quantities are in atomic units. Its state includes the endpoint potential and positive gradient. At preparation, evaluate once. Each complete step of duration $h$ uses the following operations.
 
 1. Subtract $h\mathbf{g}/2$ from momentum.
 2. Add $(h/2)\mathbf{M}^{-1}\mathbf{p}$ to position.
-3. For BAOAB apply the [Langevin step](../../../../../src/pimd/solver/thermostat/langevin.cpp). Velocity Verlet skips this operation and consumes no random draws.
+3. For BAOAB apply the [Langevin step](../../../../../src/pimd/solver/thermostat/Langevin.cpp). Velocity Verlet skips this operation and consumes no random draws.
 4. Repeat the half drift, evaluate at the new position once and repeat the half kick with the new gradient.
 
 For Langevin friction $\gamma>0$ let $c=\exp(-\gamma h)$ and $\beta=1/(k_{\mathrm B}T)$. Each component receives an independent scalar standard normal $\xi_i$ in coordinate order.
@@ -15,7 +15,7 @@ This preserves the Maxwell variance $M_i/\beta$ in the thermostat substep. Therm
 
 ## Validation and storage
 
-[MD assembly](../../../../../src/pimd/solver/md/run.cpp) checks the integrator and heat bath together before propagation. The Langevin coefficients and masses share one Cartesian layout. Initialization, import and resume check that the state has D positions, momenta and gradient components and one potential energy. Bind the [force callback](../runtime.md#evaluation-service) after installing that state. The update, thermostat and kinetic energy kernels assume this layout throughout the trajectory. A refresh must overwrite the bound arrays in place.
+[MD assembly](../../../../../src/pimd/solver/md/MdSolver.cpp) checks the integrator and heat bath together before propagation. The Langevin coefficients and masses share one Cartesian layout. Initialization and import check that the state has D positions, momenta and gradient components and one potential energy. Bind the [force callback](../runtime.md#evaluation-service) after installing that state. The update, thermostat and kinetic energy kernels assume this layout throughout the trajectory. A refresh must overwrite the bound arrays in place.
 
 The scheduled check scans the current state for nonfinite values. Checks before publishing samples or checkpoints and at completion also remain active when the check interval is zero. A failed update or check invalidates the live trajectory.
 

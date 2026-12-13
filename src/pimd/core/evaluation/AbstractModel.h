@@ -1,0 +1,69 @@
+// Model boundary for a single physical configuration. No MPI, trajectory or method state.
+#pragma once
+
+#include "core/io/input.h"
+#include "core/state/System.h"
+
+namespace psiqmd::pimd {
+
+// Aggregate the requirements of the action and estimators before allocating storage.
+struct Derivatives {
+    bool gradient        = false;
+    bool hessian         = false;
+    bool virial          = false;
+    bool cell_derivative = false;
+};
+
+// Per-configuration shape and requested derivatives, fixed before distributing beads.
+struct EvaluationLayout {
+    std::size_t ndof;
+    std::size_t dimension;
+    bool        has_cell;
+    Derivatives request;
+};
+
+// Atomic units. D Cartesian coordinates, d spatial dimensions. Borrowed for one call.
+struct ConfigurationView {
+    ConstView position;  // [D] bohr, particle then component
+    ConstView cell;      // [d,d] bohr, row-major with lattice vectors in columns, or empty
+};
+
+// Overwrite energy and each nonempty, disjoint row-major output. Never retain views.
+// If evaluation throws, the caller must discard all outputs of the request.
+struct ModelResult {
+    Real& energy;           // U, hartree
+    View  gradient;         // [D] positive dU/dR, hartree/bohr
+    View  hessian;          // [D,D] second Cartesian derivatives, hartree/bohr^2
+    View  virial;           // [d,d] affine strain derivative, hartree
+    View  cell_derivative;  // [d,d] explicit dU/dh at fixed R, hartree/bohr
+};
+
+// Maximum Cartesian derivative order and independent optional outputs supported by this model.
+struct ModelCapabilities {
+    int  max_derivative_order = 0;
+    bool explicit_cell        = false;
+    bool virial               = false;
+    bool cell_derivative      = false;
+    bool independent_ranks    = true;
+};
+
+// One rank owns each model. A solver chooses when to evaluate it and how to combine
+// its results with other models. Implementations may reuse private scratch space.
+class AbstractModel {
+   public:
+    virtual ~AbstractModel()                                                                = default;
+    virtual ModelCapabilities capabilities() const                                          = 0;
+    virtual void              evaluate(ConfigurationView configuration, ModelResult result) = 0;
+
+    // Fixed-shape models reject unsuitable requests before any trajectory begins.
+    virtual void validate_layout(const EvaluationLayout& layout) const { (void) layout; }
+    virtual void validate_system(const System& system) const { system.validate(); }
+
+    // Normalized metadata for output. Empty defaults indicate a model without
+    // a built-in system or reference geometry.
+    virtual input::Json parameters() const { return input::Json::object(); }
+    virtual System      default_system() const { return {}; }
+    virtual Array       reference_position() const { return {}; }
+};
+
+}  // namespace psiqmd::pimd

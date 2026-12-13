@@ -10,7 +10,7 @@
 #include <sstream>
 
 #include "../check.h"
-#include "model/molecular_pes/smallmol.h"
+#include "model/molecular_pes/SmallMoleculeModel.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -38,7 +38,7 @@ struct Result {
 };
 
 template <std::size_t N>
-Result<N> evaluate(const Potential& pes, const std::array<Real, N>& x, int order = 1) {
+Result<N> evaluate(AbstractModel& pes, const std::array<Real, N>& x, int order = 1) {
     Result<N> result;
     pes.evaluate({x, {}}, {result.energy,
                            order >= 1 ? View(result.gradient) : View{},

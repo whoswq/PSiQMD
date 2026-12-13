@@ -1,213 +1,127 @@
-// Independent runs joined at a committed, nonsampling step. All saved values are test tags.
-#include "core/io/restart.h"
-
-#include <cmath>
-#include <random>
+// Check the driver's segment boundaries independently of the MD file format.
+#include <vector>
 
 #include "check.h"
-#include "core/state/phase_space.h"
+#include "core/control/AbstractSolver.h"
 
 namespace {
 using namespace psiqmd::pimd;
 
-struct State {
-    ParticleState                  particles{1};
-    Array                          cell{5};  // [1,1] bohr
-    Real                           auxiliary       = 7;
-    Real                           cached_gradient = 11;  // deliberately different from the endpoint position
-    std::normal_distribution<Real> draws;
-    Real                           sum = 0;
-};
+constexpr std::uint64_t seed     = 0xfedcba9876543210ULL;
+constexpr std::uint64_t first_id = 0x123456789abcdef0ULL;
 
-// A method supplies its definition and continuation rules independently of MD.
-struct Definition {
-    System        system;
-    Real          dt;
-    Schedule      schedule;
-    std::uint64_t seed;
-};
-bool compatible(const Definition& a, const Definition& b) {
-    return a.system.physical_mass == b.system.physical_mass && a.dt == b.dt && a.seed == b.seed;
-}
-using Saved   = Checkpoint<Definition, State>;
-using Live    = Trajectory<State>;
-using Samples = std::vector<std::pair<Step, Real>>;
+class SegmentSolver final : public AbstractSolver {
+   public:
+    explicit SegmentSolver(Schedule schedule) : AbstractSolver(schedule) {}
+    const char* completion_message() const override { return "segment completed"; }
 
-Definition definition() {
-    return {
-        {1, {2}, {"A"}, {}},
-        0.5, {Flow::time_evolution, 8, 0, 2, 3, 0, true},
-        0xfedcba9876543210ULL
-    };
-}
+    RunState                   run{seed, 0};
+    std::optional<RandomWords> initial_random;
+    std::vector<Step>          checkpoints;
+    std::vector<Step>          samples;
+    bool                       finalized = false;
+    enum class Fault { none, stale, check, record, checkpoint };
+    Fault fault = Fault::none;
 
-void validate(const Definition& def, const State& state) {
-    if (state.particles.position.size() != def.system.ndof() || state.particles.momentum.size() != def.system.ndof() ||
-        state.cell.size() != 1 || !std::isfinite(state.cached_gradient)) {
-        throw std::invalid_argument("incomplete method state");
+   private:
+    RunState& initialize_trajectory(Step id) override {
+        if (fault == Fault::stale) { return run; }
+        run = RunState(seed, id);
+        if (initial_random) { run.rng = deserialize_engine(*initial_random); }
+        checkpoints.clear();
+        samples.clear();
+        finalized = false;
+        return run;
     }
+    void advance_step(Step) override { run.rng(); }
+    void check_state() override {
+        if (fault == Fault::check) { throw std::runtime_error("check failed"); }
+    }
+    void sample_observables(Step step) override {
+        if (fault == Fault::record && step == 2) { throw std::runtime_error("record failed"); }
+        samples.push_back(step);
+    }
+    void write_checkpoint() override {
+        check(!finalized && run.phase == Phase::committed, "checkpoint outside committed boundary");
+        if (fault == Fault::checkpoint && run.next_step == 3) { throw std::runtime_error("checkpoint failed"); }
+        checkpoints.push_back(run.next_step - 1);
+    }
+    void finalize_trajectory() override {
+        check(!checkpoints.empty() && checkpoints.back() == schedule_.nstep, "final checkpoint missing");
+        finalized = true;
+    }
+};
+
+void segment_boundaries() {
+    std::seed_seq words{0x76543210u, 0xfedcba98u, 0x9abcdef0u, 0x12345678u};
+    std::mt19937  reference(words);
+    check(make_random_engine(seed, first_id) == reference, "64-bit seed or global ID narrowed");
+    Schedule      schedule{Flow::time_evolution, 8, 0, 2, 3, 0, true, 4};
+    SegmentSolver solver(schedule);
+    solver.run_trajectory(first_id);
+    reference.discard(8);
+    check(solver.finalized && solver.run.rng == reference && solver.checkpoints == std::vector<Step>{3, 6, 8},
+          "nonperiodic final checkpoint");
+    check(solver.samples == std::vector<Step>{0, 2, 4, 6, 8} && solver.run.output.frames == 3 &&
+              solver.run.output.last_frame == 8,
+          "sample and frame progress");
+
+    solver.initial_random = serialize_engine(solver.run.rng);
+    solver.run_trajectory(first_id);
+    reference.discard(8);
+    check(solver.run.rng == reference && solver.run.next_step == 9 && solver.run.output.samples == 5 &&
+              solver.samples.front() == 0,
+          "restored random stream must start a fresh segment");
+
+    solver.initial_random.reset();
+    solver.run_trajectory(first_id + 1);
+    auto independent = make_random_engine(seed, first_id + 1);
+    independent.discard(8);
+    check(solver.run.rng == independent && solver.run.output.samples == 5, "trajectory inherited previous stream");
+
+    schedule.checkpoint_interval = 4;
+    SegmentSolver periodic(schedule);
+    periodic.run_trajectory(1);
+    check(periodic.checkpoints == std::vector<Step>{4, 8}, "duplicate final checkpoint");
+    schedule.checkpoint_interval = 0;
+    SegmentSolver terminal(schedule);
+    terminal.run_trajectory(1);
+    check(terminal.checkpoints == std::vector<Step>{8}, "disabled periodic checkpoints suppressed final save");
 }
 
-OutputProgress progress(const Samples& samples) {
-    OutputProgress output{samples.size(), {}};
-    if (!samples.empty()) { output.last_sample = samples.back().first; }
-    return output;
-}
+void failures() {
+    reject("control.nstep", [] { SegmentSolver invalid(Schedule{}); });
+    reject("multiple", [] { SegmentSolver invalid({Flow::time_evolution, 8, 0, 2, 0, 0, false, 3}); });
+    reject("exchange", [] { SegmentSolver invalid({Flow::md_mc, 8, 0, 2, 0, 2}); });
 
-void run(const Definition& def, Live& live, Samples& samples, Saved& saved) {
-    auto&      state = live.state;
-    Operations ops;
-    ops.prepare = [&](StepInfo) {
-        check(samples.empty(), "repeated initial preparation");
-        state.particles.position[0] = 1;
-    };
-    ops.advance = [&](StepInfo info) {
-        state.particles.position[0] += state.cached_gradient + state.draws(live.run.rng);
-        state.particles.momentum[0] += state.auxiliary;
-        state.auxiliary += 1;
-        state.cell[0] += 1;
-        state.cached_gradient = 10 + info.step;
-    };
-    const auto estimate = [&state](StepInfo) {
-        state.sum += state.particles.position[0];
-        return state.sum;
-    };
-    ops.record = make_recorder(estimate, [&samples](StepInfo info, Real sum) { samples.emplace_back(info.step, sum); });
-    ops.checkpoint = [&](const RunState&) { saved = make_checkpoint(def, live, validate); };
-    run_trajectory(def.schedule, live.run, ops);
-}
+    SegmentSolver solver({Flow::time_evolution, 3, 1, 1, 1});
+    using Fault  = SegmentSolver::Fault;
+    solver.fault = Fault::record;
+    reject<std::runtime_error>("record failed", [&] { solver.run_trajectory(1); });
+    check(solver.run.phase == Phase::failed && solver.run.output.samples == 1 && solver.run.output.last_sample == 1 &&
+              solver.checkpoints == std::vector<Step>{1} && !solver.finalized,
+          "failed record published");
+    solver.fault = Fault::stale;
+    reject<std::logic_error>("fresh", [&] { solver.run_trajectory(1); });
 
-Saved continuation() {
-    const auto              def = definition();
-    constexpr std::uint64_t id  = 0x123456789abcdef0ULL;
-    std::seed_seq           words{0x76543210u, 0xfedcba98u, 0x9abcdef0u, 0x12345678u};
-    check(make_random_engine(def.seed, id) == std::mt19937(words), "64-bit seed or global ID narrowed");
-    Live    reference{RunState(def.seed, id), {}};
-    Live    part = reference;
-    Samples all;
-    Samples split;
-    Saved   saved;
-    run(def, reference, all, saved);
-    auto first           = def;
-    first.schedule.nstep = 3;
-    run(first, part, split, saved);
-    check(part.run.next_step == 4 && saved.run->output.last_sample == 2, "non-sample boundary");
-    part.state.particles.position[0] = -300;
-    part.run.rng.discard(50);
-    Live resumed = resume(def, id, saved, progress(split), validate);
-    check(resumed.state.cached_gradient == 13, "lost split-stage gradient");
-    Saved later;
-    run(def, resumed, split, later);
-    check(split == all && split.size() == 5 && split[0].first == 0 && split[1].first == 2 && split[2].first == 4 &&
-              split[3].first == 6 && split[4].first == 8,
-          "join dropped or repeated samples");
-    check(reference.state.particles.position == resumed.state.particles.position &&
-              reference.state.particles.momentum == resumed.state.particles.momentum &&
-              reference.state.cell == resumed.state.cell && reference.state.auxiliary == resumed.state.auxiliary &&
-              reference.state.cached_gradient == resumed.state.cached_gradient &&
-              reference.state.sum == resumed.state.sum,
-          "split run changed method state");
-    check(resumed.run.next_step == 9 && resumed.run.output.samples == 5 && resumed.run.output.last_sample == 8 &&
-              reference.run.rng == resumed.run.rng &&
-              reference.state.draws(reference.run.rng) == resumed.state.draws(resumed.run.rng),
-          "random stream, cached draw or output cursor changed");
-    return saved;
-}
+    solver.fault = Fault::check;
+    reject<std::runtime_error>("check failed", [&] { solver.run_trajectory(1); });
+    check(solver.run.phase == Phase::failed && solver.run.next_step == 1 && !solver.run.output.samples &&
+              solver.checkpoints.empty() && !solver.finalized,
+          "failed update committed");
 
-void frame_progress() {
-    auto def                    = definition();
-    def.schedule.frame_interval = 3;
-    reject("multiple", [&] { def.schedule.validate(); });
-    def.schedule.frame_interval = 4;
-    Live    live{RunState(def.seed, 0), {}};
-    Samples samples;
-    Saved   saved;
-    run(def, live, samples, saved);
-    check(saved.run->output.frames == 2 && saved.run->output.last_frame == 4 && live.run.output.frames == 3 &&
-              live.run.output.last_frame == 8,
-          "frame progression");
-    auto output = saved.run->output;
-    ++output.frames;
-    reject("output progress", [&] { resume(def, 0, saved, output, validate); });
-    saved.run->output.last_frame = 6;
-    reject("output progress", [&] { validate_progress(def.schedule, *saved.run); });
-}
-
-void invalid(const Saved& saved) {
-    const auto def    = definition();
-    const auto id     = saved.run->trajectory_id;
-    const auto output = saved.run->output;
-    auto       broken = saved;
-    broken.run.reset();
-    reject("incomplete", [&] { resume(def, id, broken, output, validate); });
-    broken = saved;
-    broken.state.reset();
-    reject("incomplete", [&] { resume(def, id, broken, output, validate); });
-    broken = saved;
-    broken.state->particles.momentum.clear();
-    reject("method state", [&] { resume(def, id, broken, output, validate); });
-    broken                                     = saved;
-    broken.definition->system.physical_mass[0] = 7;
-    reject("incompatible", [&] { resume(def, id, broken, output, validate); });
-    broken = saved;
-    broken.definition->dt *= 2;
-    reject("incompatible", [&] { resume(def, id, broken, output, validate); });
-    broken            = saved;
-    broken.run->phase = Phase::failed;
-    reject("committed", [&] { resume(def, id, broken, output, validate); });
-    broken = saved;
-    ++broken.run->output.samples;
-    reject("output progress", [&] { resume(def, id, broken, output, validate); });
-    reject("incompatible", [&] { resume(def, id + 1, saved, output, validate); });
-    reject("output progress", [&] { resume(def, id, saved, {3, 4}, validate); });
-    auto live       = resume(def, id, saved, output, validate);
-    auto other_seed = def;
-    ++other_seed.seed;
-    reject("seed", [&] { make_checkpoint(other_seed, live, validate); });
-    live.run.phase = Phase::updating;
-    reject("committed", [&] { make_checkpoint(def, live, validate); });
-}
-
-void import(const Saved& saved) {
-    auto def                 = definition();
-    def.seed                 = 423;
-    const auto&          old = *saved.state;
-    InitialConfiguration source{old.particles.position, old.particles.momentum, old.cell};
-    RestartInput         selection{Start::import, "test", false, true};
-    const auto           initialize = [](const InitialConfiguration& in, RandomEngine& rng) {
-        State fresh;
-        fresh.particles.position = in.position;
-        fresh.particles.momentum = in.momentum.empty() ? Array{static_cast<Real>(rng())} : in.momentum;
-        if (!in.cell.empty()) { fresh.cell = in.cell; }
-        return fresh;
-    };
-    const Live fresh    = import_initial(def, 9, source, selection, initialize);
-    auto       expected = make_random_engine(def.seed, 9);
-    const auto draw     = expected();
-    check(fresh.run.phase == Phase::initial && fresh.run.trajectory_id == 9 && fresh.run.next_step == 1 &&
-              fresh.run.rng == expected && !fresh.run.output.samples && !fresh.run.output.last_sample,
-          "import retained old progress or stream");
-    check(fresh.state.particles.position == source.position && fresh.state.particles.momentum[0] == draw &&
-              fresh.state.cell == old.cell && fresh.state.auxiliary == 7 && fresh.state.sum == 0 &&
-              fresh.state.cached_gradient == 11,
-          "import retained unspecified fields");
-    selection.momentum = true;
-    selection.cell     = false;
-    const Live both    = import_initial(def, 9, source, selection, initialize);
-    check(both.state.particles.momentum == source.momentum && both.state.cell == Array{5} &&
-              both.run.rng == make_random_engine(def.seed, 9),
-          "imported momenta consumed a draw");
-    source.momentum.clear();
-    reject("momentum", [&] { import_initial(def, 9, source, selection, initialize); });
+    solver.fault = Fault::checkpoint;
+    reject<std::runtime_error>("checkpoint failed", [&] { solver.run_trajectory(1); });
+    check(solver.run.phase == Phase::failed && solver.run.output.samples == 2 &&
+              solver.checkpoints == std::vector<Step>{1} && !solver.finalized,
+          "failed checkpoint committed");
 }
 }  // namespace
 
 int main() {
     try {
-        const auto saved = continuation();
-        frame_progress();
-        invalid(saved);
-        import(saved);
+        segment_boundaries();
+        failures();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

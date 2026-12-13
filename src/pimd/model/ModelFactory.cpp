@@ -1,0 +1,45 @@
+#include "model/ModelFactory.h"
+
+#include "model/molecular_pes/SmallMoleculeModel.h"
+
+namespace psiqmd::pimd {
+
+std::unique_ptr<AbstractModel> create_model(const input::Json& section) {
+    const auto type = input::name(section.at("type"), "model.type");
+    if (type == "smallmol") {
+        input::fields(section, "model", {"type", "species"});
+        return std::make_unique<SmallMoleculeModel>(parse_species(input::name(section.at("species"), "model.species")));
+    }
+    throw std::invalid_argument("unsupported model.type " + type);
+}
+
+System read_model_system(const input::Json& section, const AbstractModel& model) {
+    auto system = model.default_system();
+    if (section.contains("reader")) {
+        input::fields(section, "system", {"reader", "isotopes"});
+        if (system.physical_mass.empty() || section.at("reader") != model.parameters().at("type")) {
+            throw std::invalid_argument("unsupported system.reader for selected model.type");
+        }
+        if (section.contains("isotopes")) {
+            if (system.atom_types.empty()) {
+                throw std::invalid_argument("system.isotopes requires model atom labels");
+            }
+            system = input::isotope_system(std::move(system), section.at("isotopes"));
+        }
+    } else {
+        // Check fixed dimensions before expanding isotope masses by the requested dimension.
+        if (section.contains("isotopes") && !system.atom_types.empty() &&
+            (section.at("dimension") != system.dimension ||
+             section.at("isotopes").size() != system.atom_types.size())) {
+            throw std::invalid_argument("system.dimension or system.isotopes count differs from the model");
+        }
+        auto explicit_system = input::read_system(section);
+        // Preserve molecular identity for file import even with bare Cartesian masses.
+        if (explicit_system.atom_types.empty()) { explicit_system.atom_types = std::move(system.atom_types); }
+        system = std::move(explicit_system);
+    }
+    model.validate_system(system);
+    return system;
+}
+
+}  // namespace psiqmd::pimd

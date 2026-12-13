@@ -4,9 +4,9 @@
 #include <type_traits>
 
 #include "check.h"
-#include "solver/ring_polymer/state.h"
-#include "core/state/system.h"
-#include "core/control/update.h"
+#include "core/control/TrialMove.h"
+#include "core/state/System.h"
+#include "solver/ring_polymer/RingPolymerState.h"
 
 namespace {
 using namespace psiqmd::pimd;

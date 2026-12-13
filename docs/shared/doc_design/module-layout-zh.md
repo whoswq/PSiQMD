@@ -22,12 +22,12 @@
 
 | 目录 | 当前内容 |
 | --- | --- |
-| [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 只存放主程序。解析命令行、创建 MPI 会话并调用启动接口 |
-| [core/](../../../src/pimd/core/) | 提供通用启动、布局校验、并行运行、体系、状态、输入、求值、轨迹控制、随机流和文件读写接口 |
-| [model/](../../../src/pimd/model/registry.cpp) | 绑定单构型势能与导数函数，包含六种小分子力场 |
-| [solver/](../../../src/pimd/solver/registry.cpp) | 组装经典 MD 轨迹，实现完整更新与 Langevin 恒温器 |
+| [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 主程序解析命令行并创建 MPI 会话。Simulation 负责初始化、执行和结束计算 |
+| [core/](../../../src/pimd/core/) | 提供布局校验、并行运行、体系、状态、输入、求值、轨迹控制、随机流和文件读写接口 |
+| [model/](../../../src/pimd/model/ModelFactory.cpp) | 绑定单构型势能与导数函数，包含六种小分子力场 |
+| [solver/](../../../src/pimd/solver/SolverFactory.cpp) | 组装经典 MD 轨迹，实现完整更新与 Langevin 恒温器 |
 
-[势能接口](../../../src/pimd/core/evaluation/potential.h)和[求解器执行接口](../../../src/pimd/core/control/calculation.h)属于 `core/`。各实现自行解析专用参数并管理状态。注册方式见[模块分工](../../modules/pimd/doc_design/architecture-zh.md)。`psipimd` 支持[四种并行布局](../../modules/pimd/doc_guide/startup.md#choose-a-layout)和[经典 MD](../../modules/pimd/doc_guide/md.md)。[MD 文件](../../modules/pimd/doc_design/md-files.md)使用版本 2，轨迹组根独立读写串行 HDF5。
+[势能接口](../../../src/pimd/core/evaluation/AbstractModel.h)和[求解器执行接口](../../../src/pimd/core/control/AbstractSolver.h)属于 `core/`。各实现自行解析专用参数并管理状态。注册方式见[模块分工](../../modules/pimd/doc_design/architecture-zh.md)。`psipimd` 支持[四种并行布局](../../modules/pimd/doc_guide/startup.md#choose-a-layout)和[经典 MD](../../modules/pimd/doc_guide/md.md)。[MD 文件](../../modules/pimd/doc_design/md-files.md)使用版本 3，轨迹组根独立读写串行 HDF5。
 
 ### PIMD 的构建目标
 
@@ -35,18 +35,18 @@
 
 | 目标 | 职责 | 主要依赖 |
 | --- | --- | --- |
-| `psipimd` | 主程序将求解器准备函数传给通用启动流程 | `pimd_solvers`、gflags、glog 和仓库版本信息 |
+| `psipimd` | Simulation 构造模型和求解器 | `pimd_models`、`pimd_solvers`、gflags、glog 和仓库版本信息 |
 | `pimd_solvers`、`pimd_models` | 分别按方法名和模型名登记工厂 | 各自目录中的实现目标 |
 | `pimd_md` | 组装经典 MD 轨迹 | `pimd_evaluation`、`pimd_md_io` |
-| `pimd_md_io` | 解析 MD 参数，管理 MD 文件格式、轨迹和检查点 | `pimd_md_dynamics`、`pimd_initialization`、`pimd_io`、`pimd_models` |
+| `pimd_md_io` | 解析 MD 参数，管理 MD 文件格式、轨迹和检查点 | `pimd_md_dynamics`、`pimd_initialization`、`pimd_io` |
 | `pimd_md_dynamics` | velocity Verlet 和 BAOAB 整步更新 | `pimd_thermostat` |
 | `pimd_initialization`、`pimd_thermostat` | 笛卡尔初态与调度参数、Langevin 参数与动量更新 | `pimd_core` |
 | `pimd_ring_input` | 解析环聚合物输入，供库接口验证 | `pimd_initialization`、`pimd_thermostat`、`pimd_models` |
 | `pimd_pes` | 小分子势能、梯度和 Hessian 适配 | `pimd_core` 和 Fortran 静态库 `pimd_molecular_kernels` |
 | `pimd_io` | 串行文件、属性、数据集和序列读写 | `pimd_core`、HighFive 和串行 HDF5 |
-| `pimd_parallel` | `core/parallel/runtime.cpp` 管理 MPI 会话、通信域和珠子分片 | MPI |
+| `pimd_parallel` | `core/parallel/MpiRuntime.cpp` 管理 MPI 会话、通信域和珠子分片 | MPI |
 | `pimd_core` | 通用输入和布局解析、快照、体系、本地求值和轨迹控制 | 输入接口使用[仓库内的 nlohmann JSON 3.11.3](../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp)，可独立于 MPI、HDF5 和具体实现编译 |
-| `pimd_evaluation` | `core/evaluation/group.cpp` 按批调度轨迹，协调组根与工作进程 | `pimd_core`、`pimd_parallel` |
+| `pimd_evaluation` | `TrajectoryExecutor` 按批分配轨迹，`GroupEvaluator` 协调组内求值 | `pimd_core`、`pimd_parallel` |
 
 ## 验证入口
 
