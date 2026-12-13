@@ -17,7 +17,7 @@ See the [project map](../../../PSiQMD.md) for source and test entry points and t
 
 ### Models
 
-The [single-configuration binding](../../../src/pimd/model/potential.h) supplies energy and requested derivatives. The [evaluator](../../../src/pimd/core/evaluation/local.h) schedules configurations. A model must specify units, sign, supported geometries and output capabilities. No force fields are registered yet.
+The [single-configuration binding](../../../src/pimd/model/potential.h) supplies energy and requested derivatives. The [evaluator](../../../src/pimd/core/evaluation/local.h) schedules configurations. A model must specify units, sign, supported geometries and output capabilities. The [small-molecule contract](doc_design/model/smallmol.md) gives atom order, derivative conventions and comparison limits.
 
 ### Solvers
 
@@ -38,6 +38,8 @@ Apply the [independent checks](../../shared/scientific-computing.md#independent-
 Keep local review and measurement evidence in [working records](../../README.md#working-records).
 
 ## Proposals
+
+The [NH₃ exchange investigation](doc_proposals/model/nh3-exchange.md) records a permutation discrepancy in the original fit.
 
 The [approved stage 3 plan (Chinese, original text)](doc_proposals/solvers/stage-3-approved-zh.md) preserves the decisions, proposed interfaces and future examples for comparison with the implementation.
 

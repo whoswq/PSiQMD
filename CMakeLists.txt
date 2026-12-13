@@ -51,11 +51,11 @@ mark_as_advanced(CLEAR PYTHON_EXECUTABLE)
 
 # set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3 -fopenmp -march=native")
 if(APPLE) # disable some warnings
-    add_compile_options(-Wno-switch -Wno-braced-scalar-init -Wno-\#pragma-messages -Wno-enum-compare-switch -Wno-uninitialized)
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-switch;-Wno-braced-scalar-init;-Wno-\#pragma-messages;-Wno-enum-compare-switch;-Wno-uninitialized>")
 elseif(LINUX)
-    add_compile_options(-Wno-unused-result)
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-result>")
 else()
-    add_compile_options(-Wno-switch -Wno-braced-scalar-init -Wno-\#pragma-messages -Wno-enum-compare-switch -Wno-uninitialized)
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-Wno-switch;-Wno-braced-scalar-init;-Wno-\#pragma-messages;-Wno-enum-compare-switch;-Wno-uninitialized>")
 endif()
 # Set default build type to Release for UNIX systems if not specified
 if(UNIX AND NOT CMAKE_BUILD_TYPE)
@@ -182,6 +182,7 @@ if(PSINAD_BUILD_SHARED_LIB OR PSINAD_BUILD_STATIC_LIB OR PSINAD_BUILD_CXX_BACKEN
     add_subdirectory(src/nad)
 endif()
 if(PSIPIMD_BUILD)
+    enable_language(Fortran)
     add_subdirectory(src/pimd)
 endif()
 install(FILES LICENSE DESTINATION share/licenses/${PROJECT_NAME})

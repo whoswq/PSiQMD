@@ -1,4 +1,5 @@
-enable_language(Fortran)
+# Keep nonfinite checks and the scalar splitting order effective under icpx.
+add_compile_options("$<$<COMPILE_LANG_AND_ID:CXX,Intel,IntelLLVM>:-fp-model;precise>")
 find_package(HDF5 REQUIRED COMPONENTS C)
 add_library(pimd_highfive INTERFACE)
 target_include_directories(pimd_highfive SYSTEM INTERFACE "${PROJECT_SOURCE_DIR}/thirdpart/HighFive/include" ${HDF5_INCLUDE_DIRS})
@@ -31,3 +32,4 @@ set_target_properties(psipimd PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BIN
 install(TARGETS psipimd RUNTIME DESTINATION bin COMPONENT pimd)
 install(FILES "${PROJECT_SOURCE_DIR}/thirdpart/nlohmann_json/LICENSE.MIT"
     DESTINATION share/licenses/${PROJECT_NAME}/nlohmann_json COMPONENT pimd)
+add_subdirectory(model/molecular_pes)

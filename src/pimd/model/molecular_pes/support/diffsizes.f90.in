@@ -1,0 +1,36 @@
+! Module procedures give each Tapenade direction count its own symbols
+! and make mismatched arguments a compile-time error.
+module diffsizes_@directions@
+   implicit none
+   integer, parameter :: nbdirsmax = @directions@
+contains
+   subroutine pushreal8_dv(x, xd, nbdirs)
+      integer :: nbdirs
+      real(8) :: x, xd(nbdirsmax)
+      call pushreal8(x)
+      call pushreal8array(xd, nbdirs)
+   end subroutine
+
+   subroutine popreal8_dv(x, xd, nbdirs)
+      integer :: nbdirs
+      real(8) :: x, xd(nbdirsmax)
+      call popreal8array(xd, nbdirs)
+      call popreal8(x)
+   end subroutine
+
+   subroutine pushreal8array_dv(x, xd, n, nbdirs)
+      integer :: n, nbdirs, i
+      real(8) :: x(n), xd(nbdirsmax,n)
+      do i = 1, n
+         call pushreal8_dv(x(i), xd(:,i), nbdirs)
+      end do
+   end subroutine
+
+   subroutine popreal8array_dv(x, xd, n, nbdirs)
+      integer :: n, nbdirs, i
+      real(8) :: x(n), xd(nbdirsmax,n)
+      do i = n, 1, -1
+         call popreal8_dv(x(i), xd(:,i), nbdirs)
+      end do
+   end subroutine
+end module diffsizes_@directions@
