@@ -76,25 +76,29 @@ class EvaluationService {
 
         // A leader may fail before the first request, between requests, or after
         // a coordinated evaluation error. Workers always receive a final stop.
-        auto run_one = [&] {
-            run_leader(trajectory, [this](ConstView position, ConstView cell, ResultsView output) {
-                evaluate(position, cell, output);
-            });
-        };
-        const bool ok = detail::attempt("trajectory leader", run_one);
+        auto       run_one = [&] { run_leader(trajectory, EvaluateBeads(*this)); };
+        const bool ok      = detail::attempt("trajectory leader", run_one);
         if (ranks_ > 1) { command(false); }
         return ok && !failed_;
     }
 
    private:
+    friend class EvaluateBeads;
+    void check_storage(ConstView position, ConstView cell, ResultsView output) {
+        if (failed_) { throw std::logic_error("cannot reuse a failed evaluator"); }
+        failed_ = true;
+        validate_storage(ranks_ == 1 ? local_.sizes() : *path_sizes_, position, cell, output);
+        failed_ = false;
+    }
+
     void evaluate(ConstView position, ConstView cell, ResultsView output) {
         if (failed_) { throw std::logic_error("cannot reuse a failed evaluator"); }
         // Once a request starts, even a locally caught exception must fail the batch.
         failed_ = true;
+        validate_inputs(position, cell);
         if (ranks_ == 1) {
-            local_.evaluate(position, cell, output);
+            local_.evaluate_validated(position, cell, output);
         } else {
-            validate_buffers(*path_sizes_, position, cell, output);
             command(true);
             if (!evaluate_partition(position, cell, output)) {
                 throw std::runtime_error("bead evaluation failed in trajectory group");
@@ -124,9 +128,8 @@ class EvaluationService {
         MPI_Scatterv(position.data(), coordinates_->counts.data(), coordinates_->offsets.data(), MPI_DOUBLE,
                      position_.data(), coordinates_->counts[rank_], MPI_DOUBLE, 0, comm_);
         // The leader checked the inputs. These disjoint buffers have fixed partition sizes.
-        const bool ok = on_each_rank(comm_, "local bead evaluation", [&] {
-            local_.evaluate_validated(position_, cell_, results_->view());
-        });
+        const bool ok = on_each_rank(comm_, "local bead evaluation",
+                                     [&] { local_.evaluate_validated(position_, cell_, results_->view()); });
         if (!ok) { return false; }
         gather(results_->energy, output.energy, scalar_);
         if (layout_.request.gradient) { gather(results_->gradient, output.gradient, *coordinates_); }
@@ -156,6 +159,16 @@ class EvaluationService {
     Array                            cell_;      // [d,d] bohr, shared by all beads
     std::optional<EvaluationBuffers> results_;
 };
+
+void EvaluateBeads::operator()(ConstView position, ConstView cell, ResultsView results) const {
+    service_.check_storage(position, cell, results);
+    service_.evaluate(position, cell, results);
+}
+
+std::function<void()> EvaluateBeads::bind(ConstView position, ConstView cell, ResultsView results) const {
+    service_.check_storage(position, cell, results);
+    return [&service = service_, position, cell, results] { service.evaluate(position, cell, results); };
+}
 
 bool run_trajectories(const TrajectoryGroups& groups, int beads, const EvaluationLayout& layout,
                       const Potential& potential, const RunLeader& run_leader) {

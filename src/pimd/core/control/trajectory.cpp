@@ -48,6 +48,10 @@ void Schedule::validate() const {
 
 void validate_progress(const Schedule& schedule, const RunState& run) {
     schedule.validate();
+    validate_committed_step(schedule, run);
+}
+
+void validate_committed_step(const Schedule& schedule, const RunState& run) {
     if (run.phase != Phase::committed || !run.next_step || run.next_step - 1 > schedule.nstep) {
         throw std::invalid_argument("expected a committed step within control.nstep");
     }

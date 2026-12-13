@@ -20,7 +20,13 @@
 
 迁入新方法时，通用线性代数和傅里叶变换可放入 `math/`。简正模和 Staging 变换取决于路径表示，归 `solver/`。热浴、压浴、MT-PIMD 质量张量及其分解工作区由使用它们的方法管理。力场专用的几何计算和邻居表归 `model/`。相应功能迁入时再创建文件。
 
-新增输入字段时，在[统一输入模块](../../../../src/pimd/core/io/input.h)中扩展参数结构和对应的读取函数。各函数共用同一次解析得到的 JSON 对象。字符串解析和单位换算在准备阶段完成，力场或算法专用选项由对应方法定义。独立格式的拓扑或力场参数文件可以有自己的读取器。
+扩展已有公共接口时，先确定谁需要知道具体方法。核心层的[势能接口](../../../../src/pimd/core/evaluation/potential.h)、[模型定义](../../../../src/pimd/core/evaluation/model.h)、[执行接口](../../../../src/pimd/core/control/calculation.h)和[更新接口](../../../../src/pimd/core/control/update.h)独立于具体实现。`core/` 不包含 `model/` 或 `solver/` 的头文件，也不链接其实现。
+
+- 新增模型时，在模型目录实现参数读取、体系与参考构型、势能构造和导入兼容性判断。将规范化参数保存在 `ModelDefinition` 中。在[模型注册表](../../../../src/pimd/model/registry.cpp)按 `model.type` 登记，并在模型目录添加构建目标。
+- 新增求解器时，在求解器目录实现准备、运行、状态和文件格式。准备函数返回 `PreparedCalculation`，持有各进程的运行对象。在[求解器注册表](../../../../src/pimd/solver/registry.cpp)按 `solver.method` 登记，并在求解器目录添加构建目标。
+- [公共输入函数](../../../../src/pimd/core/io/input.h)处理 JSON、类型、布局、显式体系和单位换算。[经典 MD 输入](../../../../src/pimd/solver/md/input.cpp)、[小分子输入](../../../../src/pimd/model/molecular_pes/input.cpp)和[热浴输入](../../../../src/pimd/solver/thermostat/input.cpp)各自解释专用字段。工厂查找、固定尺寸检查和输出列绑定在初始化时完成。
+
+[串行 HDF5 接口](../../../../src/pimd/core/io/hdf5_io.h)提供标量和向量序列、完整数组及属性读写。[MD 文件格式](md-files.md)由 `solver/md/io/` 定义。环聚合物专用的[状态和梯度阶段](../../../../src/pimd/solver/ring_polymer/state.h)归 `solver/ring_polymer/`。
 
 ## 从一个构型到一次观测
 

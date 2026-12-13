@@ -48,7 +48,7 @@ PSiQMD/
 │   │   └── cpprun/
 │   └── pimd/
 │       ├── solver/          update.h、md/ 和 thermostat/
-│       ├── model/           potential.h、species.h 和 molecular_pes/
+│       ├── model/           potential.h 和 molecular_pes/
 │       ├── core/
 │       │   ├── types/       标量、连续数组和视图
 │       │   ├── math/        通用数学工具与随机引擎
@@ -87,9 +87,9 @@ PSiQMD/
 | 目录 | 当前内容 |
 | --- | --- |
 | [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 只存放主程序。解析命令行、创建 MPI 会话并调用启动接口 |
-| [core/](../../../src/pimd/core/) | 负责启动、布局校验、并行运行、体系、状态、输入、求值、轨迹控制、随机流和文件恢复 |
-| [model/](../../../src/pimd/model/potential.h) | 绑定单构型势能与导数函数，包含六种小分子力场 |
-| [solver/](../../../src/pimd/solver/update.h) | 组装经典 MD 轨迹，实现完整更新与 Langevin 恒温器 |
+| [core/](../../../src/pimd/core/) | 提供通用启动、布局校验、并行运行、体系、状态、输入、求值、轨迹控制、随机流和文件读写接口 |
+| [model/](../../../src/pimd/model/registry.cpp) | 绑定单构型势能与导数函数，包含六种小分子力场 |
+| [solver/](../../../src/pimd/solver/registry.cpp) | 组装经典 MD 轨迹，实现完整更新与 Langevin 恒温器 |
 
 PIMD 的 `solver/` 和 `model/` 用单数。NAD 沿用原来的 `solvers/` 和 `models/`。PIMD 内部如何分配状态所有权、求值时机和采样职责，见[设计原则](../../modules/pimd/doc_design/architecture-zh.md)。
 
@@ -115,11 +115,14 @@ PIMD 的 `solver/` 和 `model/` 用单数。NAD 沿用原来的 `solvers/` 和 `
 
 | 目标 | 职责 | 主要依赖 |
 | --- | --- | --- |
-| `psipimd` | 主程序调用 `core/control/startup.cpp`，按输入选择布局检查或 `solver/md/run.cpp` 中的经典轨迹计算 | `pimd_evaluation`、`pimd_pes`、`pimd_io`、gflags、glog 和仓库版本信息 |
+| `psipimd` | 主程序将求解器准备函数传给通用启动流程 | `pimd_solvers`、gflags、glog 和仓库版本信息 |
+| `pimd_solvers`、`pimd_models` | 分别按方法名和模型名登记工厂 | 各自目录中的实现目标 |
+| `pimd_md` | 组装经典 MD 轨迹 | `pimd_evaluation`、`pimd_md_io` |
+| `pimd_md_io` | 解析 MD 参数，管理 MD 文件格式、轨迹和检查点 | `pimd_md_dynamics`、`pimd_initialization`、`pimd_io`、`pimd_models` |
 | `pimd_pes` | 小分子势能、梯度和 Hessian 适配 | `pimd_core` 和 Fortran 静态库 `pimd_molecular_kernels` |
-| `pimd_io` | 能量、轨迹和检查点的读写与校验 | `pimd_core`、HighFive 和串行 HDF5 |
+| `pimd_io` | 串行文件、属性、数据集和序列读写 | `pimd_core`、HighFive 和串行 HDF5 |
 | `pimd_parallel` | `core/parallel/runtime.cpp` 管理 MPI 会话、通信域和珠子分片 | MPI |
-| `pimd_core` | 解析布局或完整参数，读写快照，构造体系，执行本地求值和单条轨迹控制 | 不依赖 MPI。输入模块私有依赖为[仓库内的 nlohmann JSON 3.11.3](../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp) |
+| `pimd_core` | 通用输入和布局解析、快照、体系、本地求值和轨迹控制 | 输入接口使用[仓库内的 nlohmann JSON 3.11.3](../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp)，可独立于 MPI、HDF5 和具体实现编译 |
 | `pimd_evaluation` | `core/evaluation/group.cpp` 按批调度轨迹，协调组根与工作进程 | `pimd_core`、`pimd_parallel` |
 
 ## 四、测试与脚本

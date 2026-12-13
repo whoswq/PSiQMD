@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 
+#include "core/control/calculation.h"
 #include "core/parallel/runtime.h"
 
 namespace psiqmd::pimd {
@@ -21,6 +22,7 @@ struct Options {
 
 // All WORLD ranks enter with an active session and return the same status for
 // recoverable setup and output errors. Structured solver inputs also run trajectories.
-bool initialize(const MpiSession& session, const Options& options, std::chrono::steady_clock::time_point start);
+bool initialize(const MpiSession& session, const Options& options, std::chrono::steady_clock::time_point start,
+                PrepareCalculation prepare);
 
 }  // namespace psiqmd::pimd

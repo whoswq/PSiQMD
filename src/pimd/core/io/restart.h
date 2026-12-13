@@ -4,9 +4,18 @@
 #include <utility>
 
 #include "core/control/trajectory.h"
-#include "core/io/input.h"
+#include "core/state/system.h"
 
 namespace psiqmd::pimd {
+
+enum class Start { fresh, resume, import };
+
+struct RestartInput {
+    Start       mode = Start::fresh;
+    std::string file;
+    bool        momentum = false;  // import only
+    bool        cell     = false;  // import only
+};
 
 // State is the method's complete owning payload, including any extended variables,
 // stage-specific forces, cached random draws and statistics required for continuation.
@@ -18,17 +27,17 @@ struct Trajectory {
 
 // A reader populates a section only after decoding all its required fields.
 // Never synthesize a missing RNG, progress record or parameter from new defaults.
-template <class State>
+template <class Definition, class State>
 struct Checkpoint {
-    std::optional<RunDefinition> definition;
-    std::optional<RunState>      run;
-    std::optional<State>         state;
+    std::optional<Definition> definition;
+    std::optional<RunState>   run;
+    std::optional<State>      state;
 };
 
 // Validate the method's own dimensions, auxiliary state and cache stage before publication.
-template <class State, class Validate>
-Checkpoint<State> make_checkpoint(const RunDefinition& definition, const Trajectory<State>& trajectory,
-                                  Validate&& validate) {
+template <class Definition, class State, class Validate>
+Checkpoint<Definition, State> make_checkpoint(const Definition& definition, const Trajectory<State>& trajectory,
+                                              Validate&& validate) {
     if (trajectory.run.run_seed != definition.seed) { throw std::invalid_argument("inconsistent checkpoint seed"); }
     validate_progress(definition.schedule, trajectory.run);
     validate(definition, trajectory.state);
@@ -37,9 +46,11 @@ Checkpoint<State> make_checkpoint(const RunDefinition& definition, const Traject
 
 // Construct a new object only after checking the source and the existing output prefix.
 // The reader must verify trajectory identity, fields and time grid in that prefix.
-template <class State, class Validate>
-Trajectory<State> resume(const RunDefinition& definition, std::uint64_t trajectory_id, const Checkpoint<State>& saved,
-                         const OutputProgress& output, Validate&& validate) {
+// Supply compatible(saved, requested) in the namespace of Definition for method-specific checks.
+template <class Definition, class State, class Validate>
+Trajectory<State> resume(const Definition& definition, std::uint64_t trajectory_id,
+                         const Checkpoint<Definition, State>& saved, const OutputProgress& output,
+                         Validate&& validate) {
     if (!saved.definition || !saved.run || !saved.state) { throw std::invalid_argument("incomplete checkpoint"); }
     const auto& run = *saved.run;
     if (run.trajectory_id != trajectory_id || run.run_seed != definition.seed ||
@@ -58,8 +69,8 @@ Trajectory<State> resume(const RunDefinition& definition, std::uint64_t trajecto
 
 // Import only requested Cartesian fields into a new segment. Initialization builds the
 // destination representation and any omitted variables with the new trajectory stream.
-template <class Initialize>
-auto import_initial(const RunDefinition& definition, std::uint64_t trajectory_id, const InitialConfiguration& source,
+template <class Definition, class Initialize>
+auto import_initial(const Definition& definition, std::uint64_t trajectory_id, const InitialConfiguration& source,
                     const RestartInput& selection, Initialize&& initialize) {
     if (selection.mode != Start::import) { throw std::invalid_argument("expected initial import mode"); }
     InitialConfiguration selected{source.position, {}, {}};

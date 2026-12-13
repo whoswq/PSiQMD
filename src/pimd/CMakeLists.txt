@@ -22,29 +22,28 @@ target_link_libraries(pimd_parallel PUBLIC MPIMod::MPI)
 # Local execution and Cartesian MD require neither MPI nor HDF5.
 add_library(pimd_core STATIC
     core/math/random.cpp
-    solver/md/dynamics.cpp
-    solver/thermostat/langevin.cpp
     core/state/system.cpp
     core/evaluation/local.cpp
     core/control/trajectory.cpp
     core/io/input.cpp
     core/io/snapshot.cpp)
 target_include_directories(pimd_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-# Vendored nlohmann JSON 3.11.3 is private to the input reader.
-target_include_directories(pimd_core SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/thirdpart/nlohmann_json/include")
+# Vendored nlohmann JSON 3.11.3 supplies the input types shared by module readers.
+target_include_directories(pimd_core SYSTEM PUBLIC "${PROJECT_SOURCE_DIR}/thirdpart/nlohmann_json/include")
 
 add_library(pimd_evaluation STATIC core/evaluation/group.cpp)
 target_link_libraries(pimd_evaluation PUBLIC pimd_core pimd_parallel)
 
-add_subdirectory(model/molecular_pes)
+add_library(pimd_io STATIC core/io/hdf5_io.cpp)
+target_link_libraries(pimd_io PUBLIC pimd_core pimd_highfive)
+target_compile_definitions(pimd_io PUBLIC H5_USE_110_API)
 
-add_library(pimd_io STATIC core/io/hdf5.cpp core/io/restart.cpp core/io/trajectory.cpp)
-target_link_libraries(pimd_io PUBLIC pimd_core PRIVATE pimd_highfive)
-target_compile_definitions(pimd_io PRIVATE H5_USE_110_API)
+add_subdirectory(model)
+add_subdirectory(solver)
 
-add_executable(psipimd cpprun/psipimd.cpp core/control/startup.cpp solver/md/run.cpp)
+add_executable(psipimd cpprun/psipimd.cpp core/control/startup.cpp)
 target_include_directories(psipimd PRIVATE "${PROJECT_BINARY_DIR}/generate")
-target_link_libraries(psipimd PRIVATE pimd_evaluation pimd_pes pimd_io gflags::gflags glog::glog)
+target_link_libraries(psipimd PRIVATE pimd_solvers gflags::gflags glog::glog)
 set_target_properties(psipimd PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 install(TARGETS psipimd RUNTIME DESTINATION bin COMPONENT pimd)

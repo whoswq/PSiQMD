@@ -8,12 +8,13 @@
 #include <string>
 
 #include "core/control/startup.h"
+#include "solver/registry.h"
 #include "version.h"
 
 DECLARE_bool(help);
 DEFINE_string(p, "param.json", "JSON input file");
 DEFINE_string(d, "default", "Output directory for the snapshot, log and trajectory files");
-DEFINE_bool(w, false, "Allow reuse of a directory (must be empty for MD)");
+DEFINE_bool(w, false, "Allow reuse of a directory (must be empty for calculations)");
 DEFINE_bool(verbose, false, "Log each rank's trajectory group and bead interval");
 DEFINE_bool(timing, false, "Report initialization time in seconds");
 DEFINE_string(para_flag, "", "no_para, traj_para, calc_para or hybrid_para (default depends on MPI size)");
@@ -26,7 +27,7 @@ std::optional<Options> parse_options(int& argc, char**& argv) {
     gflags::SetVersionString(repo_version);
     gflags::SetUsageMessage(
         "[-p param.json] [-d directory] [-para_flag=mode] [-w] [-verbose] [-timing]\n"
-        "Run classical MD with solver.method, or check the parallel layout.");
+        "Run a calculation with solver.method, or check the parallel layout.");
     gflags::ParseCommandLineNonHelpFlags(&argc, &argv, true);
     if (FLAGS_help) {
         gflags::ShowUsageWithFlagsRestrict(argv[0], __FILE__);
@@ -47,7 +48,7 @@ int main(int argc, char* argv[]) {
         const auto options = parse_options(argc, argv);
         if (!options) { return 0; }
         const psiqmd::pimd::MpiSession session(argc, argv);
-        return psiqmd::pimd::initialize(session, *options, start) ? 0 : 1;
+        return psiqmd::pimd::initialize(session, *options, start, psiqmd::pimd::prepare_solver) ? 0 : 1;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "psipimd: %s\n", error.what());
         return 1;

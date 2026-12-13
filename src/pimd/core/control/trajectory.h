@@ -34,7 +34,10 @@ auto make_recorder(Estimate estimate, Write write) {
     };
 }
 
-// Verify progress against the actual time grid before continuing or saving.
+// Check the changing counters against an already validated, immutable time grid.
+void validate_committed_step(const Schedule& schedule, const RunState& run);
+
+// Check both the schedule and progress when accepting a new run definition.
 void validate_progress(const Schedule& schedule, const RunState& run);
 
 // A failed invocation poisons the live run. A separate committed checkpoint remains usable.

@@ -5,15 +5,16 @@
 #include "check.h"
 #include "core/control/setup.h"
 #include "core/control/trajectory.h"
-#include "core/io/input.h"
-#include "core/state/force_frame.h"
-#include "solver/update.h"
+#include "core/control/update.h"
+#include "solver/ring_polymer/input.h"
+#include "solver/ring_polymer/state.h"
 
 namespace {
 using namespace psiqmd::pimd;
+using namespace psiqmd::pimd::ring;
 
-const std::string initial = R"("initialization":{"position":[2e-2],"momentum":[0e-1]})";
-const std::string input   = R"({
+const std::string initial    = R"("initialization":{"position":[2e-2],"momentum":[0e-1]})";
+const std::string input_text = R"({
     "system":{"dimension":1,"physical_mass":[1.2e+1]},
     "model":{"type":"tag","parameters":{"offset":2.25e-3}},
     "initialization":{"position":[2e-2],"momentum":[0e-1]},
@@ -27,7 +28,7 @@ const std::string input   = R"({
 })";
 
 std::string replace(const std::string& from, const std::string& to) {
-    auto copy = input;
+    auto copy = input_text;
     return copy.replace(copy.find(from), from.size(), to);
 }
 
@@ -64,18 +65,32 @@ void layouts() {
     reject_both(replace(R"("seed":)", R"("seed":1,"seed":)"), "duplicate input key seed");
     reject_both(replace(R"("ntraj":3)", R"("ntraj":3,"ntr\u0061j":3)"), "duplicate input key ntraj");
     reject_both(replace("2.25e-3", "1e400"), "number overflow");
-    reject_both(input + '\0' + "{}", "NUL");
+    reject_both(input_text + '\0' + "{}", "NUL");
 }
 
 void parse() {
-    const auto  parsed  = parse_run_input(input);
+    auto water      = input::read_json(input_text);
+    water["system"] = {
+        {"reader", "smallmol"}
+    };
+    water["model"] = {
+        {"type",    "smallmol"},
+        {"species", "#h2o"    }
+    };
+    water["initialization"] = {
+        {"position", "reference"}
+    };
+    const auto molecular = parse_run_input(water.dump());
+    check(molecular.definition.system.ndof() == 9 && molecular.initial->position.size() == 9, "ring model reader");
+
+    const auto  parsed  = parse_run_input(input_text);
     const auto& def     = parsed.definition;
-    const auto  startup = parse_layout(input);
+    const auto  startup = parse_layout(input_text);
     const auto  run     = parsed.layout();
     check(startup.ntraj == run.ntraj && startup.nbead == run.nbead &&
               startup.ranks_per_trajectory == run.ranks_per_trajectory,
           "startup and typed layouts disagree");
-    check(def.system.physical_mass == Array{12} && def.model.parameters.at("offset") == 0.00225 &&
+    check(def.system.physical_mass == Array{12} && def.model.parameters.at("parameters").at("offset") == 0.00225 &&
               parsed.initial->position[0] == .02 && parsed.initial->momentum[0] == 0 &&
               def.seed == std::numeric_limits<std::uint64_t>::max(),
           "raw numeric tokens or unsigned seed changed");
@@ -130,17 +145,23 @@ void second(const SolverInput&, State& state, Workspace& work, const Refresh& re
 }
 
 void components(const RunInput& parsed, const char* expected) {
-    const auto&             def = parsed.definition;
-    const PotentialRegistry models{
-        {"tag", [](const System& system, const auto& parameters) {
-             check(system.ndof() == 1 && parameters.at("offset") == .00225, "factory parameters");
-             return Potential{{1}, [](ConfigurationView in, PotentialResult out) {
-                                  out.energy      = in.position[0];
-                                  out.gradient[0] = 3;
-                              }};
+    const auto&         def = parsed.definition;
+    const ModelRegistry models{
+        {"tag", [](const input::Json& section) {
+             ModelDefinition binding{};
+             binding.parameters     = section;
+             const Real offset      = section.at("parameters").at("offset");
+             binding.make_potential = [offset](const System& system) {
+                 check(system.ndof() == 1 && offset == .00225, "factory parameters");
+                 return Potential{{1}, [](ConfigurationView in, PotentialResult out) {
+                                      out.energy      = in.position[0];
+                                      out.gradient[0] = 3;
+                                  }};
+             };
+             return binding;
          }}
     };
-    const auto             model = make_potential(def.system, def.model, models);
+    const auto             model = read_model(def.model.parameters, models).make_potential(def.system);
     const Registry<Update> updates{
         {"first",  {first, {}} },
         {"second", {second, {}}}
@@ -160,7 +181,7 @@ void components(const RunInput& parsed, const char* expected) {
     const auto           correct  = select_component(actions, "action", def.solver.action, layout.request);
     const auto           estimate = select_component(estimators, "estimator", def.estimators.at(0), layout.request);
     const LocalEvaluator evaluator(model, layout, def.solver.nbead);
-    reject("model.type", [&] { make_potential(def.system, def.model, {}); });
+    reject("model.type", [&] { read_model(def.model.parameters, {}); });
     reject("integrator", [&] { select_component(updates, "integrator", "unknown", layout.request); });
     auto extra = layout;
     select_component(estimators, "estimator", "curvature", extra.request);
@@ -242,7 +263,7 @@ int main() {
     try {
         layouts();
         parse();
-        components(parse_run_input(input), "PRSARARCSXKARARCSXKARF");
+        components(parse_run_input(input_text), "PRSARARCSXKARARCSXKARF");
         components(parse_run_input(replace("first", "second")), "PRSBRBRCSXKBRBRCSXKBRF");
         failures();
     } catch (const std::exception& error) {

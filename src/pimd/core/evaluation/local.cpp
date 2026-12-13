@@ -5,7 +5,6 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
-#include <utility>
 
 namespace psiqmd::pimd {
 namespace {
@@ -19,7 +18,7 @@ void validate_layout(const EvaluationLayout& layout) {
     }
 }
 
-void validate_capabilities(const Potential& potential, const EvaluationLayout& layout, bool distributed) {
+EvaluateConfiguration bind_evaluation(const Potential& potential, const EvaluationLayout& layout, bool distributed) {
     if (!potential.evaluate) { throw std::invalid_argument("missing potential evaluation function"); }
     const auto& caps = potential.capabilities;
     if (caps.max_derivative_order < 0) { throw std::invalid_argument("negative max_derivative_order"); }
@@ -41,6 +40,10 @@ void validate_capabilities(const Potential& potential, const EvaluationLayout& l
     if (distributed && !caps.independent_ranks) {
         throw std::invalid_argument("potential cannot evaluate independently on multiple ranks");
     }
+    if (!potential.bind) { return potential.evaluate; }
+    auto evaluate = potential.bind(layout);
+    if (!evaluate) { throw std::invalid_argument("missing bound potential evaluation function"); }
+    return evaluate;
 }
 
 void require_size(ConstView view, std::size_t expected, const char* name) {
@@ -87,10 +90,10 @@ EvaluationBuffers::EvaluationBuffers(const EvaluationSizes& n)
 
 void validate_potential(const Potential& potential, const EvaluationLayout& layout, bool distributed) {
     validate_layout(layout);
-    validate_capabilities(potential, layout, distributed);
+    bind_evaluation(potential, layout, distributed);
 }
 
-void validate_buffers(const EvaluationSizes& n, ConstView position, ConstView cell, ResultsView results) {
+void validate_storage(const EvaluationSizes& n, ConstView position, ConstView cell, ResultsView results) {
     require_size(position, n.position, "position");
     require_size(cell, n.cell, "cell");
     require_size(results.energy, n.energy, "energy");
@@ -109,33 +112,37 @@ void validate_buffers(const EvaluationSizes& n, ConstView position, ConstView ce
             if (overlaps(outputs[i], outputs[j])) { throw std::invalid_argument("evaluation outputs overlap"); }
         }
     }
+}
+
+void validate_inputs(ConstView position, ConstView cell) {
     require_finite(position, "position");
     require_finite(cell, "cell");
 }
 
-LocalEvaluator::LocalEvaluator(Potential potential, const EvaluationLayout& layout, std::size_t beads, bool distributed)
-    : potential_(std::move(potential)),
-      sizes_(layout, beads),
+LocalEvaluator::LocalEvaluator(const Potential& potential, const EvaluationLayout& layout, std::size_t beads,
+                               bool distributed)
+    : sizes_(layout, beads),
       ndof_(layout.ndof),
       gradient_width_(beads ? sizes_.gradient / beads : 0),
       hessian_width_(beads ? sizes_.hessian / beads : 0),
       virial_width_(beads ? sizes_.virial / beads : 0),
       derivative_width_(beads ? sizes_.cell_derivative / beads : 0) {
-    validate_capabilities(potential_, layout, distributed);
+    evaluate_ = bind_evaluation(potential, layout, distributed);
 }
 
 void LocalEvaluator::evaluate(ConstView position, ConstView cell, ResultsView results) const {
-    validate_buffers(sizes_, position, cell, results);
+    validate_storage(sizes_, position, cell, results);
+    validate_inputs(position, cell);
     evaluate_validated(position, cell, results);
 }
 
 void LocalEvaluator::evaluate_validated(ConstView position, ConstView cell, ResultsView results) const {
     for (std::size_t i = 0; i < sizes_.energy; ++i) {
-        potential_.evaluate({position.subspan(i * ndof_, ndof_), cell},
-                            {results.energy[i], results.gradient.subspan(i * gradient_width_, gradient_width_),
-                             results.hessian.subspan(i * hessian_width_, hessian_width_),
-                             results.virial.subspan(i * virial_width_, virial_width_),
-                             results.cell_derivative.subspan(i * derivative_width_, derivative_width_)});
+        evaluate_({position.subspan(i * ndof_, ndof_), cell},
+                  {results.energy[i], results.gradient.subspan(i * gradient_width_, gradient_width_),
+                   results.hessian.subspan(i * hessian_width_, hessian_width_),
+                   results.virial.subspan(i * virial_width_, virial_width_),
+                   results.cell_derivative.subspan(i * derivative_width_, derivative_width_)});
     }
 
     // Check the partition before its results can be published or gathered.

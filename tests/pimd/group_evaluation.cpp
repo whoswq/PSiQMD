@@ -37,6 +37,7 @@ void run_leader(int trajectory, int beads, EvaluationLayout layout, const Evalua
     Array             position(2 * beads);  // [B,2] tagged coordinates
     Array             cell{2, 0, 0, 1};     // [2,2] shared cell, changed between requests
     EvaluationBuffers result(layout, beads);
+    const auto        refresh = evaluate.bind(position, cell, result.view());
     Schedule          schedule;
     schedule.nstep = 2 + trajectory % 3;
     Operations operations;
@@ -47,7 +48,7 @@ void run_leader(int trajectory, int beads, EvaluationLayout layout, const Evalua
             position[2 * bead]     = 1000 * trajectory + 100 * step;
             position[2 * bead + 1] = bead;
         }
-        evaluate(position, cell, result.view());
+        refresh();
         for (int bead = 0; bead < beads; ++bead) {
             const int tag = 1000 * trajectory + 101 * step + bead + 1;
             require(result.energy[bead] == tag, "wrong energy or bead order");
@@ -178,19 +179,20 @@ bool check_evaluation_errors(const psiqmd::pimd::TrajectoryGroups& groups) {
                 passed = false;
                 return;
             }
-            Array position{10. * id, 10. * id + 1};
-            Array energy(2, -1.);
+            Array      position{10. * id, 10. * id + 1};
+            Array      energy(2, -1.);
+            const auto refresh = evaluate.bind(position, {}, {energy, {}, {}, {}, {}});
             if (id == 5 && fault == Fault::invalid_input) {
                 // A bad coordinate destined for the worker must stop the entire request before dispatch.
                 position.back() = std::numeric_limits<Real>::infinity();
-                injected = true;
+                injected        = true;
             }
             if (id == 5 && fault == Fault::before_request) {
                 injected = true;
                 throw std::runtime_error("early leader exit");
             }
             try {
-                evaluate(position, {}, {energy, {}, {}, {}, {}});
+                refresh();
             } catch (...) {
                 passed = passed && energy == Array{-1., -1.};
                 throw;

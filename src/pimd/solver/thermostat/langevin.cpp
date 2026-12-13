@@ -39,7 +39,6 @@ Langevin::Langevin(ConstView mass, Real dt, LangevinInput bath) : noise_(mass.si
 }
 
 void Langevin::apply(View momentum, RandomEngine& rng) const {
-    if (momentum.size() != noise_.size()) { throw std::invalid_argument("Langevin momentum shape mismatch"); }
     for (std::size_t i = 0; i < momentum.size(); ++i) {
         momentum[i] = decay_ * momentum[i] + noise_[i] * gaussian(rng);
     }

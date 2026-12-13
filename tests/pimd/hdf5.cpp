@@ -3,10 +3,12 @@
 #include <fstream>
 
 #include "check.h"
-#include "core/io/trajectory.h"
+#include "solver/md/io/format.h"
+#include "solver/md/io/trajectory.h"
 
 namespace {
 using namespace psiqmd::pimd;
+using namespace psiqmd::pimd::md_io;
 namespace fs     = std::filesystem;
 const auto input = R"({
   "system":{"reader":"smallmol"},"model":{"type":"smallmol","species":"#h2o"},
@@ -15,12 +17,40 @@ const auto input = R"({
   "thermostat":{"type":"langevin","temperature":"300 K","gamma":"0.01 fs^-1"},
   "control":{"type":"time_evolution","ntraj":1,"nstep":7,"initial_sample":true,"sample_interval":2},
   "estimators":["potential_energy","kinetic_energy","total_energy"],"random":{"seed":2026},
-  "output":{"frame_interval":4,"checkpoint_interval":3}
+  "output":{"frame_fields":["position","momentum","gradient"],"frame_interval":4,"checkpoint_interval":3}
 })";
 
+void primitives(const fs::path& path) {
+    auto        file = h5::create_file(path);
+    const Array values{1.25, -2.5};
+    h5::write_attribute(file, "kind", std::string("test"));
+    {
+        auto scalar = h5::create_scalar_series<Step>(file, "step", 2);
+        auto vector = h5::create_vector_series(file, "pair", 2, 2);
+        h5::write_scalar(scalar, 1, Step{42});
+        h5::write_vector(vector, 1, values);
+        reject("width", [&] { h5::write_vector(vector, 1, ConstView(values).first(1)); });
+        reject("shape", [&] { h5::write_dataset(file, "bad", {1}, values); });
+    }
+    h5::write_dataset(file, "all", {1, 2}, values);
+    file.close();
+    auto source = h5::open_file_readonly(path);
+    check(h5::read_attribute<std::string>(source, "kind") == "test", "attribute");
+    h5::ScalarSeries<Step> scalar(source, "step", {2}, h5::Access::open);
+    h5::VectorSeries       vector(source, "pair", {2, 2}, h5::Access::open);
+    Array                  row(2), whole(2);
+    h5::read_vector(vector, 1, row);
+    h5::read_dataset(source, "all", {1, 2}, whole);
+    check(h5::read_scalar(scalar, 1) == 42 && row == values && whole == values, "HDF5 row and array round trip");
+    reject("width", [&] { h5::read_vector(vector, 1, View(row).first(1)); });
+    reject("shape", [&] { h5::ScalarSeries<Real> wrong(source, "pair", {2}, h5::Access::open); });
+}
+
 void exercise(const fs::path& root) {
-    const auto parsed = parse_run_input(input);
-    auto       d      = parsed.definition;
+    const auto root_json = input::read_json(input);
+    const auto parsed    = read_md_input(root_json, input::read_layout(root_json, input::InputMode::run));
+    auto       d         = parsed.definition;
+    d.estimators         = {"total_energy", "potential_energy", "kinetic_energy"};
     check(compatible(decode_definition(encode_definition(d)), d), "definition changed");
     const auto   checkpoint = checkpoint_path(root, 0);
     const auto   trajectory = trajectory_path(root, 0);
@@ -30,6 +60,9 @@ void exercise(const fs::path& root) {
     live.state.force.energy[0]       = 42;
     live.state.particles.momentum[0] = 11;
     live.run.rng.discard(9);
+    auto invalid = d;
+    invalid.frame_fields.clear();
+    reject("frame_fields", [&] { TrajectoryWriter bad(root, invalid, 0); });
     TrajectoryWriter writer(root, d, 0);
     writer.record(0, live.state, 7);
     writer.record(2, live.state, 8);
@@ -49,6 +82,7 @@ void exercise(const fs::path& root) {
     reject("nonfinite", [&] { writer.record(6, live.state, std::numeric_limits<Real>::infinity()); });
     writer.close();
     const auto previous = read_checkpoint(checkpoint);
+    check(previous.history.energies == Array{50, 42, 8}, "checkpoint estimator order");
     check(previous.run->next_step == 4 && previous.state->force.energy[0] == 42, "previous checkpoint lost");
     const auto imported = read_initial({Start::import, trajectory.string(), true}, d, 9);
     check(imported.momentum[0] == 1, "last valid frame");
@@ -73,6 +107,7 @@ int main() {
                       ("pimd-hdf5-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     check(fs::create_directory(root), "temporary output");
     try {
+        primitives(root / "generic.h5");
         exercise(root);
     } catch (const std::exception& error) {
         std::cerr << root << ' ' << error.what() << '\n';

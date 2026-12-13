@@ -1,24 +1,9 @@
 // A fixed request shared by serial and distributed evaluation of independent beads.
 #pragma once
 
-#include "model/potential.h"
+#include "core/evaluation/potential.h"
 
 namespace psiqmd::pimd {
-
-// Aggregate the requirements of the action and estimators before allocating storage.
-struct Derivatives {
-    bool gradient        = false;
-    bool hessian         = false;
-    bool virial          = false;
-    bool cell_derivative = false;
-};
-
-struct EvaluationLayout {
-    std::size_t ndof;
-    std::size_t dimension;
-    bool        has_cell;
-    Derivatives request;
-};
 
 // B beads, D coordinates, d spatial dimensions. Same units as PotentialResult.
 // Callers own all buffers. Unrequested views must be empty. Never alias inputs or other outputs.
@@ -60,15 +45,17 @@ struct EvaluationBuffers {
 // Validate dimensions and support at setup. Distributed backends need independent rank instances.
 void validate_potential(const Potential& potential, const EvaluationLayout& layout, bool distributed = false);
 
-// Shared boundary for local and leader requests. Validate shape before touching any result.
-void validate_buffers(const EvaluationSizes& sizes, ConstView position, ConstView cell, ResultsView results);
+// Rebind after any storage change. Coordinates and cell values still change on every call.
+void validate_inputs(ConstView position, ConstView cell);
+void validate_storage(const EvaluationSizes& sizes, ConstView position, ConstView cell, ResultsView results);
 
 // A rank-local binding. One shared cell for all B configurations. B may be zero on a worker.
 // Physics-specific geometry checks belong to the model at the point of evaluation.
 class LocalEvaluator {
    public:
     // Set distributed whenever more than one rank participates, including separate trajectory groups.
-    LocalEvaluator(Potential potential, const EvaluationLayout& layout, std::size_t beads, bool distributed = false);
+    LocalEvaluator(const Potential& potential, const EvaluationLayout& layout, std::size_t beads,
+                   bool distributed = false);
     const EvaluationSizes& sizes() const { return sizes_; }
     void                   evaluate(ConstView position, ConstView cell, ResultsView results) const;
 
@@ -77,8 +64,8 @@ class LocalEvaluator {
     friend class EvaluationService;
     void evaluate_validated(ConstView position, ConstView cell, ResultsView results) const;
 
-    Potential       potential_;
-    EvaluationSizes sizes_;
+    EvaluateConfiguration evaluate_;
+    EvaluationSizes       sizes_;
 
     // Elements per bead. Unrequested outputs have zero width.
     std::size_t ndof_;

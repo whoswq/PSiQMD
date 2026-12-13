@@ -1,9 +1,9 @@
 // Isolated single-molecule PES in atomic units. Calls within a process must be serial.
 #pragma once
 
+#include "core/evaluation/potential.h"
 #include "core/state/system.h"
-#include "model/potential.h"
-#include "model/species.h"
+#include "model/molecular_pes/species.h"
 
 namespace psiqmd::pimd {
 

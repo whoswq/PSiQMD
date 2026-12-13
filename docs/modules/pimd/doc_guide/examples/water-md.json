@@ -39,6 +39,11 @@
         "seed": 2026
     },
     "output": {
+        "frame_fields": [
+            "position",
+            "momentum",
+            "gradient"
+        ],
         "frame_interval": 100,
         "checkpoint_interval": 1000
     }

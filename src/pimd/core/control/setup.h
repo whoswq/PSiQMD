@@ -2,31 +2,12 @@
 // The caller supplies registries for one method family. No global mutable registry.
 #pragma once
 
+#include <map>
+#include <string>
+
 #include "core/evaluation/local.h"
-#include "core/io/input.h"
 
 namespace psiqmd::pimd {
-
-// Only static system data and parsed model parameters reach a potential factory.
-using PotentialFactory  = std::function<Potential(const System&, const std::map<std::string, Real>&)>;
-using PotentialRegistry = std::map<std::string, PotentialFactory>;
-
-using SpeciesRegistry = std::map<std::string, std::function<Potential(Species, const System&)>>;
-
-inline Potential make_potential(const System& system, const ModelInput& model, const PotentialRegistry& registry,
-                                const SpeciesRegistry& molecular = {}) {
-    system.validate();
-    if (model.species) {
-        const auto factory = molecular.find(model.type);
-        if (factory == molecular.end() || !factory->second || !model.parameters.empty()) {
-            throw std::invalid_argument("unsupported molecular model.type or parameters " + model.type);
-        }
-        return factory->second(*model.species, system);
-    }
-    const auto found = registry.find(model.type);
-    if (found == registry.end() || !found->second) { throw std::invalid_argument("unknown model.type " + model.type); }
-    return found->second(system, model.parameters);
-}
 
 // Use a separate table for each typed operation. Filter for the selected method,
 // representation and flow during setup. An estimator may require more than the action.

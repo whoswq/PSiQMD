@@ -204,6 +204,12 @@ void check_model(Model model, const Json& old, const Json& frozen) {
     wrong               = system;
     wrong.atom_types[0] = "X";
     reject("order", [&] { smallmol(model.species, wrong); });
+    reject("dimensions", [&] { LocalEvaluator(pes, {n + 3, 3, false, {true}}, 1); });
+    reject("dimensions", [&] { LocalEvaluator(pes, {n, 1, false, {}}, 1); });
+    Real  energy = sentinel;
+    Array short_gradient(n - 1);
+    reject("shape", [&] { pes.evaluate({x, {}}, {energy, short_gradient, {}, {}, {}}); });
+    check(energy == sentinel, "invalid direct request reached the model");
     reject("cell", [&] { validate_potential(pes, {n, 3, true, {}}); });
     reject("virial", [&] {
         validate_potential(pes, {

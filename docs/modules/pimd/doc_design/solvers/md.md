@@ -13,6 +13,12 @@ $$ p_i'=c p_i+\sqrt{1-c^2}\sqrt{M_i/\beta}\,\xi_i $$
 
 This preserves the Maxwell variance $M_i/\beta$ in the thermostat substep. Thermal initialization uses the same width without damping. The reported kinetic energy is the sum of $p_i^2/(2M_i)$ at a complete step. The total adds the physical potential. No translational or rotational components are removed. For an isolated molecule the unconstrained center of mass is free, so a stationary absolute position distribution is not implied.
 
+## Validation and storage
+
+[MD assembly](../../../../../src/pimd/solver/md/run.cpp) checks the integrator and heat bath together before propagation. The Langevin coefficients and masses share one Cartesian layout. Initialization, import and resume check that the state has D positions, momenta and gradient components and one potential energy. Bind the [force callback](../runtime.md#evaluation-service) after installing that state. The update, thermostat and kinetic energy kernels assume this layout throughout the trajectory. A refresh must overwrite the bound arrays in place.
+
+The scheduled check scans the current state for nonfinite values. Checks before publishing samples or checkpoints and at completion also remain active when the check interval is zero. A failed update or check invalidates the live trajectory.
+
 ## Independent checks
 
 For a one-dimensional harmonic potential $kx^2/2$ and mass $m$, define $a=1-h^2k/(4m)>0$. The Verlet map preserves $p^2/(2m)+akx^2/2$. Starting from rest, the maximum relative physical energy error is bounded by $1-a$. The [NVE test](../../../../../tests/pimd/md_nve.cpp) checks a hand-computed step at 1e-13 scaled tolerance, reversal and the error ratio at fixed duration 60. The [H₅O₂⁺ test](../../../../../tests/pimd/pes/stability.cpp) uses two distorted configurations and compares 1 ps at 0.20 and 0.10 fs with the legacy gradient path.

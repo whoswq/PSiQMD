@@ -95,10 +95,10 @@ git diff --name-status 6dd5a32 4ed0fb9
 
 | opendf 对照位置 | PSiQMD 入口 | 已核对的行为 |
 | --- | --- | --- |
-| `Task.h`、`common/pimd/pimd_state.h` | [结构化输入](../../../src/pimd/core/io/input.cpp)、[体系](../../../src/pimd/core/state/system.h)与[组件选择](../../../src/pimd/core/control/setup.h) | 从原始输入解析方法参数和单位，独立读取体系与初始构型，汇总所需导数并检查模型能力 |
+| `Task.h`、`common/pimd/pimd_state.h` | [MD 输入](../../../src/pimd/solver/md/input.cpp)、[体系](../../../src/pimd/core/state/system.h)与[组件选择](../../../src/pimd/core/control/setup.h) | 从原始输入解析方法参数和单位，独立读取体系与初始构型，汇总所需导数并检查模型能力 |
 | `common/pimd/pimd_state.h`、`common/pimd/bead_parallel_data.h` | [传播状态](../../../src/pimd/core/state/phase_space.h)、[力计算结果](../../../src/pimd/core/state/force_frame.h)与[本地求值](../../../src/pimd/core/evaluation/local.cpp) | 分别保存传播坐标、实空间坐标、原始物理梯度、采样梯度和传播梯度。单构型接口只写入请求的输出 |
 | `solvers/pimd_execution_context.cpp`、`common/pimd/pimd_collective.h` | [run_trajectories](../../../src/pimd/core/evaluation/group.cpp) | 库内执行批次循环，组根推进轨迹，工作进程按请求计算本地分片。各组在批次结束时协调状态 |
-| `solvers/solver.cpp`、`common/pimd/pimd_run_control.cpp` | [run_trajectory](../../../src/pimd/core/control/trajectory.cpp) 与[完整更新接口](../../../src/pimd/solver/update.h) | 安排准备、完整更新、检查、采样、交换和检查点。具体更新函数决定内部子步及求值时刻 |
+| `solvers/solver.cpp`、`common/pimd/pimd_run_control.cpp` | [run_trajectory](../../../src/pimd/core/control/trajectory.cpp) 与[完整更新接口](../../../src/pimd/core/control/update.h) | 安排准备、完整更新、检查、采样、交换和检查点。具体更新函数决定内部子步及求值时刻 |
 | `utils/random_utils.cpp`、`common/pimd/pimd_lifecycle.cpp` | [随机引擎](../../../src/pimd/core/math/random.h)和[运行进度](../../../src/pimd/core/state/run_state.h) | 沿用 `trajectory_seeded_engine` 的播种顺序，由运行种子和全局轨迹编号决定初始随机流 |
 | `common/pimd/pimd_output.cpp`、`common/pimd/pimd_checkpoint.cpp` | [样本写出回调](../../../src/pimd/core/control/trajectory.h)与[恢复入口](../../../src/pimd/core/io/restart.h) | 写入成功后才更新样本进度。完整续算核对状态和已有输出，初态导入按指定字段创建新段 |
 
@@ -218,7 +218,7 @@ JSON 顶层必须是对象。`{}` 是合法的最小输入。启动程序支持�
 | `solver_parm.nbead` | `solver.nbead` | 默认 1，可少于组内进程数 |
 | `solver_parm.ranks_per_trajectory` | `parallel.ranks_per_trajectory` | 仅 `hybrid_para` 要求提供，且必须整除 $W$。其他模式由布局决定，显式提供时报错 |
 
-`input.json` 逐字节保留原文件。启动程序用 `parse_layout` 提取布局计数。库接口 `parse_run_input` 从同一套解析逻辑取得布局和完整计算参数。两个接口均拒绝重复键和解析时溢出的数字，详见[输入契约](../../modules/pimd/doc_design/runtime.md#input-and-output)。仅检查布局时不绑定模型与求解器。命令行仍不支持 `-s`、`-r` 和 `-read_seed`。
+`input.json` 逐字节保留原文件。启动程序用 `parse_layout` 提取布局计数。[求解器注册表](../../../src/pimd/solver/registry.cpp)复用布局解析并调用所选方法的输入读取器。两个接口均拒绝重复键和解析时溢出的数字，详见[输入契约](../../modules/pimd/doc_design/runtime.md#input-and-output)。仅检查布局时不绑定模型与求解器。命令行仍不支持 `-s`、`-r` 和 `-read_seed`。
 
 ### 启动示例与预期输出
 

@@ -17,14 +17,6 @@ struct ParticleState {
     Array momentum;  // [D] canonical momentum
 };
 
-// The method fixes the representation, normalization and sampling masses at setup.
-// These are the propagated variables, with coordinate index contiguous in each row.
-struct RingPolymerState {
-    RingPolymerState(std::size_t beads, std::size_t ndof) : q(phase_size(beads, ndof)), p(q.size()) {}
-    Array q;  // [B,D] bead, staging or normal-mode coordinates in atomic units
-    Array p;  // [B,D] conjugate momenta in the same representation
-};
-
 struct CellState {
     Array cell;  // [d,d] bohr, row-major with lattice vectors in columns
 };

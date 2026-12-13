@@ -3,8 +3,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
-
 
 namespace psiqmd::pimd {
 namespace {
@@ -21,13 +19,39 @@ void       h5o2_pot_cart_grad_ccall(double*, double*, double*);
 void       h5o2_pot_cart_hess_ccall(double*, double*, double*, double*);
 }
 
+// Normalize the two Fortran argument orders when binding a species.
+using Kernel = void (*)(double*, double*, double*, double*, int*);
+
+template <Kernel kernel>
+void energy_first(double* x, double* v, double* g, double* h, int* flag) {
+    kernel(v, g, h, x, flag);
+}
+
+void h5o2(double* x, double* v, double* g, double* h, int* flag) {
+    if (*flag == 1) {
+        h5o2_pot_cart_grad_ccall(x, v, g);
+    } else if (*flag == 2) {
+        h5o2_pot_cart_hess_ccall(x, v, g, h);
+    } else {
+        h5o2_pot_cart_ccall(x, v, g, h, flag);
+    }
+}
+
+template <Kernel kernel>
 struct MolecularPotential {
-    Species     species;
     std::size_t n;
 
-    PotentialCapabilities capabilities() const { return {2}; }
+    EvaluateConfiguration bind(const EvaluationLayout& layout) const {
+        if (layout.ndof != n || layout.dimension != 3) {
+            throw std::invalid_argument("smallmol requires the bound molecule's Cartesian dimensions");
+        }
+        const int order = layout.request.hessian ? 2 : layout.request.gradient ? 1 : 0;
+        return [model = *this, order](ConfigurationView input, PotentialResult result) {
+            model.compute(input, result, order);
+        };
+    }
 
-    void evaluate(ConfigurationView input, PotentialResult result) const {
+    void operator()(ConfigurationView input, PotentialResult result) const {
         if (!input.cell.empty() || !result.virial.empty() || !result.cell_derivative.empty()) {
             throw std::invalid_argument("smallmol does not support a cell or pressure derivatives");
         }
@@ -36,6 +60,10 @@ struct MolecularPotential {
             throw std::invalid_argument("smallmol position or derivative shape mismatch");
         }
 
+        compute(input, result, !result.hessian.empty() ? 2 : !result.gradient.empty() ? 1 : 0);
+    }
+
+    void compute(ConfigurationView input, PotentialResult result, int flag) const {
         // Fortran declares mutable coordinates in some entry points. Its flag=2
         // always writes a gradient, even for a Hessian-only caller.
         constexpr std::size_t               max_dof = 21;
@@ -52,34 +80,8 @@ struct MolecularPotential {
         Real *x = position.data(), *v = &result.energy;
         Real* g        = result.gradient.empty() ? scratch.data() : result.gradient.data();
         Real* h        = matrix.data();
-        int   flag     = !result.hessian.empty() ? 2 : !result.gradient.empty() ? 1 : 0;
         pimd_pes_error = 0;
-        switch (species) {
-            case Species::h2o:
-                h2opot_ccall(v, g, h, x, &flag);
-                break;
-            case Species::h2o2:
-                h2o2_pot_cart_ccall(x, v, g, h, &flag);
-                break;
-            case Species::ch2o:
-                ch2o_pot_cart_ccall(x, v, g, h, &flag);
-                break;
-            case Species::ch4:
-                ch4_pot_cart_ccall(v, g, h, x, &flag);
-                break;
-            case Species::nh3:
-                nh3_pot_cart_ccall(v, g, h, x, &flag);
-                break;
-            case Species::h5o2:
-                if (flag == 1) {
-                    h5o2_pot_cart_grad_ccall(x, v, g);
-                } else if (flag == 2) {
-                    h5o2_pot_cart_hess_ccall(x, v, g, h);
-                } else {
-                    h5o2_pot_cart_ccall(x, v, g, h, &flag);
-                }
-                break;
-        }
+        kernel(x, v, g, h, &flag);
         if (pimd_pes_error) { throw std::domain_error("smallmol undefined internal coordinates"); }
         if (flag == 2) {
             // Convert the Fortran matrix without assuming exact Hessian symmetry.
@@ -89,6 +91,12 @@ struct MolecularPotential {
         }
     }
 };
+
+template <Kernel kernel>
+Potential molecule(std::size_t ndof) {
+    const MolecularPotential<kernel> model{ndof};
+    return {{2}, model, [model](const EvaluationLayout& layout) { return model.bind(layout); }};
+}
 }  // namespace
 
 Potential smallmol(Species species, const System& system) {
@@ -100,7 +108,21 @@ Potential smallmol(Species species, const System& system) {
         for (const auto& atom : expected.atom_types) { order += atom; }
         throw std::invalid_argument(std::string("smallmol requires one three-dimensional molecule in order ") + order);
     }
-    return bind_potential(MolecularPotential{species, system.ndof()});
+    switch (species) {
+        case Species::h2o:
+            return molecule<energy_first<h2opot_ccall>>(system.ndof());
+        case Species::h2o2:
+            return molecule<h2o2_pot_cart_ccall>(system.ndof());
+        case Species::ch2o:
+            return molecule<ch2o_pot_cart_ccall>(system.ndof());
+        case Species::ch4:
+            return molecule<energy_first<ch4_pot_cart_ccall>>(system.ndof());
+        case Species::nh3:
+            return molecule<energy_first<nh3_pot_cart_ccall>>(system.ndof());
+        case Species::h5o2:
+            return molecule<h5o2>(system.ndof());
+    }
+    throw std::invalid_argument("unknown smallmol species");
 }
 
 }  // namespace psiqmd::pimd

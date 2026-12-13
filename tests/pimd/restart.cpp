@@ -19,22 +19,29 @@ struct State {
     Real                           sum = 0;
 };
 
-using Saved   = Checkpoint<State>;
+// A method supplies its definition and continuation rules independently of MD.
+struct Definition {
+    System        system;
+    Real          dt;
+    Schedule      schedule;
+    std::uint64_t seed;
+};
+bool compatible(const Definition& a, const Definition& b) {
+    return a.system.physical_mass == b.system.physical_mass && a.dt == b.dt && a.seed == b.seed;
+}
+using Saved   = Checkpoint<Definition, State>;
 using Live    = Trajectory<State>;
 using Samples = std::vector<std::pair<Step, Real>>;
 
-RunDefinition definition() {
+Definition definition() {
     return {
         {1, {2}, {"A"}, {}},
-        {"tag", {{"scale", 2}}},
-        {"md", 1, Representation::cartesian, "copy", "tag", 0.5},
-        {"tag"},
-        {Flow::time_evolution, 8, 0, 2, 3, 0, true},
+        0.5, {Flow::time_evolution, 8, 0, 2, 3, 0, true},
         0xfedcba9876543210ULL
     };
 }
 
-void validate(const RunDefinition& def, const State& state) {
+void validate(const Definition& def, const State& state) {
     if (state.particles.position.size() != def.system.ndof() || state.particles.momentum.size() != def.system.ndof() ||
         state.cell.size() != 1 || !std::isfinite(state.cached_gradient)) {
         throw std::invalid_argument("incomplete method state");
@@ -47,7 +54,7 @@ OutputProgress progress(const Samples& samples) {
     return output;
 }
 
-void run(const RunDefinition& def, Live& live, Samples& samples, Saved& saved) {
+void run(const Definition& def, Live& live, Samples& samples, Saved& saved) {
     auto&      state = live.state;
     Operations ops;
     ops.prepare = [&](StepInfo) {
@@ -143,7 +150,7 @@ void invalid(const Saved& saved) {
     broken.definition->system.physical_mass[0] = 7;
     reject("incompatible", [&] { resume(def, id, broken, output, validate); });
     broken = saved;
-    broken.definition->solver.dt *= 2;
+    broken.definition->dt *= 2;
     reject("incompatible", [&] { resume(def, id, broken, output, validate); });
     broken            = saved;
     broken.run->phase = Phase::failed;

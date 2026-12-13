@@ -103,10 +103,17 @@ int main() {
     try {
         MdParameters params({1, 2}, 0.1);
         MdState      wrong(1);
-        MdWorkspace  work;
-        RandomEngine rng;
-        reject("dimensions", [&] { velocity_verlet(params, wrong, work, oscillator, rng, {0, 1}); });
-        reject("dimensions", [&] { kinetic_energy(MdParameters({1}, 0.1), MdState(2)); });
+        reject("dimensions", [&] { validate_md_state(params.mass.size(), wrong); });
+        MdState state(2);
+        for (auto* field :
+             {&state.particles.position, &state.particles.momentum, &state.force.gradient, &state.force.energy}) {
+            field->push_back(0);
+            reject("dimensions", [&] { validate_md_state(params.mass.size(), state); });
+            field->pop_back();
+            field->front() = std::numeric_limits<Real>::infinity();
+            reject("nonfinite", [&] { validate_md_values(state); });
+            field->front() = 0;
+        }
         one_step_and_reversal();
         half_drift_rounding();
         const Real coarse = maximum_relative_error(600);

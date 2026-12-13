@@ -6,8 +6,8 @@
 | --- | --- | --- |
 | 3.1 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/state/system.h) | [data.cpp](../../../../tests/pimd/data.cpp) 检查连续布局、借用、切片、乘法溢出、质量与拓扑 |
 | 3.2 | [相空间](../../../../src/pimd/core/state/phase_space.h)和[力计算结果](../../../../src/pimd/core/state/force_frame.h)分开持有 | [data.cpp](../../../../tests/pimd/data.cpp) 检查原始梯度、失效顺序与成组提交 |
-| 3.3 | [单构型势能](../../../../src/pimd/model/potential.h)和[本地求值](../../../../src/pimd/core/evaluation/local.cpp) | [evaluation.cpp](../../../../tests/pimd/evaluation.cpp) 替换两个无继承关系的对象，检查可选输出、能力、别名与非有限值 |
-| 3.4 | [完整更新函数](../../../../src/pimd/solver/update.h)、[时间表](../../../../src/pimd/core/control/schedule.h)与[控制流程](../../../../src/pimd/core/control/trajectory.cpp) | [control.cpp](../../../../tests/pimd/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
+| 3.3 | [单构型势能](../../../../src/pimd/core/evaluation/potential.h)和[本地求值](../../../../src/pimd/core/evaluation/local.cpp) | [evaluation.cpp](../../../../tests/pimd/evaluation.cpp) 替换两个无继承关系的对象，检查可选输出、能力、别名与非有限值 |
+| 3.4 | [完整更新函数](../../../../src/pimd/core/control/update.h)、[时间表](../../../../src/pimd/core/control/schedule.h)与[控制流程](../../../../src/pimd/core/control/trajectory.cpp) | [control.cpp](../../../../tests/pimd/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
 | 3.5 | [原始输入解析](../../../../src/pimd/core/io/input.cpp)与[组件选择](../../../../src/pimd/core/control/setup.h) | [control.cpp](../../../../tests/pimd/control.cpp) 从 JSON 到绑定，验证单位、种子、组合和拒绝路径 |
 | 3.6 | [轨迹组求值服务](../../../../src/pimd/core/evaluation/group.cpp) | [六种布局](../../../../tests/pimd/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/group_evaluation.cpp) |
 | 3.7 | [随机流](../../../../src/pimd/core/math/random.h)、[输出进度](../../../../src/pimd/core/state/run_state.h)与[两种恢复入口](../../../../src/pimd/core/io/restart.h) | [restart.cpp](../../../../tests/pimd/restart.cpp) 比较连续与分段运行，验证初态导入和不完整状态的拒绝 |
@@ -16,11 +16,11 @@
 
 ## 输入与组装
 
-[两个输入接口](../../../../src/pimd/core/io/input.h)共用 JSON 解析和布局校验。每次调用只解析一次原始字节。两个接口都拒绝同一对象中的重复键、超出解析器数值范围的数字、新旧布局字段混用和非法计数。各类输入的处理结果见[运行契约](runtime.md#input-and-output)。
+布局探测和完整计算共用[输入工具](../../../../src/pimd/core/io/input.h)进行 JSON 解析和布局校验。每次调用只解析一次原始字节。两条路径都拒绝同一对象中的重复键、超出解析器数值范围的数字、新旧布局字段混用和非法计数。各类输入的处理结果见[运行契约](runtime.md#input-and-output)。
 
-仅检查布局时调用 `parse_layout`，允许旧的 `solver_parm` 和仅含布局字段的新输入。缺省的轨迹数和珠子数均取 1。准备完整计算时只需调用 `parse_run_input`，用返回值的 `layout()` 取得同一组计数。珠子数仍保存在求解器定义中，完整续算时必须核对。每条轨迹的进程数可以改变。
+仅检查布局时调用 `parse_layout`，允许旧的 `solver_parm` 和仅含布局字段的新输入。缺省的轨迹数和珠子数均取 1。准备完整计算时，[注册表](../../../../src/pimd/solver/registry.cpp)核对布局计数，再调用所选方法的工厂。珠子数仍保存在求解器定义中，完整续算时必须核对。每条轨迹的进程数可以改变。
 
-`parse_run_input` 只接受结构化输入，拒绝未知字段、缺失的必填项、类型错误和不支持的方法组合。各分区的约定如下。
+[MD 输入](../../../../src/pimd/solver/md/input.h)与[环聚合物声明式输入](../../../../src/pimd/solver/ring_polymer/input.h)只接受结构化输入，拒绝未知字段、缺失的必填项、类型错误和不支持的方法组合。各分区的约定如下。
 
 | 字段 | 约定 |
 | --- | --- |
@@ -29,7 +29,7 @@
 | `initialization` | 单个实空间构型的 `position`，可附 `momentum` 和 `cell`，均为按行展开的数组。完整续算禁止初始化。仅导入位置时可单独初始化动量。小分子也支持参考构型、零动量和热抽样 |
 | `solver` | `method=md` 要求 `nbead=1` 和 `representation=cartesian`。对于 `method=pimd`，可声明 `primitive`、`staging` 或 `normal_mode`。还需给出 `action`、`integrator` 和正的 `dt`。数值时间步按原子单位解释，字符串接受 `au` 或 `fs`。沿用 opendf `4844e5b` 的换算，1 fs 对应 41.34137333518211 原子时间单位 |
 | `control` | 选择 `type=time_evolution` 或 `md_mc`，给出正的 `ntraj` 与终止步 `nstep`。后者须为下一步留出整数范围。`md_mc` 需要正的 `block_length`，普通推进时该值为零 |
-| `estimators`、`output` | `control.initial_sample` 默认为假，`control.check_interval`、`control.sample_interval`、`output.checkpoint_interval` 默认为零，表示关闭。采样时需给出有序的估计量名称。`output.frame_interval` 默认等于采样间隔，可指定为零或采样间隔的正整数倍 |
+| `estimators`、`output` | `control.initial_sample` 默认为假，`control.check_interval`、`control.sample_interval`、`output.checkpoint_interval` 默认为零，表示关闭。采样时需给出有序的估计量名称。经典 MD 的 `output.frame_fields` 缺省或为空时关闭轨迹帧。选定字段后 `output.frame_interval` 默认等于采样间隔，可指定为采样间隔的正整数倍 |
 | `random`、`parallel` | `random.seed` 为无符号 64 位整数。混合并行用 `parallel.ranks_per_trajectory`，启动时结合实际进程数检查 |
 | `restart` | `mode` 选择 `resume` 或 `import`，`file` 标明来源。仅导入时可选择布尔字段 `momentum` 和 `cell`，默认均为假。解析器不打开文件 |
 
@@ -45,7 +45,7 @@
 
 形状由调用接口规定。构造时检查元素总数和乘法溢出，求值入口拒绝长度不符和非空区间的空指针。第 `i` 个珠子的坐标用 `position.subspan(i * D, D)` 借用。下标和切片范围由调用者保证，越界不保证抛出异常。默认调试构建下违反 span 的边界条件可能终止程序，发布构建下不得依赖这些检查。
 
-`ParticleState` 只含长度为 $D$ 的坐标与动量。`RingPolymerState` 的 `q`、`p` 形状为 `[B,D]`，表示由具体方法固定。方法自行组合晶胞、力计算结果和专用状态。临时数组由独立工作区持有。工作区的类型随方法确定。
+`ParticleState` 只含长度为 $D$ 的坐标与动量。[`RingPolymerState`](../../../../src/pimd/solver/ring_polymer/state.h) 的 `q`、`p` 形状为 `[B,D]`，表示由具体方法固定。方法自行组合晶胞、力计算结果和专用状态。临时数组由独立工作区持有。工作区的类型随方法确定。
 
 [求值请求](../../../../src/pimd/core/evaluation/local.h)对全部珠子指定同一组输出和同一可选晶胞。每次单构型调用只看到一个珠子。能量必须写入，空的可选视图表示未请求。输出须覆盖写入，彼此及与输入之间均不得重叠。失败时整次结果作废。
 
@@ -57,7 +57,7 @@
 | `virial` | `[B,d,d]` | 仿射应变导数，hartree。是否支持由模型单独声明 |
 | `cell_derivative` | `[B,d,d]` | 固定笛卡尔位置时对晶胞的显式导数，hartree/bohr。要求给出晶胞 |
 
-`bind_potential` 持有传入的普通模型对象，复制绑定时共享该对象。每个进程单独构造本地实例。模型不保留调用者的视图。`LocalEvaluator` 在构造时校验模型能力，并保存本地分片各字段的总长度和每个珠子的元素数。单进程求值入口或多进程组的组根在每次请求开始前检查缓冲区长度、存储、重叠情况和输入的有限性。检查失败时不调用模型，也不改写输出。多进程组将已检查的输入分发到按固定布局分配的独立缓冲区，各进程直接使用本地切片，在返回或收集前检查本地结果的有限性。特定模型的动态几何限制由其求值函数检查。
+`bind_potential` 持有传入的普通模型对象，复制绑定时共享该对象。每个进程单独构造本地实例。模型不保留调用者的视图。`LocalEvaluator` 在构造时校验模型能力，并保存本地分片各字段的总长度和每个珠子的元素数。单次求值入口在接收新数组时检查长度、存储及重叠情况。经典 MD 通过 `EvaluateBeads::bind` 一次检查并借用整条轨迹的固定缓冲区，更换存储后必须重新绑定。两种入口在每次求值前都检查当前输入的有限性。检查失败时不调用模型，也不改写输出。多进程组将已检查的输入分发到按固定布局分配的独立缓冲区，各进程直接使用本地切片，在返回或收集前检查本地结果的有限性。特定模型的动态几何限制由其求值函数检查。
 
 `ForceFrame` 依次通过 `update_position`、`evaluate`、`update_sampling`、`update_integration` 填写实空间位置、原始物理结果、修正后的实空间梯度和传播梯度。后两者分别保存，均为 `[B,D]`。刷新前先使依赖结果失效，异常后读取未完成的阶段会报错。改变 `q` 前由更新函数调用 `invalidate`，只改晶胞时调用 `invalidate_evaluation`。这要求方法显式管理刷新点，数组写入不会自动触发求值。
 

@@ -4,9 +4,9 @@
 #include <type_traits>
 
 #include "check.h"
-#include "core/state/force_frame.h"
+#include "solver/ring_polymer/state.h"
 #include "core/state/system.h"
-#include "solver/update.h"
+#include "core/control/update.h"
 
 namespace {
 using namespace psiqmd::pimd;

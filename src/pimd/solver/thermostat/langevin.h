@@ -22,6 +22,7 @@ void sample_momenta(ConstView mass, Real temperature, View momentum, RandomEngin
 class Langevin {
    public:
     Langevin(ConstView mass, Real dt, LangevinInput bath);
+    // The caller binds momentum [D] to the same mass layout before the first step.
     void apply(View momentum, RandomEngine& rng) const;
 
    private:

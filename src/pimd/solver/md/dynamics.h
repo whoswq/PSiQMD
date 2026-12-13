@@ -1,9 +1,9 @@
 // One classical Cartesian trajectory in atomic units. The owner discards failed updates.
 #pragma once
 
+#include "core/control/update.h"
 #include "core/state/force_frame.h"
 #include "solver/thermostat/langevin.h"
-#include "solver/update.h"
 
 namespace psiqmd::pimd {
 
@@ -28,6 +28,12 @@ struct MdParameters {
 
 using MdAdvance = Advance<MdParameters, MdState, MdWorkspace>;
 
+// Check storage once after initialization or replacement. During propagation only values change.
+void validate_md_state(std::size_t ndof, const MdState& state);
+void validate_md_values(const MdState& state);
+
+// Kernels require validated state matching params, no bath for Verlet and a bath for BAOAB.
+// The refresh overwrites U and g in place and must not replace or resize any array.
 // Each update refreshes U and its gradient once after the second half drift.
 void velocity_verlet(const MdParameters& params, MdState& state, MdWorkspace& work, const MdRefresh& refresh,
                      RandomEngine& rng, StepInfo info);
@@ -36,6 +42,5 @@ void baoab(const MdParameters& params, MdState& state, MdWorkspace& work, const 
 
 // Sum p_i^2/(2m_i) over all unconstrained coordinates.
 Real kinetic_energy(const MdParameters& params, const MdState& state);
-void validate_md_state(std::size_t ndof, const MdState& state);
 
 }  // namespace psiqmd::pimd

@@ -5,13 +5,6 @@
 namespace psiqmd::pimd {
 namespace {
 
-void check_dimensions(std::size_t n, const MdState& state) {
-    if (state.particles.position.size() != n || state.particles.momentum.size() != n ||
-        state.force.gradient.size() != n || state.force.energy.size() != 1) {
-        throw std::invalid_argument("incorrect MD state dimensions");
-    }
-}
-
 void kick(MdState& state, Real half_dt) {
     auto& p = state.particles.momentum;
     for (std::size_t i = 0; i < p.size(); ++i) { p[i] -= state.force.gradient[i] * half_dt; }
@@ -27,16 +20,11 @@ void drift(const MdParameters& params, ParticleState& particles) {
 template <bool thermostatted>
 void step(const MdParameters& params, MdState& state, MdWorkspace& work, const MdRefresh& refresh, RandomEngine& rng,
           StepInfo info) {
-    if (params.bath.has_value() != thermostatted) {
-        throw std::invalid_argument("thermostat and MD integrator disagree");
-    }
-    check_dimensions(params.mass.size(), state);
     kick(state, params.half_dt);
     drift(params, state.particles);
     if constexpr (thermostatted) { params.bath->apply(state.particles.momentum, rng); }
     drift(params, state.particles);
     refresh(state, work, info);
-    check_dimensions(params.mass.size(), state);
     kick(state, params.half_dt);
 }
 
@@ -65,15 +53,21 @@ void baoab(const MdParameters& params, MdState& state, MdWorkspace& work, const 
 }
 
 Real kinetic_energy(const MdParameters& params, const MdState& state) {
-    check_dimensions(params.mass.size(), state);
     Real        value = 0;
     const auto& p     = state.particles.momentum;
     for (std::size_t i = 0; i < p.size(); ++i) { value += .5 * p[i] * p[i] / params.mass[i]; }
     return value;
 }
 
-void validate_md_state(std::size_t ndof, const MdState& state) {
-    check_dimensions(ndof, state);
+void validate_md_state(std::size_t n, const MdState& state) {
+    if (state.particles.position.size() != n || state.particles.momentum.size() != n ||
+        state.force.gradient.size() != n || state.force.energy.size() != 1) {
+        throw std::invalid_argument("incorrect MD state dimensions");
+    }
+    validate_md_values(state);
+}
+
+void validate_md_values(const MdState& state) {
     for (const auto* field :
          {&state.particles.position, &state.particles.momentum, &state.force.gradient, &state.force.energy}) {
         for (Real value : *field) {

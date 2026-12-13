@@ -26,7 +26,21 @@ Use positive values for step size, temperature and friction. Bare numbers mean a
 
 Set `control.ntraj` and `control.nstep` explicitly. Set `control.initial_sample` to true to sample at step zero. Choose a positive `control.sample_interval` for periodic energy measurements and list each requested estimator once. Available names are `potential_energy`, `kinetic_energy` and `total_energy`.
 
-The frame interval defaults to the sample interval. Use a positive multiple of the sample interval for less frequent frames or zero to disable frames. A positive `output.checkpoint_interval` saves on multiples of that interval independently of sampling. The default is zero. There is no extra save at the terminal step.
+By default the trajectory file contains the energy samples and their step and time columns. Omit `output.frame_fields` or use `[]` to disable all frames, even if `frame_interval` is present.
+
+Choose any subset of `position`, `momentum` and `gradient`. For example, to save positions and positive gradients every 100 steps while writing a full checkpoint every 1000 steps, use this entry.
+
+```json
+"output": {
+  "frame_fields": ["position", "gradient"],
+  "frame_interval": 100,
+  "checkpoint_interval": 1000
+}
+```
+
+All selected fields share one interval. It defaults to `control.sample_interval` and must be a positive multiple of that positive interval. Duplicate names, unknown fields and non-string entries fail during setup. The [water input](examples/water-md.json) explicitly enables all three fields.
+
+A positive `output.checkpoint_interval` saves the complete state on multiples of that interval, independently of sample and frame selection. The default is zero. There is no extra save at the terminal step.
 
 ## Resume or import
 
@@ -36,7 +50,7 @@ To extend the first run to 2 ps, save a copy of the input as `resume.json`, set 
 "restart": {"mode": "resume", "file": "water"}
 ```
 
-Run `./build/psipimd -p resume.json -d water-continued`. Keep the source checkpoint and its matching trajectory file together. For each global ID the reader verifies the checkpoint and copies the valid history through that step. It restores the random stream and endpoint gradient. Only the terminal step, checkpoint interval and MPI layout may change. Use a compatible executable and numerical environment for exact replay.
+Run `./build/psipimd -p resume.json -d water-continued`. Keep the source checkpoint and its matching trajectory file together. For each global ID the reader verifies the checkpoint and copies the valid history through that step. It restores the random stream and endpoint gradient. Keep the same estimators in the same order, the same frame field set and the same effective recording intervals. Only the terminal step, checkpoint interval and MPI layout may change. Use a compatible executable and numerical environment for exact replay.
 
 To start a new segment with the same molecule, replace `initialization` in a fresh copy of the original input with the following entry and select a new seed.
 
@@ -46,4 +60,4 @@ To start a new segment with the same molecule, replace `initialization` in a fre
 
 Import starts at step zero and evaluates the potential again. To draw new momenta instead, omit `restart.momentum` and supply an `initialization` object with only `momentum` and any required `temperature`. Without either selection the new momentum is zero.
 
-A directory selects the checkpoint for each global ID. Import falls back to the matching trajectory file when the checkpoint is absent. Give an explicit trajectory file to select its last valid frame even if a checkpoint exists. For a single trajectory, resume also accepts the checkpoint path. These [recovery modes](../doc_design/md-files.md#recovery) require PSiQMD files. Legacy opendf HDF5 files are unsupported.
+A directory selects the checkpoint for each global ID. Import falls back to the matching trajectory file when the checkpoint is absent. Give an explicit trajectory file to select its last valid frame even if a checkpoint exists. For a single trajectory, resume also accepts the checkpoint path. A trajectory must contain a valid `position` frame and, if requested, `momentum`. A full checkpoint works even when frames were disabled. Both [recovery modes](../doc_design/md-files.md#recovery) require version 2. Earlier PSiQMD and opendf files are unsupported.
