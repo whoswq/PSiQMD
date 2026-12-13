@@ -4,7 +4,9 @@
 
 #include "check.h"
 #include "core/control/setup.h"
-#include "core/data/force_frame.h"
+#include "core/control/trajectory.h"
+#include "core/io/input.h"
+#include "core/state/force_frame.h"
 #include "solver/update.h"
 
 namespace {
@@ -29,9 +31,50 @@ std::string replace(const std::string& from, const std::string& to) {
     return copy.replace(copy.find(from), from.size(), to);
 }
 
+void reject_both(const std::string& text, const char* diagnostic) {
+    reject(diagnostic, [&] { parse_layout(text); });
+    reject(diagnostic, [&] { parse_run_input(text); });
+}
+
+void layouts() {
+    const auto defaults = parse_layout("{}");
+    check(defaults.ntraj == 1 && defaults.nbead == 1 && !defaults.ranks_per_trajectory, "startup defaults");
+    reject("control.ntraj", [] { parse_run_input("{}"); });
+
+    const std::string legacy = R"({"solver":"md","solver_parm":{"ntraj":4,"nbead":7,"ranks_per_trajectory":2}})";
+    const std::string counts = R"({"control":{"ntraj":4},"solver":{"nbead":7},"parallel":{"ranks_per_trajectory":2}})";
+    for (const auto& text : {legacy, counts}) {
+        const auto layout = parse_layout(text);
+        check(layout.ntraj == 4 && layout.nbead == 7 && layout.ranks_per_trajectory == 2, "startup counts");
+    }
+    reject("solver_parm", [&] { parse_run_input(legacy); });
+    reject("system", [&] { parse_run_input(counts); });
+
+    const auto no_beads = replace(R"("nbead":2,)", "");
+    const auto no_traj  = replace(R"("ntraj":3,)", "");
+    check(parse_layout(no_beads).nbead == 1 && parse_layout(no_traj).ntraj == 1, "partial startup defaults");
+    reject("solver.nbead", [&] { parse_run_input(no_beads); });
+    reject("control.ntraj", [&] { parse_run_input(no_traj); });
+
+    reject_both(replace("{", R"({"solver_parm":{},)"), "cannot combine");
+    reject_both(replace(R"("nbead":2)", R"("nbead":2e0)"), "solver.nbead");
+    reject_both(replace(R"("ntraj":3)", R"("ntraj":false)"), "control.ntraj");
+    reject_both(replace(R"("ranks_per_trajectory":2)", R"("ranks_per_trajectory":0)"), "parallel.ranks_per_trajectory");
+    reject_both(replace(R"("ntraj":3)", R"("ntraj":18446744073709551616)"), "control.ntraj");
+    reject_both(replace(R"("seed":)", R"("seed":1,"seed":)"), "duplicate input key seed");
+    reject_both(replace(R"("ntraj":3)", R"("ntraj":3,"ntr\u0061j":3)"), "duplicate input key ntraj");
+    reject_both(replace("2.25e-3", "1e400"), "number overflow");
+    reject_both(input + '\0' + "{}", "NUL");
+}
+
 void parse() {
-    const auto  parsed = parse_run_input(input);
-    const auto& def    = parsed.definition;
+    const auto  parsed  = parse_run_input(input);
+    const auto& def     = parsed.definition;
+    const auto  startup = parse_layout(input);
+    const auto  run     = parsed.layout();
+    check(startup.ntraj == run.ntraj && startup.nbead == run.nbead &&
+              startup.ranks_per_trajectory == run.ranks_per_trajectory,
+          "startup and typed layouts disagree");
     check(def.system.physical_mass == Array{12} && def.model.parameters.at("offset") == 0.00225 &&
               parsed.initial->position[0] == .02 && parsed.initial->momentum[0] == 0 &&
               def.seed == std::numeric_limits<std::uint64_t>::max(),
@@ -45,10 +88,7 @@ void parse() {
     const auto fresh = parse_run_input(replace(initial, R"("restart":{"mode":"import","file":"saved","cell":true})"));
     check(fresh.restart.mode == Start::import && fresh.restart.cell && !fresh.restart.momentum, "import options");
 
-    reject("nbead", [] { parse_run_input(replace("\"nbead\":2", "\"nbead\":2e0")); });
-    reject("ntraj", [] { parse_run_input(replace("\"ntraj\":3", "\"ntraj\":false")); });
     reject("seed", [] { parse_run_input(replace("18446744073709551615", "18446744073709551616")); });
-    reject("duplicate input key seed", [] { parse_run_input(replace("\"seed\":", "\"seed\":1,\"seed\":")); });
     reject("dt", [] { parse_run_input(replace("1 fs", "1 day")); });
     reject("physical_mass", [] { parse_run_input(replace("1.2e+1", "-2")); });
     reject("representation", [] { parse_run_input(replace("\"pimd\"", "\"md\"")); });
@@ -200,6 +240,7 @@ void failures() {
 
 int main() {
     try {
+        layouts();
         parse();
         components(parse_run_input(input), "PRSARARCSXKARARCSXKARF");
         components(parse_run_input(replace("first", "second")), "PRSBRBRCSXKBRBRCSXKBRF");

@@ -4,6 +4,24 @@
 
 [第三阶段批准方案原文](../doc_proposals/solvers/stage-3-approved-zh.md)保留了当时的设计取舍、候选接口和验收条件。本文说明今后扩展 PIMD 时如何沿用这些原则。[接口与验证范围](contracts-zh.md)给出当前实现和测试依据。下文涉及的具体物理方法用于说明设计，尚未迁入程序。
 
+## 核心目录与依赖
+
+`src/pimd/` 下的 `cpprun/` 负责启动，`model/` 和 `solver/` 分别实现具体模型和算法。`core/` 的七个子目录提供各方法共用的类型、计算工具和运行接口。
+
+| 目录 | 职责与依赖 |
+| --- | --- |
+| `types/` | [标量](../../../../src/pimd/core/types/scalar.h)、[数组与视图](../../../../src/pimd/core/types/array.h)。公共枚举及其通用映射也归这里。基础类型独立于其他 PIMD 模块、JSON、MPI 和文件系统 |
+| `math/` | [随机引擎的构造](../../../../src/pimd/core/math/random.h)和通用数值算法。可使用基础类型，不读取模拟状态或运行参数 |
+| `state/` | [体系与初始构型](../../../../src/pimd/core/state/system.h)、[相空间](../../../../src/pimd/core/state/phase_space.h)、[力计算结果](../../../../src/pimd/core/state/force_frame.h)和[运行进度](../../../../src/pimd/core/state/run_state.h)各自持有数据。每条轨迹的随机引擎由 `RunState` 持有 |
+| `io/` | [解析输入和换算单位](../../../../src/pimd/core/io/input.cpp)、[读写原始字节](../../../../src/pimd/core/io/snapshot.cpp)、[构造和恢复检查点](../../../../src/pimd/core/io/restart.h)。写出时只接收已算好的结果 |
+| `control/` | [选择组件](../../../../src/pimd/core/control/setup.h)，按[时间表](../../../../src/pimd/core/control/schedule.h)调度完整更新、采样和检查点。输入只需引用 `Schedule` 和 `Flow` 的定义 |
+| `evaluation/` | [检查模型能力并执行本地求值](../../../../src/pimd/core/evaluation/local.cpp)，[分发珠子并收集结果](../../../../src/pimd/core/evaluation/group.cpp) |
+| `parallel/` | [管理 MPI 会话和通信域](../../../../src/pimd/core/parallel/runtime.cpp)，划分轨迹组、批次和珠子区间 |
+
+迁入新方法时，通用线性代数和傅里叶变换可放入 `math/`。简正模和 Staging 变换取决于路径表示，归 `solver/`。热浴、压浴、MT-PIMD 质量张量及其分解工作区由使用它们的方法管理。力场专用的几何计算和邻居表归 `model/`。相应功能迁入时再创建文件。
+
+新增输入字段时，在[统一输入模块](../../../../src/pimd/core/io/input.h)中扩展参数结构和对应的读取函数。各函数共用同一次解析得到的 JSON 对象。字符串解析和单位换算在准备阶段完成，力场或算法专用选项由对应方法定义。独立格式的拓扑或力场参数文件可以有自己的读取器。
+
 ## 从一个构型到一次观测
 
 设想同一个势能面分别用于经典 MD 和 PIMD。给定相同的实空间构型、晶胞和势能参数，两次求值应有相同的物理含义。它们的差别在于需要求值的构型有多少个、怎样由传播坐标得到这些构型、怎样使用返回的梯度，以及何时测量物理量。沿这条计算路径可以确定模块边界。

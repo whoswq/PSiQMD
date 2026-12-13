@@ -8,8 +8,9 @@ Follow the [startup guide](doc_guide/startup.md) to build and install `psipimd`,
 
 ## Implementation
 
-- The [design principles (Chinese)](doc_design/architecture-zh.md) explain where to put new physics, which state each method owns and how to keep scheduling independent of the update rule.
+- The [design principles (Chinese)](doc_design/architecture-zh.md) describe the seven core directories, where to put new physics, which state each method owns and how to keep scheduling independent of the update rule.
 - The [stage 3 contracts and tests (Chinese)](doc_design/contracts-zh.md) map stages 3.1 through 3.7 to code, acceptance tests and remaining limits. The library uses test doubles to exercise execution and in-memory restart.
+- The [input interfaces](../../../src/pimd/core/io/input.h) share JSON parsing and layout checks. Use `parse_layout` for startup and `parse_run_input` for full parameters. The [input and output contract](doc_design/runtime.md#input-and-output) explains which inputs each accepts.
 - The [runtime contract](doc_design/runtime.md) covers executable startup, MPI ownership, trajectory groups, bead evaluation and the [test command](doc_design/runtime.md#failure-handling-and-checks).
 
 See the [project map](../../../PSiQMD.md) for source and test entry points and the [shared standards](../../shared/README.md) for scientific checks.
@@ -20,7 +21,7 @@ The [single-configuration binding](../../../src/pimd/model/potential.h) supplies
 
 ### Solvers
 
-A [complete update](../../../src/pimd/solver/update.h) controls its internal stages and evaluation points. The [trajectory controller](../../../src/pimd/core/control/trajectory.h) schedules checks, sampling, exchange and checkpoints. New methods need their own validation of update order, carried state and the physical and spring contributions.
+A [complete update](../../../src/pimd/solver/update.h) controls its internal stages and evaluation points. The [schedule](../../../src/pimd/core/control/schedule.h) defines the time grid. The [trajectory controller](../../../src/pimd/core/control/trajectory.h) schedules checks, sampling, exchange and checkpoints. New methods need their own validation of update order, carried state and the physical and spring contributions.
 
 ## Theory
 

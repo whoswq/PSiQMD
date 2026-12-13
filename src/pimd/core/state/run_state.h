@@ -3,11 +3,10 @@
 
 #include <optional>
 
-#include "core/random/engine.h"
+#include "core/math/random.h"
+#include "core/types/scalar.h"
 
 namespace psiqmd::pimd {
-
-using Step = std::uint64_t;
 
 struct StepInfo {
     std::uint64_t trajectory_id;

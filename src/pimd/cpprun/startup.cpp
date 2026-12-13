@@ -5,11 +5,10 @@
 #include <array>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 
-#include "core/input/layout.h"
+#include "core/io/input.h"
+#include "core/io/snapshot.h"
 #include "version.h"
 
 namespace psiqmd::pimd {
@@ -37,10 +36,8 @@ int ranks_per_trajectory(std::optional<int> ranks, const std::string& mode, int 
 }
 
 RunConfig read_input(const Options& options, int world_size, std::string& snapshot, std::string& mode) {
-    std::ifstream input(options.input, std::ios::binary);
-    if (!input) { throw std::runtime_error("cannot open " + options.input); }
     try {
-        snapshot.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        snapshot          = read_snapshot(options.input);
         mode              = options.mode.value_or(world_size == 1 ? "no_para" : "calc_para");
         const auto counts = parse_layout(snapshot);
         const int  ranks  = ranks_per_trajectory(counts.ranks_per_trajectory, mode, world_size);
@@ -74,22 +71,6 @@ bool prepare_layout(const MpiSession& session, const RunConfig& config, const Tr
         MPI_Gather(local.data(), local.size(), MPI_INT, layouts.data(), local.size(), MPI_INT, 0, MPI_COMM_WORLD);
     }
     return ready;
-}
-
-void write_snapshot(const Options& options, const std::string& snapshot) {
-    const fs::path directory(options.directory);
-    if (!fs::create_directories(directory) && !options.overwrite) {
-        throw std::runtime_error("directory " + options.directory + " already exists, use -w to reuse it");
-    }
-    const auto path   = directory / "input.json";
-    const auto status = fs::symlink_status(path);
-    if (fs::exists(status) && !fs::is_regular_file(status)) {
-        throw std::runtime_error("expected a regular file at " + path.string());
-    }
-    std::ofstream output(path, std::ios::binary);
-    output << snapshot;
-    output.close();
-    if (!output) { throw std::runtime_error("cannot write " + path.string()); }
 }
 
 // Own glog on WORLD rank zero until the final output status has been broadcast.
@@ -165,7 +146,10 @@ bool initialize(const MpiSession& session, const Options& options, std::chrono::
     const TrajectoryGroups  groups(session, config.ranks_per_trajectory, config.ntraj);
     std::vector<RankLayout> layouts;  // [WORLD size] on the verbose root, empty otherwise
     if (!prepare_layout(session, config, groups, layouts)) { return false; }
-    if (!on_root(MPI_COMM_WORLD, "snapshot", [&] { write_snapshot(options, snapshot); })) { return false; }
+    if (!on_root(MPI_COMM_WORLD, "snapshot",
+                 [&] { write_snapshot(options.directory, options.overwrite, snapshot); })) {
+        return false;
+    }
 
     std::optional<StartupLog> log;
     const bool                ready = on_root(MPI_COMM_WORLD, "log initialization", [&] {

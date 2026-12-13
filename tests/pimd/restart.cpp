@@ -5,7 +5,7 @@
 #include <random>
 
 #include "check.h"
-#include "core/data/state.h"
+#include "core/state/phase_space.h"
 
 namespace {
 using namespace psiqmd::pimd;

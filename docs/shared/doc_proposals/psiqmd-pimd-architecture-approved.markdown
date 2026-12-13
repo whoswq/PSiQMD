@@ -15,7 +15,7 @@ PSiQMD 在同一仓库中维护多个独立模块。每个模块在 `src/` 下�
 
 ### 代码依赖
 
-**两个模块各自实现运行逻辑，共用第三方依赖和仓库版本信息。** 例如，NAD 和 PIMD 都可以使用 configor、gflags 和 glog，各自实现参数校验、命令行注册和日志配置。
+**两个模块各自实现运行逻辑，共用第三方依赖和仓库版本信息。** 两个模块都使用 gflags 和 glog，分别注册命令行选项并配置日志。NAD 沿用原有输入实现，PIMD 使用 nlohmann JSON。
 
 ```mermaid
 flowchart LR
@@ -50,17 +50,16 @@ PSiQMD/
 │       ├── solver/update.h
 │       ├── model/potential.h
 │       ├── core/
-│       │   ├── types/       连续数组和视图
-│       │   ├── system/      体系与初始构型
-│       │   ├── data/        传播状态、求值结果和运行进度
-│       │   ├── input/       启动布局计数与结构化输入
-│       │   ├── control/     组件选择和单条轨迹的控制流程
-│       │   ├── random/      按全局轨迹编号初始化随机流
-│       │   ├── io/          内存检查点、完整续算和初态导入
+│       │   ├── types/       标量、连续数组和视图
+│       │   ├── math/        通用数学工具与随机引擎
+│       │   ├── state/       体系、初始构型、传播状态、力计算结果和运行进度
+│       │   ├── io/          输入解析、原始快照、内存检查点、续算和初态导入
+│       │   ├── control/     组件选择、时间表和单条轨迹的控制流程
 │       │   ├── parallel/    MPI 会话、轨迹分组、批次与珠子分片
 │       │   └── evaluation/  本地求值与组内求值调度
 │       └── cpprun/
 │           ├── psipimd.cpp
+│           ├── startup.h
 │           └── startup.cpp
 ├── tests/
 │   ├── CMakeLists.txt
@@ -89,7 +88,7 @@ PSiQMD/
 
 | 目录 | 当前内容 |
 | --- | --- |
-| [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 解析命令行、创建 MPI 会话、读取输入并确定并行模式。写完快照和日志后退出 |
+| [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 解析命令行、创建 MPI 会话、确定并行模式，调用输入和快照接口，写完日志后退出 |
 | [core/](../../../src/pimd/core/) | 提供布局校验、并行运行、体系、状态、输入、求值、轨迹控制、随机流和内存恢复接口 |
 | [model/](../../../src/pimd/model/potential.h) | 绑定单构型势能与导数函数，尚无具体力场 |
 | [solver/](../../../src/pimd/solver/update.h) | 定义完整更新、求值刷新和试探态提交接口，尚无具体演化方法 |
@@ -114,13 +113,13 @@ PIMD 的 `solver/` 和 `model/` 用单数。NAD 沿用原来的 `solvers/` 和 `
 
 ### PIMD 的构建目标
 
-[PIMD 构建文件](../../../src/pimd/CMakeLists.txt)定义一个可执行程序和三个静态库。单独构建 `psipimd` 不会编译或链接 `pimd_core` 和 `pimd_evaluation`。`pimd` 安装组件只安装 `bin/psipimd`。
+[PIMD 构建文件](../../../src/pimd/CMakeLists.txt)定义一个可执行程序和三个静态库。单独构建 `psipimd` 时会构建并链接 `pimd_core` 和 `pimd_parallel`，无需构建 `pimd_evaluation` 或 NAD。`pimd` 安装组件包含 `bin/psipimd` 和 nlohmann JSON 的[许可文本](../../../thirdpart/nlohmann_json/LICENSE.MIT)。
 
 | 目标 | 职责 | 主要依赖 |
 | --- | --- | --- |
-| `psipimd` | 通过 `core/input/layout.cpp` 读取布局计数，调用 `cpprun/startup.cpp` 完成启动 | `pimd_parallel`、configor 头文件、gflags、glog 和仓库版本信息 |
+| `psipimd` | 由 `cpprun/startup.cpp` 调用布局解析和快照接口，完成启动 | `pimd_core`、`pimd_parallel`、gflags、glog 和仓库版本信息 |
 | `pimd_parallel` | `core/parallel/runtime.cpp` 管理 MPI 会话、通信域和珠子分片 | MPI |
-| `pimd_core` | 解析原始输入，构造体系，执行本地求值和单条轨迹控制 | 不依赖 MPI。结构化输入解析器使用 toml11 子模块中随附的 nlohmann JSON 头文件 |
+| `pimd_core` | 解析布局或完整参数，读写快照，构造体系，执行本地求值和单条轨迹控制 | 不依赖 MPI。输入模块私有依赖为[仓库内的 nlohmann JSON 3.11.3](../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp) |
 | `pimd_evaluation` | `core/evaluation/group.cpp` 按批调度轨迹，协调组根与工作进程 | `pimd_core`、`pimd_parallel` |
 
 ## 四、测试与脚本

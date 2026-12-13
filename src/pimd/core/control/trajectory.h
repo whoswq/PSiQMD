@@ -4,23 +4,10 @@
 #include <functional>
 #include <utility>
 
-#include "core/data/run_state.h"
+#include "core/control/schedule.h"
+#include "core/state/run_state.h"
 
 namespace psiqmd::pimd {
-
-enum class Flow { time_evolution, md_mc };
-
-// Zero disables an interval. An exchange follows each complete block in md_mc.
-struct Schedule {
-    Flow flow                = Flow::time_evolution;
-    Step nstep               = 0;
-    Step check_interval      = 0;
-    Step sample_interval     = 0;
-    Step checkpoint_interval = 0;
-    Step block_length        = 0;
-    bool initial_sample      = false;
-    void validate() const;
-};
 
 // Bind the method's typed parameters, state and scratch on the leader for this invocation.
 // Record computes a sample and passes it to a writer. Return only after successful publication.

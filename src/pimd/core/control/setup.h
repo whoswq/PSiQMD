@@ -3,7 +3,7 @@
 #pragma once
 
 #include "core/evaluation/local.h"
-#include "core/input/run_input.h"
+#include "core/io/input.h"
 
 namespace psiqmd::pimd {
 

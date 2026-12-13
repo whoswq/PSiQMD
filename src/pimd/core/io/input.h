@@ -1,12 +1,23 @@
-// Typed preparation from the original JSON bytes. No model construction or file access.
+// Startup counts and typed run parameters from the original JSON bytes. No file access.
 #pragma once
 
 #include <map>
+#include <optional>
 
-#include "core/control/trajectory.h"
-#include "core/system/system.h"
+#include "core/control/schedule.h"
+#include "core/state/system.h"
 
 namespace psiqmd::pimd {
+
+// Missing trajectory and bead counts default to one. Only hybrid mode supplies a rank count.
+struct LayoutCounts {
+    int                ntraj;
+    int                nbead;
+    std::optional<int> ranks_per_trajectory;
+};
+
+// Extract only the layout from the original JSON bytes, leaving the snapshot intact.
+LayoutCounts parse_layout(const std::string& snapshot);
 
 enum class Representation { cartesian, primitive, staging, normal_mode };
 
@@ -52,6 +63,9 @@ struct RunInput {
     RestartInput                        restart;
     int                                 ntraj;
     std::optional<int>                  ranks_per_trajectory;  // hybrid only, resolved against WORLD at startup
+
+    // Reuse the parsed counts for grouping without parsing the snapshot again.
+    LayoutCounts layout() const { return {ntraj, definition.solver.nbead, ranks_per_trajectory}; }
 };
 
 // Syntax and method-independent invariants only. Named components must be bound before execution.

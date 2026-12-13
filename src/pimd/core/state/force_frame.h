@@ -1,7 +1,7 @@
 // Force data at a specified propagation stage. Reading never triggers an evaluation.
 #pragma once
 
-#include "core/data/state.h"
+#include "core/state/phase_space.h"
 
 namespace psiqmd::pimd {
 

@@ -6,11 +6,11 @@
 #include <stdexcept>
 #include <vector>
 
+#include "core/types/scalar.h"
 #include "core/types/tcb/span.hpp"
 
 namespace psiqmd::pimd {
 
-using Real  = double;
 using Array = std::vector<Real>;
 
 // Borrow only live storage. Reacquire after resize, replacement or restore.

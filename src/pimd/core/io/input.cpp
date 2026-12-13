@@ -1,4 +1,4 @@
-#include "core/input/run_input.h"
+#include "core/io/input.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,9 +15,11 @@ namespace {
 using Json = nlohmann::json;
 
 Json read_json(const std::string& snapshot) {
+    // A raw NUL can otherwise end the parser before the end of the file.
+    if (snapshot.find('\0') != std::string::npos) { throw std::invalid_argument("unexpected NUL byte in JSON"); }
     // Reject an ambiguous seed or method before the DOM can overwrite an earlier key.
     std::vector<std::set<std::string>> keys;
-    return Json::parse(snapshot, [&](int, Json::parse_event_t event, const Json& value) {
+    auto root = Json::parse(snapshot, [&](int, Json::parse_event_t event, const Json& value) {
         if (event == Json::parse_event_t::object_start) {
             keys.emplace_back();
         } else if (event == Json::parse_event_t::object_end) {
@@ -28,6 +30,8 @@ Json read_json(const std::string& snapshot) {
         }
         return true;
     });
+    if (!root.is_object()) { throw std::invalid_argument("expected a JSON object"); }
+    return root;
 }
 
 void fields(const Json& object, const char* section, std::initializer_list<std::string_view> supported) {
@@ -46,17 +50,50 @@ std::string name(const Json& value, const char* key) {
     return value.get<std::string>();
 }
 
-std::uint64_t integer(const Json& value, const char* key) {
-    if (!value.is_number_unsigned()) { throw std::invalid_argument(std::string(key) + " must be an unsigned integer"); }
+std::uint64_t integer(const Json& value, const std::string& key) {
+    if (!value.is_number_unsigned()) { throw std::invalid_argument(key + " must be an unsigned integer"); }
     return value.get<std::uint64_t>();
 }
 
-int count(const Json& value, const char* key) {
+int count(const Json& value, const std::string& key) {
     const auto result = integer(value, key);
     if (!result || result > std::numeric_limits<int>::max()) {
-        throw std::invalid_argument(std::string(key) + " must be positive and fit MPI int");
+        throw std::invalid_argument(key + " must be positive and fit MPI int");
     }
     return static_cast<int>(result);
+}
+
+// Legacy inputs can name a solver with a string. Only an actual structured
+// count conflicts with solver_parm, even if both spellings give the same value.
+std::optional<int> layout_count(const Json& root, const char* section, const char* key) {
+    const bool structured = root.contains(section) && root.at(section).contains(key);
+    if (root.contains("solver_parm")) {
+        if (structured) {
+            throw std::invalid_argument(std::string("cannot combine solver_parm with ") + section + "." + key);
+        }
+        section = "solver_parm";
+        if (!root.at(section).contains(key)) { return std::nullopt; }
+    } else if (!structured) {
+        return std::nullopt;
+    }
+    return count(root.at(section).at(key), std::string(section) + "." + key);
+}
+
+enum class InputMode { startup, run };
+
+LayoutCounts read_layout(const Json& root, InputMode mode) {
+    if (root.contains("solver_parm") && !root.at("solver_parm").is_object()) {
+        throw std::invalid_argument("solver_parm must be a JSON object");
+    }
+    const auto trajectories = layout_count(root, "control", "ntraj");
+    const auto beads        = layout_count(root, "solver", "nbead");
+    const auto ranks        = layout_count(root, "parallel", "ranks_per_trajectory");
+    if (mode == InputMode::run) {
+        if (root.contains("solver_parm")) { throw std::invalid_argument("run input cannot use solver_parm"); }
+        if (!trajectories) { throw std::invalid_argument("run input requires control.ntraj"); }
+        if (!beads) { throw std::invalid_argument("run input requires solver.nbead"); }
+    }
+    return {trajectories.value_or(1), beads.value_or(1), ranks};
 }
 
 Step interval(const Json& object, const char* key) { return object.contains(key) ? integer(object.at(key), key) : 0; }
@@ -133,10 +170,9 @@ Real time_step(const Json& value) {
     return dt;
 }
 
-SolverInput read_solver(const Json& section) {
+SolverInput read_solver(const Json& section, int beads) {
     fields(section, "solver", {"method", "nbead", "representation", "action", "integrator", "dt"});
     const auto     method         = name(section.at("method"), "solver.method");
-    const auto     beads          = count(section.at("nbead"), "solver.nbead");
     const auto     representation = name(section.at("representation"), "solver.representation");
     Representation basis;
     if (method == "md" && beads == 1 && representation == "cartesian") {
@@ -209,29 +245,32 @@ void read_start(const Json& root, RunInput& input) {
 
 }  // namespace
 
+LayoutCounts parse_layout(const std::string& snapshot) {
+    try {
+        return read_layout(read_json(snapshot), InputMode::startup);
+    } catch (const Json::exception& error) {
+        throw std::invalid_argument(std::string("invalid layout input: ") + error.what());
+    }
+}
+
 RunInput parse_run_input(const std::string& snapshot) {
     try {
-        const auto root = read_json(snapshot);
+        const auto root   = read_json(snapshot);
+        const auto layout = read_layout(root, InputMode::run);
         fields(root, "input",
                {"system", "model", "initialization", "solver", "control", "estimators", "random", "parallel", "output",
                 "restart"});
         RunInput input{};
-        auto&    definition = input.definition;
-        definition.system   = read_system(root.at("system"));
-        definition.model    = read_model(root.at("model"));
-        definition.solver   = read_solver(root.at("solver"));
-        const auto& control = root.at("control");
-        const Json  empty   = Json::object();
-        definition.schedule = read_schedule(control, root.contains("output") ? root.at("output") : empty);
-        input.ntraj         = count(control.at("ntraj"), "control.ntraj");
-        if (root.contains("parallel")) {
-            const auto& parallel = root.at("parallel");
-            fields(parallel, "parallel", {"ranks_per_trajectory"});
-            if (parallel.contains("ranks_per_trajectory")) {
-                input.ranks_per_trajectory =
-                    count(parallel.at("ranks_per_trajectory"), "parallel.ranks_per_trajectory");
-            }
-        }
+        auto&    definition        = input.definition;
+        definition.system          = read_system(root.at("system"));
+        definition.model           = read_model(root.at("model"));
+        definition.solver          = read_solver(root.at("solver"), layout.nbead);
+        const auto& control        = root.at("control");
+        const Json  empty          = Json::object();
+        definition.schedule        = read_schedule(control, root.contains("output") ? root.at("output") : empty);
+        input.ntraj                = layout.ntraj;
+        input.ranks_per_trajectory = layout.ranks_per_trajectory;
+        if (root.contains("parallel")) { fields(root.at("parallel"), "parallel", {"ranks_per_trajectory"}); }
         fields(root.at("random"), "random", {"seed"});
         definition.seed = integer(root.at("random").at("seed"), "random.seed");
         if (root.contains("estimators")) { definition.estimators = names(root.at("estimators"), "estimators"); }

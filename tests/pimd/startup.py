@@ -92,7 +92,8 @@ def serial(work):
         "solver_parm": {"ntraj": 3, "nbead": 8, "extra": [True, 0, None, {"a": 0.123456789012345}]},
         "unknown": {"nested": ['a / b, "c+"', False, 1, 2.0, 18446744073709551617]},
     }
-    config.write_text(json.dumps(data).replace("2.0", "2e0"))
+    raw = json.dumps(data, indent=2).replace("2.0", "2e0").replace("\n", "\r\n")
+    config.write_bytes((raw + "\r\n").encode())
     (directory / "keep").write_text("keep")
     external = work / "psipimd.INFO"
     external.write_text("preserve")
@@ -111,6 +112,11 @@ def serial(work):
                  '{"a":01}', '{"x":1e+}', '{"a":"incomplete'):
         reject(work, text, "param.json")
     reject(work, '{"solver_parm":{},"control":{"ntraj":3}}', "cannot combine")
+    reject(work, '{"solver_parm":{},"solver":{"nbead":1}}', "cannot combine")
+    reject(work, '{"solver_parm":{},"parallel":{"ranks_per_trajectory":1}}', "cannot combine")
+    reject(work, '{"solver_parm":{"ntraj":1,"ntraj":2}}', "duplicate input key ntraj")
+    reject(work, '{"extra":[{"x":1,"x":2}]}', "duplicate input key x")
+    reject(work, '{"extra":1e400}', "number overflow")
     reject(work, '{"control":{"ntraj":false}}', "control.ntraj")
     reject(work, '{"solver":{"nbead":2e0}}', "solver.nbead")
     reject(work, '{"parallel":{"ranks_per_trajectory":0}}', "parallel.ranks_per_trajectory")
@@ -165,6 +171,7 @@ def parallel(work):
     reject(work, '{"parallel":{"ranks_per_trajectory":2}}', "ntraj must be at least the trajectory group count (2)",
            "-para_flag=hybrid_para", ranks=4)
     reject(work, "{", "param.json", ranks=2)
+    reject(work, '{"control":{},"control":{"ntraj":2}}', "duplicate input key control", ranks=4)
 
     config.write_text("{}")
     occupied = work / "occupied"

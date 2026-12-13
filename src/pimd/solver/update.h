@@ -6,7 +6,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "core/data/run_state.h"
+#include "core/state/run_state.h"
 
 namespace psiqmd::pimd {
 

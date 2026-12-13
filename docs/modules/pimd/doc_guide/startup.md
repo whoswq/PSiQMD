@@ -4,7 +4,7 @@ Use `psipimd` to check an input and see which MPI ranks would own each trajector
 
 ## Build and install
 
-Use CMake 3.22 or newer for the bundled glog, a C++17 compiler, Python 3 and an MPI installation with its matching launcher. Run these commands from the repository root. The `pimd` install component works with just the `psipimd` target built.
+Use CMake 3.22 or newer for the bundled glog, a C++17 compiler, Python 3 and an MPI installation with its matching launcher. Run these commands from the repository root. The `pimd` install component installs the executable and the bundled JSON license. Building the `psipimd` target suffices.
 
 ```sh
 git submodule update --init --recursive
@@ -16,7 +16,7 @@ exe="$PWD/build/stage/bin/psipimd"
 "$exe" --help
 ```
 
-The build-tree executable is `build/psipimd`. To configure a separate PIMD-only tree, add `-DPSINAD_BUILD_CXX_BACKENDS=OFF -DPSINAD_BUILD_SHARED_LIB=OFF` with the default static NAD library option left off. Set `-DPSIPIMD_BUILD=OFF` to omit PIMD from an NAD build.
+The build-tree executable is `build/psipimd`. To configure a separate PIMD-only tree, add `-DPSINAD_BUILD_CXX_BACKENDS=OFF -DPSINAD_BUILD_SHARED_LIB=OFF` with the default static NAD library option left off. For PIMD alone, the only required submodules are `thirdpart/gflags` and `thirdpart/glog`. The JSON header and license are in the repository. Set `-DPSIPIMD_BUILD=OFF` to omit PIMD from an NAD build.
 
 ## Try an input
 
@@ -51,7 +51,7 @@ Use `-p` to select the original JSON file. Only the layout counts below are inte
 
 ## Choose a layout
 
-The input must be a JSON object. Use one of the following layouts. Combining `solver_parm` with a structured count is an error.
+The input must be a JSON object. Keys must be unique within each object, including nested fields that startup ignores. Numbers that overflow the JSON reader, such as `1e400`, fail before layout selection. Use one of the following layouts. Combining `solver_parm` with a structured count is an error.
 
 | Count | Legacy input | Structured input |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ For example, the following structured input gives the same layout as the four-ra
 {"control":{"ntraj":3},"solver":{"nbead":7},"parallel":{"ranks_per_trajectory":2}}
 ```
 
-Startup reads only these counts. It does not call the [typed library reader (Chinese)](../doc_design/contracts-zh.md) or check whether scientific components are available. Both `ntraj` and `nbead` default to 1. All three counts must be positive integers in the MPI `int` range. Each group needs a trajectory in the first batch, so `ntraj` must be at least the group count. Fewer beads than ranks within a group are allowed.
+Startup reads only these counts. It does not call the [typed library reader (Chinese)](../doc_design/contracts-zh.md) or check whether scientific components are available. Both `ntraj` and `nbead` default to 1. All three counts must be positive integers in the MPI `int` range. Use `2` for a count of two. Both `2.0` and `2e0` fail this check. Each group needs a trajectory in the first batch, so `ntraj` must be at least the group count. Fewer beads than ranks within a group are allowed.
 
 | Mode selected by `-para_flag` | Ranks per trajectory | Number of groups for W ranks |
 | --- | --- | --- |

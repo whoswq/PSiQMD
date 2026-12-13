@@ -3,7 +3,8 @@
 
 #include <utility>
 
-#include "core/input/run_input.h"
+#include "core/control/trajectory.h"
+#include "core/io/input.h"
 
 namespace psiqmd::pimd {
 

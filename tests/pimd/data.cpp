@@ -4,8 +4,8 @@
 #include <type_traits>
 
 #include "check.h"
-#include "core/data/force_frame.h"
-#include "core/system/system.h"
+#include "core/state/force_frame.h"
+#include "core/state/system.h"
 #include "solver/update.h"
 
 namespace {

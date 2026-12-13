@@ -4,19 +4,23 @@
 
 | 阶段 | 已实现的边界 | 可执行的检查 |
 | --- | --- | --- |
-| 3.1 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/system/system.h) | [data.cpp](../../../../tests/pimd/data.cpp) 检查连续布局、借用、切片、乘法溢出、质量与拓扑 |
-| 3.2 | [相空间](../../../../src/pimd/core/data/state.h)和[力计算结果](../../../../src/pimd/core/data/force_frame.h)分开持有 | [data.cpp](../../../../tests/pimd/data.cpp) 检查原始梯度、失效顺序与成组提交 |
+| 3.1 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/state/system.h) | [data.cpp](../../../../tests/pimd/data.cpp) 检查连续布局、借用、切片、乘法溢出、质量与拓扑 |
+| 3.2 | [相空间](../../../../src/pimd/core/state/phase_space.h)和[力计算结果](../../../../src/pimd/core/state/force_frame.h)分开持有 | [data.cpp](../../../../tests/pimd/data.cpp) 检查原始梯度、失效顺序与成组提交 |
 | 3.3 | [单构型势能](../../../../src/pimd/model/potential.h)和[本地求值](../../../../src/pimd/core/evaluation/local.cpp) | [evaluation.cpp](../../../../tests/pimd/evaluation.cpp) 替换两个无继承关系的对象，检查可选输出、能力、别名与非有限值 |
-| 3.4 | [完整更新函数](../../../../src/pimd/solver/update.h)与[控制流程](../../../../src/pimd/core/control/trajectory.cpp) | [control.cpp](../../../../tests/pimd/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
-| 3.5 | [原始输入解析](../../../../src/pimd/core/input/run_input.cpp)与[组件选择](../../../../src/pimd/core/control/setup.h) | [control.cpp](../../../../tests/pimd/control.cpp) 从 JSON 到绑定，验证单位、种子、组合和拒绝路径 |
+| 3.4 | [完整更新函数](../../../../src/pimd/solver/update.h)、[时间表](../../../../src/pimd/core/control/schedule.h)与[控制流程](../../../../src/pimd/core/control/trajectory.cpp) | [control.cpp](../../../../tests/pimd/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
+| 3.5 | [原始输入解析](../../../../src/pimd/core/io/input.cpp)与[组件选择](../../../../src/pimd/core/control/setup.h) | [control.cpp](../../../../tests/pimd/control.cpp) 从 JSON 到绑定，验证单位、种子、组合和拒绝路径 |
 | 3.6 | [轨迹组求值服务](../../../../src/pimd/core/evaluation/group.cpp) | [六种布局](../../../../tests/pimd/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/group_evaluation.cpp) |
-| 3.7 | [随机流](../../../../src/pimd/core/random/engine.h)、[输出进度](../../../../src/pimd/core/data/run_state.h)与[两种恢复入口](../../../../src/pimd/core/io/restart.h) | [restart.cpp](../../../../tests/pimd/restart.cpp) 比较连续与分段运行，验证初态导入和不完整状态的拒绝 |
+| 3.7 | [随机流](../../../../src/pimd/core/math/random.h)、[输出进度](../../../../src/pimd/core/state/run_state.h)与[两种恢复入口](../../../../src/pimd/core/io/restart.h) | [restart.cpp](../../../../tests/pimd/restart.cpp) 比较连续与分段运行，验证初态导入和不完整状态的拒绝 |
 
 [构建与测试命令](runtime.md#failure-handling-and-checks)覆盖以上接口。所有具体势能、演化、作用量和观测函数均为测试替身，位于 `tests/pimd/`。生产库没有注册物理方法。[psipimd](../doc_guide/startup.md)只检查布局、保存快照和日志。当前没有科学轨迹文件、HDF5 读写或命令行续算。
 
 ## 输入与组装
 
-[启动计数](../../../../src/pimd/core/input/layout.cpp)可读取旧的 `solver_parm` 或新分区的布局字段。启动路径使用的 `count_input` 会改写某些数字标记，结果仅供计数。[parse_run_input](../../../../src/pimd/core/input/run_input.h) 是独立的库入口，从原始 JSON 字节构造强类型参数。它使用仓库递归子模块中附带的 nlohmann JSON 头文件，拒绝重复键、未知字段和类型错误。下面是这个入口当前支持的范围。
+[两个输入接口](../../../../src/pimd/core/io/input.h)共用 JSON 解析和布局校验。每次调用只解析一次原始字节。两个接口都拒绝同一对象中的重复键、超出解析器数值范围的数字、新旧布局字段混用和非法计数。各类输入的处理结果见[运行契约](runtime.md#input-and-output)。
+
+启动时只调用 `parse_layout`，允许旧的 `solver_parm` 和仅含布局字段的新输入。缺省的轨迹数和珠子数均取 1。准备完整计算时只需调用 `parse_run_input`，用返回值的 `layout()` 取得同一组计数。珠子数仍保存在求解器定义中，完整续算时必须核对。每条轨迹的进程数可以改变。
+
+`parse_run_input` 只接受结构化输入，拒绝未知字段、缺失的必填项、类型错误和不支持的方法组合。各分区的约定如下。
 
 | 字段 | 约定 |
 | --- | --- |

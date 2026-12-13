@@ -1,6 +1,6 @@
 # PSiQMD 项目统一与 PIMD 模块迁移记录
 
-**截至 2026-12-13，第一、二阶段已完成，第三阶段的通用接口已通过测试替身验证。** 第一、二阶段对应提交 `65c5c42`。第三阶段的结果来自基于 `c47785b` 的工作树，验收环境和结果见第九节。
+**截至 2026-12-13，第一、二阶段已完成，第三阶段的通用接口已通过测试替身验证。** 第一、二阶段对应提交 `65c5c42`。第三阶段的通用接口和后续核心目录调整分别基于 `c47785b` 和 `cc530f5`，验收环境和结果见第九节。
 
 - **运行 NAD** 时仍可使用原来的六个程序。样例和测试已迁到 [tests/nad/](../../../tests/nad/)。MPI、随机流和采样行为已恢复到 `6dd5a32`，多进程运行前请查看[已知限制](../../modules/nad/doc_design/overview.md#mpi-and-trajectory-state)。
 - **运行 [psipimd](../../modules/pimd/doc_guide/startup.md)** 可以检查新旧两种输入的并行布局，保存原始输入和启动日志。程序随后退出，不生成科学轨迹。
@@ -42,7 +42,7 @@ NAD 保留现有内部结构，整体移入 `src/nad/`。PIMD 在 `src/pimd/` �
 
 [顶层 CMake](../../../CMakeLists.txt)配置版本和依赖，分别进入两个模块。[NAD 构建文件](../../../src/nad/CMakeLists.txt)从 `core/src/vars_list.cpp` 生成变量声明，收集四个子目录的源码，配置线性代数编译选项和六个程序入口。[Python 包装层](../../../wrappers/python/CMakeLists.txt)的包含路径也已更新。
 
-[PIMD 构建文件](../../../src/pimd/CMakeLists.txt)通过 [MPIMod](../../../cmake/FindMPIMod.cmake)取得 MPI。启动程序与通用接口分别构建，目标依赖见[模块架构](psiqmd-pimd-architecture-approved.markdown)第三节。两个模块的可执行文件都放在顶层构建目录，安装到前缀下的 `bin/`。单独安装 PIMD 使用 `--component pimd`。测试由[顶层注册文件](../../../tests/CMakeLists.txt)分发，实际路径见[项目地图](../../../PSiQMD.md)。
+[PIMD 构建文件](../../../src/pimd/CMakeLists.txt)通过 [MPIMod](../../../cmake/FindMPIMod.cmake)取得 MPI。启动程序链接 `pimd_core` 和 `pimd_parallel`，目标依赖见[模块架构](psiqmd-pimd-architecture-approved.markdown)第三节。两个模块的可执行文件都放在顶层构建目录，安装到前缀下的 `bin/`。单独安装 PIMD 使用 `--component pimd`。测试由[顶层注册文件](../../../tests/CMakeLists.txt)分发，实际路径见[项目地图](../../../PSiQMD.md)。
 
 ## 三、NAD 整体搬移与 MPI 恢复
 
@@ -85,7 +85,7 @@ git diff --name-status 6dd5a32 4ed0fb9
 
 | opendf 对照位置 | PSiQMD 入口 | 当前行为 |
 | --- | --- | --- |
-| `utils/commonflags.cpp`、`utils/param_wrapper.h` | [psipimd.cpp](../../../src/pimd/cpprun/psipimd.cpp)、[startup.cpp](../../../src/pimd/cpprun/startup.cpp) 与 [layout.cpp](../../../src/pimd/core/input/layout.cpp) | 入口解析命令行，启动程序读取原始 JSON 并确定并行模式，`parse_layout` 提取布局计数 |
+| `utils/commonflags.cpp`、`utils/param_wrapper.h` | [psipimd.cpp](../../../src/pimd/cpprun/psipimd.cpp)、[startup.cpp](../../../src/pimd/cpprun/startup.cpp)、[原始快照](../../../src/pimd/core/io/snapshot.cpp)和[输入解析](../../../src/pimd/core/io/input.cpp) | 入口解析命令行，启动程序读取原始 JSON 并确定并行模式，`parse_layout` 提取布局计数 |
 | `utils/mpi_utils.cpp`、`solvers/pimd_execution_context.cpp`、`common/pimd/bead_parallel_data.h` | [runtime.cpp](../../../src/pimd/core/parallel/runtime.cpp) | 校验分组，管理 MPI 会话和派生通信域，计算批次、轨迹编号与珠子区间 |
 | `main.cc` 中的日志设置、`common/pimd/pimd_collective.h` | [startup.cpp](../../../src/pimd/cpprun/startup.cpp) 与[集合操作](../../../src/pimd/core/parallel/runtime.h) | 各进程协调准备状态，WORLD 根进程写入快照并核验日志 |
 
@@ -95,11 +95,11 @@ git diff --name-status 6dd5a32 4ed0fb9
 
 | opendf 对照位置 | PSiQMD 入口 | 已核对的行为 |
 | --- | --- | --- |
-| `Task.h`、`common/pimd/pimd_state.h` | [结构化输入](../../../src/pimd/core/input/run_input.cpp)、[体系](../../../src/pimd/core/system/system.h)与[组件选择](../../../src/pimd/core/control/setup.h) | 从原始输入解析方法参数和单位，独立读取体系与初始构型，汇总所需导数并检查模型能力 |
-| `common/pimd/pimd_state.h`、`common/pimd/bead_parallel_data.h` | [传播状态](../../../src/pimd/core/data/state.h)、[力计算结果](../../../src/pimd/core/data/force_frame.h)与[本地求值](../../../src/pimd/core/evaluation/local.cpp) | 分别保存传播坐标、实空间坐标、原始物理梯度、采样梯度和传播梯度。单构型接口只写入请求的输出 |
+| `Task.h`、`common/pimd/pimd_state.h` | [结构化输入](../../../src/pimd/core/io/input.cpp)、[体系](../../../src/pimd/core/state/system.h)与[组件选择](../../../src/pimd/core/control/setup.h) | 从原始输入解析方法参数和单位，独立读取体系与初始构型，汇总所需导数并检查模型能力 |
+| `common/pimd/pimd_state.h`、`common/pimd/bead_parallel_data.h` | [传播状态](../../../src/pimd/core/state/phase_space.h)、[力计算结果](../../../src/pimd/core/state/force_frame.h)与[本地求值](../../../src/pimd/core/evaluation/local.cpp) | 分别保存传播坐标、实空间坐标、原始物理梯度、采样梯度和传播梯度。单构型接口只写入请求的输出 |
 | `solvers/pimd_execution_context.cpp`、`common/pimd/pimd_collective.h` | [run_trajectories](../../../src/pimd/core/evaluation/group.cpp) | 库内执行批次循环，组根推进轨迹，工作进程按请求计算本地分片。各组在批次结束时协调状态 |
 | `solvers/solver.cpp`、`common/pimd/pimd_run_control.cpp` | [run_trajectory](../../../src/pimd/core/control/trajectory.cpp) 与[完整更新接口](../../../src/pimd/solver/update.h) | 安排准备、完整更新、检查、采样、交换和检查点。具体更新函数决定内部子步及求值时刻 |
-| `utils/random_utils.cpp`、`common/pimd/pimd_lifecycle.cpp` | [随机引擎](../../../src/pimd/core/random/engine.h)和[运行进度](../../../src/pimd/core/data/run_state.h) | 沿用 `trajectory_seeded_engine` 的播种顺序，由运行种子和全局轨迹编号决定初始随机流 |
+| `utils/random_utils.cpp`、`common/pimd/pimd_lifecycle.cpp` | [随机引擎](../../../src/pimd/core/math/random.h)和[运行进度](../../../src/pimd/core/state/run_state.h) | 沿用 `trajectory_seeded_engine` 的播种顺序，由运行种子和全局轨迹编号决定初始随机流 |
 | `common/pimd/pimd_output.cpp`、`common/pimd/pimd_checkpoint.cpp` | [样本写出回调](../../../src/pimd/core/control/trajectory.h)与[恢复入口](../../../src/pimd/core/io/restart.h) | 写入成功后才更新样本进度。完整续算核对状态和已有输出，初态导入按指定字段创建新段 |
 
 ### 与源项目的行为差异
@@ -217,7 +217,7 @@ JSON 顶层必须是对象。`{}` 是合法的最小输入。启动程序支持�
 | `solver_parm.nbead` | `solver.nbead` | 默认 1，可少于组内进程数 |
 | `solver_parm.ranks_per_trajectory` | `parallel.ranks_per_trajectory` | 仅 `hybrid_para` 要求提供，且必须整除 $W$。其他模式由布局决定，显式提供时报错 |
 
-`input.json` 逐字节保留原文件。启动程序只提取布局计数，其临时副本 `count_input` 会改写部分数字标记。库接口 `parse_run_input` 独立读取原始字节。启动成功不代表模型与求解器已经绑定。命令行仍不支持 `-s`、`-r` 和 `-read_seed`。
+`input.json` 逐字节保留原文件。启动程序用 `parse_layout` 提取布局计数。库接口 `parse_run_input` 从同一套解析逻辑取得布局和完整计算参数。两个接口均拒绝重复键和解析时溢出的数字，详见[输入契约](../../modules/pimd/doc_design/runtime.md#input-and-output)。启动成功不代表模型与求解器已经绑定。命令行仍不支持 `-s`、`-r` 和 `-read_seed`。
 
 ### 启动示例与预期输出
 
@@ -343,7 +343,7 @@ cmake --install build-intel --prefix "$PWD/build-intel/stage"
 - **数据往返**可将轨迹编号、珠子编号和分量编号编码为可精确表示的小整数。每组根分别构造不同的数据，执行 `MPI_Scatterv`。每个进程根据预期全局珠子编号逐元素检查本地内容，再执行 `MPI_Gatherv` 并与原数组逐元素比较。仅检查往返结果可能漏掉分发和收集共用同一张错误偏移表的问题。
 - **失败与生命周期**分别让单个工作进程和非 WORLD 根的组根抛出异常，覆盖存在空闲组的末批。为测试设置超时，并核对各进程观察到的失败状态。另测自行初始化、借用外层已初始化的 MPI 和结束后拒绝重入。借用会话销毁后，外层应仍能在 WORLD 上通信。
 - **启动测试**通过实际可执行文件核对第七节的选项、快照、日志和退出行为。用相对路径和绝对路径各运行一次。已有目录未给 `-w` 时应保留原文件，给出 `-w` 后应能复用。用普通文件占用输出路径或用目录占用 `input.json`，稳定触发根进程写入失败。
-- **输入反例**包括文件缺失、错误 JSON、数组顶层、错误的 `solver_parm` 类型，以及用零、负数、布尔值、小数或字符串充当计数。另测未知模式、多进程显式 `no_para`、非混合模式误给组大小、混合模式缺少组大小或不能整除、轨迹数少于组数。每例均要求明确诊断和非零退出。
+- **输入反例**包括文件缺失、错误 JSON、重复键、数字溢出、新旧布局混用、数组顶层、错误的 `solver_parm` 类型，以及用零、负数、布尔值、小数或字符串充当计数。另测未知模式、多进程显式 `no_para`、非混合模式误给组大小、混合模式缺少组大小或不能整除、轨迹数少于组数。每例均要求明确诊断和非零退出。
 - **PIMD 独立审查**沿正常和异常路径核对每次集合操作的参与者与顺序、句柄所有权、日志和快照的唯一写入者，以及释放顺序。发现差异时，记录位置、影响、复现输入与复测结果。
 
 ## 九、进度与验收记录
@@ -397,3 +397,13 @@ cmake --install build-intel --prefix "$PWD/build-intel/stage"
 [内存续算用例](../../../tests/pimd/restart.cpp)在第 3 步保存检查点，再续算至第 8 步。与连续运行相比，方法状态、统计量、随机引擎和分布缓存的下一次取样一致。两次运行均只在第 0、2、4、6、8 步记录样本，样本值逐项相同，下一步均为第 9 步。初态导入另用新种子和轨迹编号，步号与输出进度重新开始。
 
 以上结果限于单机、测试替身和内存检查点。尚未验证 HDF5 读写、跨进程续算、具体力场或积分器的物理正确性，也未覆盖跨节点运行、进程崩溃或通信中断。
+
+### 2026-12-13 核心目录与输入解析
+
+基于 `cc530f5` 的工作树将 `core/` 调整为[七个子目录](../../modules/pimd/doc_design/architecture-zh.md)。原来的体系和数据定义合并到 `state/`，随机引擎移入 `math/`，时间表从轨迹控制接口中分离。输入解析和原始快照读写归入 `io/`。NAD 的输入实现保持不变。
+
+在单机 Release 构建中按第八节复核。使用 GCC 11.4 与 Open MPI 4.1.2 时，调整前、仅调整目录和提取时间表后以及统一解析后，13 项 PIMD 测试均通过。最终版本还用 icpx 2026.2.1 与 Intel MPI 2021.19.2 通过了全部 13 项测试。两套工具链下的文档检查均通过。
+
+另在不含 NAD、configor 和 toml11 的源码副本中构建 `psipimd` 并安装 `pimd` 组件。安装后的程序通过单进程和四进程混合并行启动检查，两个 `input.json` 均与原文件逐字节一致。该副本的 13 项 PIMD 测试也全部通过。
+
+[输入用例](../../../tests/pimd/control.cpp)对同一完整输入核对两种接口的三个计数，并检查科学计数法、64 位种子和时间单位。[启动用例](../../../tests/pimd/startup.py)还覆盖非布局字段中的重复键和数值溢出。旧启动程序会改写供解析的数字副本，因此曾接受 `{"extra":1e400}`。现在两个接口都在解析时拒绝该输入，启动失败时不创建输出目录。
