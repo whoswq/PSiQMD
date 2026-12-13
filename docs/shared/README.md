@@ -17,7 +17,6 @@ These rules apply to project-owned code and scientific work in both modules. Cho
 
 Open [code examples](code-examples.md) only for the convention under review. For module-specific checks use the [NAD validation guide](../modules/nad/doc_develop/runbooks/validation.md) or [PIMD procedures](../modules/pimd/README.md#development-procedures). Follow the [documentation policy](../README.md#documentation-maintenance) when publishing results or changing a contract.
 
-## Cross-module proposals
+## Module layout and build targets
 
-- The [PSiQMD module architecture (Chinese)](doc_proposals/psiqmd-pimd-architecture-approved.markdown) describes the source tree, module dependencies, entry points and build outputs.
-- The [migration record (Chinese)](doc_proposals/psiqmd-pimd-migration-zh.md) covers the NAD move and MPI restoration, maps opendf code to the PIMD interfaces and records the tests and limits of each stage.
+- The [PSiQMD module architecture (Chinese)](doc_design/module-layout-zh.md) describes the source tree, module dependencies, entry points and build outputs.

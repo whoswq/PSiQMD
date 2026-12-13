@@ -1,24 +1,27 @@
-# PIMD 第三阶段的接口与验证范围
+# PIMD 接口与验证范围
 
-第三阶段在 C++ 中组装由测试替身驱动的轨迹，验证输入、求值、推进、采样和恢复的调用关系。[设计原则](architecture-zh.md)解释职责为何这样划分。[批准方案](../doc_proposals/solvers/stage-3-approved-zh.md)第十三节列出分阶段目标。下表给出每一项目前能复查的证据。
+[设计原则](architecture-zh.md)说明模块间的职责。下表按功能列出代码和可复查的验证依据。
 
-| 阶段 | 已实现的边界 | 可执行的检查 |
+| 功能 | 已实现的边界 | 可执行的检查 |
 | --- | --- | --- |
-| 3.1 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/state/system.h) | [data.cpp](../../../../tests/pimd/data.cpp) 检查连续布局、借用、切片、乘法溢出、质量与拓扑 |
-| 3.2 | [相空间](../../../../src/pimd/core/state/phase_space.h)和[力计算结果](../../../../src/pimd/core/state/force_frame.h)分开持有 | [data.cpp](../../../../tests/pimd/data.cpp) 检查原始梯度、失效顺序与成组提交 |
-| 3.3 | [单构型势能](../../../../src/pimd/core/evaluation/potential.h)和[本地求值](../../../../src/pimd/core/evaluation/local.cpp) | [evaluation.cpp](../../../../tests/pimd/evaluation.cpp) 替换两个无继承关系的对象，检查可选输出、能力、别名与非有限值 |
-| 3.4 | [完整更新函数](../../../../src/pimd/core/control/update.h)、[时间表](../../../../src/pimd/core/control/schedule.h)与[控制流程](../../../../src/pimd/core/control/trajectory.cpp) | [control.cpp](../../../../tests/pimd/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
-| 3.5 | [原始输入解析](../../../../src/pimd/core/io/input.cpp)与[组件选择](../../../../src/pimd/core/control/setup.h) | [control.cpp](../../../../tests/pimd/control.cpp) 从 JSON 到绑定，验证单位、种子、组合和拒绝路径 |
-| 3.6 | [轨迹组求值服务](../../../../src/pimd/core/evaluation/group.cpp) | [六种布局](../../../../tests/pimd/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/group_evaluation.cpp) |
-| 3.7 | [随机流](../../../../src/pimd/core/math/random.h)、[输出进度](../../../../src/pimd/core/state/run_state.h)与[两种恢复入口](../../../../src/pimd/core/io/restart.h) | [restart.cpp](../../../../tests/pimd/restart.cpp) 比较连续与分段运行，验证初态导入和不完整状态的拒绝 |
+| 数据布局 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/state/system.h) | [data.cpp](../../../../tests/pimd/data.cpp) 检查连续布局、借用、切片、乘法溢出、质量与拓扑 |
+| 状态 | [相空间](../../../../src/pimd/core/state/phase_space.h)和[力计算结果](../../../../src/pimd/core/state/force_frame.h)分开持有 | [data.cpp](../../../../tests/pimd/data.cpp) 检查原始梯度、失效顺序与成组提交 |
+| 势能 | [单构型势能](../../../../src/pimd/core/evaluation/potential.h)和[本地求值](../../../../src/pimd/core/evaluation/local.cpp) | [evaluation.cpp](../../../../tests/pimd/evaluation.cpp) 替换两个无继承关系的对象，检查可选输出、能力、别名与非有限值 |
+| 更新与调度 | [完整更新函数](../../../../src/pimd/core/control/update.h)、[时间表](../../../../src/pimd/core/control/schedule.h)与[控制流程](../../../../src/pimd/core/control/trajectory.cpp) | [control.cpp](../../../../tests/pimd/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
+| 输入与组装 | [原始输入解析](../../../../src/pimd/core/io/input.cpp)与[组件选择](../../../../src/pimd/core/control/setup.h) | [control.cpp](../../../../tests/pimd/control.cpp) 从 JSON 到绑定，验证单位、种子、组合和拒绝路径 |
+| 并行求值 | [轨迹组求值服务](../../../../src/pimd/core/evaluation/group.cpp) | [六组并行用例](../../../../tests/pimd/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/group_evaluation.cpp) |
+| 内存恢复 | [随机流](../../../../src/pimd/core/math/random.h)、[输出进度](../../../../src/pimd/core/state/run_state.h)与[恢复接口](../../../../src/pimd/core/io/restart.h) | [restart.cpp](../../../../tests/pimd/restart.cpp) 比较连续与分段运行，验证初态导入和不完整状态的拒绝 |
+| 模块注册 | [模型](../../../../src/pimd/model/registry.cpp)和[求解器](../../../../src/pimd/solver/registry.cpp)按名称绑定 | [registry.cpp](../../../../tests/pimd/registry.cpp) 独立注册并运行示例模型和求解器 |
+| 经典 MD | [小分子势能](model/smallmol.md)与[两种积分器](solvers/md.md) | [NVE](../../../../tests/pimd/md_nve.cpp) 和 [NVT](../../../../tests/pimd/md_nvt.cpp) 检查能量误差和采样分布 |
+| 文件恢复 | [版本 2 的轨迹与检查点](md-files.md) | [md.py](../../../../tests/pimd/md.py) 检查字段选择、初态导入和跨布局续算 |
 
-[构建与测试命令](runtime.md#failure-handling-and-checks)覆盖以上接口。第三阶段用测试替身验证调用关系。第四阶段在这些接口上接入了[小分子势能](model/smallmol.md)、[经典 MD](solvers/md.md)和[文件恢复](md-files.md)。可执行程序支持的组合见[运行指南](../doc_guide/md.md)。
+[构建与检查命令](runtime.md#failure-handling-and-checks)覆盖这些接口。控制流和内存恢复用独立的测试替身验证。[运行指南](../doc_guide/md.md)给出可执行程序支持的计算组合。
 
 ## 输入与组装
 
 布局探测和完整计算共用[输入工具](../../../../src/pimd/core/io/input.h)进行 JSON 解析和布局校验。每次调用只解析一次原始字节。两条路径都拒绝同一对象中的重复键、超出解析器数值范围的数字、新旧布局字段混用和非法计数。各类输入的处理结果见[运行契约](runtime.md#input-and-output)。
 
-仅检查布局时调用 `parse_layout`，允许旧的 `solver_parm` 和仅含布局字段的新输入。缺省的轨迹数和珠子数均取 1。准备完整计算时，[注册表](../../../../src/pimd/solver/registry.cpp)核对布局计数，再调用所选方法的工厂。珠子数仍保存在求解器定义中，完整续算时必须核对。每条轨迹的进程数可以改变。
+仅检查布局时调用 `parse_layout`，允许旧的 `solver_parm` 和仅含布局字段的新输入。缺省的轨迹数和珠子数均取 1。准备完整计算时，[注册表](../../../../src/pimd/solver/registry.cpp)核对布局计数，再调用所选方法的工厂。MD 文件定义固定为单珠，读取时核对珠子数。每条轨迹的进程数可以改变。
 
 [MD 输入](../../../../src/pimd/solver/md/input.h)与[环聚合物声明式输入](../../../../src/pimd/solver/ring_polymer/input.h)只接受结构化输入，拒绝未知字段、缺失的必填项、类型错误和不支持的方法组合。各分区的约定如下。
 
@@ -33,7 +36,7 @@
 | `random`、`parallel` | `random.seed` 为无符号 64 位整数。混合并行用 `parallel.ranks_per_trajectory`，启动时结合实际进程数检查 |
 | `restart` | `mode` 选择 `resume` 或 `import`，`file` 标明来源。仅导入时可选择布尔字段 `momentum` 和 `cell`，默认均为假。解析器不打开文件 |
 
-解析器只验证结构及通用约束。组装者应按所选方法、表示和控制流程提供适用的注册表，依次选择模型、完整更新、作用量和每个估计量。`select_component` 汇总导数需求，求值器在创建时核对能力。未找到对应绑定就报错。输入不能重排子步。经典 MD 只支持单珠、无晶胞的时间演化。BAOAB 必须配 Langevin 热浴，velocity Verlet 不能设置热浴。压浴、路径积分传播和固定批量后端尚无实现。
+通用解析器验证结构和布局，模型与求解器各自检查专用参数。组装者应按所选方法、表示和控制流程提供适用的注册表，依次选择模型、完整更新、作用量和每个估计量。`select_component` 汇总导数需求，求值器在创建时核对能力。未找到对应绑定就报错。输入不能重排子步。经典 MD 只支持单珠、无晶胞的时间演化。BAOAB 必须配 Langevin 热浴，velocity Verlet 不能设置热浴。压浴、路径积分传播和固定批量后端尚无实现。
 
 ## 数据与力计算
 
@@ -75,9 +78,9 @@
 
 随机流采用 opendf `4844e5b` 的 `trajectory_seeded_engine` 约定，将运行种子的低、高 32 位、全局轨迹编号的低、高 32 位依次交给 `std::seed_seq`，构造 `std::mt19937`。随机引擎由调用者显式传入。测试比较同一轨迹的引擎输出，没有对浮点轨迹的跨平台重放作出保证。
 
-## 两种恢复入口
+## 恢复接口
 
 - **完整续算**。只允许从已提交边界保存。`resume` 先检查定义、运行进度和方法状态是否齐全，再核对全局编号、种子、实际体系及模型参数、表示、算法、时间步、采样和交换规则。允许改变进程布局、终止步与检查点间隔，终止步不得早于已完成的步。有效样本数和末次采样步须同时符合时间表和已有输出。通过后才复制出新的运行对象。方法负责验证并保存所依赖的中间阶段梯度、辅助变量、分布缓存和统计历史。
 - **初态导入**。`import_initial` 从单个实空间构型读取位置，并按选择读取动量和晶胞。缺少指定字段即报错。初始化函数按新方法构造状态，使用新种子和轨迹编号对应的随机流。步号、统计历史和输出从新段开始。
 
-第三阶段的内存检查点使用强类型值。第四阶段的[文件读取器](md-files.md#recovery)另行核对轨迹身份、时间网格、有效记录与检查点边界。内存测试在第 3 步保存，续算到第 8 步，逐项比较状态、随机流、统计值及第 0、2、4、6、8 步的样本。内存测试不覆盖文件损坏、跨版本兼容或物理正确性。
+内存检查点使用强类型值。[文件读取器](md-files.md#recovery)另行核对轨迹身份、时间网格、有效记录与检查点边界。内存测试在第 3 步保存，续算到第 8 步，逐项比较状态、随机流、统计值及第 0、2、4、6、8 步的样本。内存测试不覆盖文件损坏、跨版本兼容或物理正确性。

@@ -1,0 +1,53 @@
+# PSiQMD 模块与构建目标
+
+[项目地图](../../../PSiQMD.md)按任务列出源码和验证入口。顶层 [CMake](../../../CMakeLists.txt) 负责选择模块和设置输出路径。NAD 和 PIMD 共用第三方依赖和仓库版本信息，各自管理输入、MPI、随机流、物理模型、求解器和文件格式，互不包含头文件或链接实现库。
+
+## 程序入口
+
+| 入口所在目录 | 使用 `cmake -S . -B build` 时的可执行文件 |
+| --- | --- |
+| `src/nad/cpprun/` | `build/psinad`、`build/psidyn`、`build/psisamp` |
+| `src/nad/cpprun/` | `build/psinad_mpi`、`build/psidyn_mpi`、`build/psisamp_mpi` |
+| `src/pimd/cpprun/` | `build/psipimd` |
+
+示例使用的构建目录为 `build/`，也可用 `cmake -B` 指定。程序安装到前缀下的 `bin/`。默认启用两个模块。[只构建 NAD](../../modules/nad/doc_guide/installation.md) 时设 `PSIPIMD_BUILD=OFF`。[单独安装 PIMD](../../modules/pimd/doc_guide/startup.md#build-and-install) 时使用 `--component pimd`。
+
+## 源码与依赖
+
+### NAD
+
+[构建目标](../../../src/nad/CMakeLists.txt)使用 `src/nad/` 下的 `core/`、`kernels/`、`models/`、`solvers/` 和 `cpprun/`。模型由[模型工厂](../../../src/nad/models/src/ModelFactory.cpp)选择。使用 [MPI 入口](../../../src/nad/cpprun/psinad_mpi.cpp)时，请按 [NAD 的并行和随机流约定](../../modules/nad/doc_design/overview.md#mpi-and-trajectory-state)判断不同进程数下的结果能否比较。
+
+### PIMD
+
+| 目录 | 当前内容 |
+| --- | --- |
+| [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 只存放主程序。解析命令行、创建 MPI 会话并调用启动接口 |
+| [core/](../../../src/pimd/core/) | 提供通用启动、布局校验、并行运行、体系、状态、输入、求值、轨迹控制、随机流和文件读写接口 |
+| [model/](../../../src/pimd/model/registry.cpp) | 绑定单构型势能与导数函数，包含六种小分子力场 |
+| [solver/](../../../src/pimd/solver/registry.cpp) | 组装经典 MD 轨迹，实现完整更新与 Langevin 恒温器 |
+
+[势能接口](../../../src/pimd/core/evaluation/potential.h)和[求解器执行接口](../../../src/pimd/core/control/calculation.h)属于 `core/`。各实现自行解析专用参数并管理状态。注册方式见[模块分工](../../modules/pimd/doc_design/architecture-zh.md)。`psipimd` 支持[四种并行布局](../../modules/pimd/doc_guide/startup.md#choose-a-layout)和[经典 MD](../../modules/pimd/doc_guide/md.md)。[MD 文件](../../modules/pimd/doc_design/md-files.md)使用版本 2，轨迹组根独立读写串行 HDF5。
+
+### PIMD 的构建目标
+
+[PIMD 构建文件](../../../src/pimd/CMakeLists.txt)单独管理 Fortran 后端和串行 HDF5 依赖。构建 `psipimd` 无需 NAD。`pimd` 安装组件包含 `bin/psipimd`、[nlohmann JSON 许可](../../../thirdpart/nlohmann_json/LICENSE.MIT)和 [HighFive 许可](../../../thirdpart/HighFive/LICENSE)。
+
+| 目标 | 职责 | 主要依赖 |
+| --- | --- | --- |
+| `psipimd` | 主程序将求解器准备函数传给通用启动流程 | `pimd_solvers`、gflags、glog 和仓库版本信息 |
+| `pimd_solvers`、`pimd_models` | 分别按方法名和模型名登记工厂 | 各自目录中的实现目标 |
+| `pimd_md` | 组装经典 MD 轨迹 | `pimd_evaluation`、`pimd_md_io` |
+| `pimd_md_io` | 解析 MD 参数，管理 MD 文件格式、轨迹和检查点 | `pimd_md_dynamics`、`pimd_initialization`、`pimd_io`、`pimd_models` |
+| `pimd_md_dynamics` | velocity Verlet 和 BAOAB 整步更新 | `pimd_thermostat` |
+| `pimd_initialization`、`pimd_thermostat` | 笛卡尔初态与调度参数、Langevin 参数与动量更新 | `pimd_core` |
+| `pimd_ring_input` | 解析环聚合物输入，供库接口验证 | `pimd_initialization`、`pimd_thermostat`、`pimd_models` |
+| `pimd_pes` | 小分子势能、梯度和 Hessian 适配 | `pimd_core` 和 Fortran 静态库 `pimd_molecular_kernels` |
+| `pimd_io` | 串行文件、属性、数据集和序列读写 | `pimd_core`、HighFive 和串行 HDF5 |
+| `pimd_parallel` | `core/parallel/runtime.cpp` 管理 MPI 会话、通信域和珠子分片 | MPI |
+| `pimd_core` | 通用输入和布局解析、快照、体系、本地求值和轨迹控制 | 输入接口使用[仓库内的 nlohmann JSON 3.11.3](../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp)，可独立于 MPI、HDF5 和具体实现编译 |
+| `pimd_evaluation` | `core/evaluation/group.cpp` 按批调度轨迹，协调组根与工作进程 | `pimd_core`、`pimd_parallel` |
+
+## 验证入口
+
+[测试目录](../../../tests/CMakeLists.txt)按模块组织。启用 `BUILD_TESTS` 后，可分别查阅 [NAD 验证流程](../../modules/nad/doc_develop/runbooks/validation.md)和 [PIMD 构建与检查命令](../../modules/pimd/doc_design/runtime.md#failure-handling-and-checks)。

@@ -47,7 +47,7 @@ Expect two batches. Ranks 0 and 1 own trajectory 0 in the first batch and trajec
 
 ## Check an opendf input
 
-Use `-p` to select the original JSON file. Only the layout counts below are interpreted. Check the effective mode in the log, especially when omitting `-para_flag` on multiple ranks. The snapshot retains model and solver fields even if their values would be invalid for a calculation. It contains no trajectory state. See the [migration record (Chinese)](../../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) for the opendf source comparison.
+Use `-p` to select the original JSON file. Only the layout counts below are interpreted. Check the effective mode in the log, especially when omitting `-para_flag` on multiple ranks. The snapshot retains model and solver fields even if their values would be invalid for a calculation. It contains no trajectory state.
 
 ## Choose a layout
 

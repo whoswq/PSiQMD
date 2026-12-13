@@ -13,11 +13,11 @@ Follow the [startup guide](doc_guide/startup.md) to build and install `psipimd`,
 The [MD file contract](doc_design/md-files.md) describes HDF5 fields, checkpoint publication and import.
 
 - The [design principles (Chinese)](doc_design/architecture-zh.md) describe the seven core directories, where to put new physics, which state each method owns and how to keep scheduling independent of the update rule.
-- The [stage 3 contracts and tests (Chinese)](doc_design/contracts-zh.md) map stages 3.1 through 3.7 to code, acceptance tests and remaining limits. The stage 3 cases use test doubles to exercise execution and in-memory restart.
+- The [interface contracts (Chinese)](doc_design/contracts-zh.md) cover input, state ownership, execution, parallel evaluation and recovery.
 - The [input interfaces](../../../src/pimd/core/io/input.h) share JSON parsing and layout checks. Use `parse_layout` for startup. The [solver registry](../../../src/pimd/solver/registry.cpp) selects the method reader. The [model registry](../../../src/pimd/model/registry.cpp) selects the potential and its parameter reader. The [input and output contract](doc_design/runtime.md#input-and-output) explains which inputs each accepts.
 - The [runtime contract](doc_design/runtime.md) covers executable startup, MPI ownership, trajectory groups, bead evaluation and the [test command](doc_design/runtime.md#failure-handling-and-checks).
 
-See the [project map](../../../PSiQMD.md) for source and test entry points and the [shared standards](../../shared/README.md) for scientific checks.
+See the [module layout and build targets (Chinese)](../../shared/doc_design/module-layout-zh.md) for dependencies, the [project map](../../../PSiQMD.md) for source and test entry points, and the [shared standards](../../shared/README.md) for scientific checks.
 
 ### Models
 
@@ -46,9 +46,5 @@ Keep local review and measurement evidence in [working records](../../README.md#
 ## Proposals
 
 The [NH₃ exchange investigation](doc_proposals/model/nh3-exchange.md) records a permutation discrepancy in the original fit.
-
-The [approved stage 3 plan (Chinese, original text)](doc_proposals/solvers/stage-3-approved-zh.md) preserves the decisions, proposed interfaces and future examples for comparison with the implementation.
-
-See the [PSiQMD module architecture (Chinese)](../../shared/doc_proposals/psiqmd-pimd-architecture-approved.markdown) for the source tree and build targets. The [migration record (Chinese)](../../shared/doc_proposals/psiqmd-pimd-migration-zh.md) tracks the opendf source comparison, acceptance results and remaining work on path integrals.
 
 Record the proposed input, reference result, tolerance and convergence test with the [acceptance criteria](../../README.md#evidence-and-acceptance). Link the verified cases from the implementation page as they become available.
