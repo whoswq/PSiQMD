@@ -48,7 +48,8 @@ Trajectory<State> resume(const RunDefinition& definition, std::uint64_t trajecto
     }
     validate_progress(saved.definition->schedule, run);
     validate_progress(definition.schedule, run);
-    if (run.output.samples != output.samples || run.output.last_sample != output.last_sample) {
+    if (run.output.samples != output.samples || run.output.last_sample != output.last_sample ||
+        run.output.frames != output.frames || run.output.last_frame != output.last_frame) {
         throw std::invalid_argument("checkpoint disagrees with existing output progress");
     }
     validate(definition, *saved.state);

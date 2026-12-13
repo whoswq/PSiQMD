@@ -5,11 +5,17 @@
 
 namespace psiqmd::pimd {
 
-// Raw physical results remain available for estimators after action and bias corrections.
-struct PhysicalFrame {
-    Array position;  // [B,D] Cartesian bead positions in bohr, D contiguous
-    Array energy;    // [B] unweighted U in hartree
+// Raw physical results. Cartesian MD already owns its coordinates in ParticleState.
+struct PhysicalResults {
+    PhysicalResults(std::size_t beads, std::size_t ndof) : gradient(phase_size(beads, ndof)), energy(beads) {}
     Array gradient;  // [B,D] positive Cartesian gradient in hartree/bohr
+    Array energy;    // [B] unweighted U in hartree
+};
+
+// Path coordinates for estimators, retained across action and bias corrections.
+struct PhysicalFrame : PhysicalResults {
+    PhysicalFrame(std::size_t beads, std::size_t ndof) : PhysicalResults(beads, ndof), position(gradient.size()) {}
+    Array position;  // [B,D] Cartesian bead positions in bohr, D contiguous
 };
 
 // Call invalidate before changing q, or invalidate_evaluation before changing the cell.
@@ -18,9 +24,7 @@ struct PhysicalFrame {
 class ForceFrame {
    public:
     ForceFrame(std::size_t beads, std::size_t ndof)
-        : physical_{Array(phase_size(beads, ndof)), Array(beads), Array(phase_size(beads, ndof))},
-          sampling_(physical_.position.size()),
-          integration_(physical_.position.size()) {}
+        : physical_(beads, ndof), sampling_(physical_.position.size()), integration_(physical_.position.size()) {}
 
     void invalidate() { stage_ = Stage::empty; }
     void invalidate_evaluation() {

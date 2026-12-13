@@ -107,6 +107,25 @@ Saved continuation() {
     return saved;
 }
 
+void frame_progress() {
+    auto def                    = definition();
+    def.schedule.frame_interval = 3;
+    reject("multiple", [&] { def.schedule.validate(); });
+    def.schedule.frame_interval = 4;
+    Live    live{RunState(def.seed, 0), {}};
+    Samples samples;
+    Saved   saved;
+    run(def, live, samples, saved);
+    check(saved.run->output.frames == 2 && saved.run->output.last_frame == 4 && live.run.output.frames == 3 &&
+              live.run.output.last_frame == 8,
+          "frame progression");
+    auto output = saved.run->output;
+    ++output.frames;
+    reject("output progress", [&] { resume(def, 0, saved, output, validate); });
+    saved.run->output.last_frame = 6;
+    reject("output progress", [&] { validate_progress(def.schedule, *saved.run); });
+}
+
 void invalid(const Saved& saved) {
     const auto def    = definition();
     const auto id     = saved.run->trajectory_id;
@@ -179,6 +198,7 @@ void import(const Saved& saved) {
 int main() {
     try {
         const auto saved = continuation();
+        frame_progress();
         invalid(saved);
         import(saved);
     } catch (const std::exception& error) {

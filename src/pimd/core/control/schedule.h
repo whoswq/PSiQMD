@@ -16,6 +16,8 @@ struct Schedule {
     Step checkpoint_interval = 0;
     Step block_length        = 0;
     bool initial_sample      = false;
+    Step frame_interval      = 0;  // A frame is committed with its corresponding sample.
+    bool writes_frame(Step step) const { return frame_interval && step % frame_interval == 0; }
     void validate() const;
 };
 

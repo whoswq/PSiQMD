@@ -1,9 +1,17 @@
+enable_language(Fortran)
+find_package(HDF5 REQUIRED COMPONENTS C)
+add_library(pimd_highfive INTERFACE)
+target_include_directories(pimd_highfive SYSTEM INTERFACE "${PROJECT_SOURCE_DIR}/thirdpart/HighFive/include" ${HDF5_INCLUDE_DIRS})
+target_link_libraries(pimd_highfive INTERFACE ${HDF5_C_LIBRARIES})
+install(FILES "${PROJECT_SOURCE_DIR}/thirdpart/HighFive/LICENSE" DESTINATION share/licenses/${PROJECT_NAME}/HighFive COMPONENT pimd)
+
 add_library(pimd_parallel STATIC core/parallel/runtime.cpp)
 target_include_directories(pimd_parallel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(pimd_parallel PUBLIC MPIMod::MPI)
 
 # Method-independent contracts and local execution require no MPI or startup dependencies.
 add_library(pimd_core STATIC
+    core/math/random.cpp
     core/state/system.cpp
     core/evaluation/local.cpp
     core/control/trajectory.cpp

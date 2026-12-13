@@ -16,6 +16,8 @@ struct StepInfo {
 struct OutputProgress {
     std::uint64_t       samples = 0;
     std::optional<Step> last_sample;
+    std::uint64_t       frames = 0;
+    std::optional<Step> last_frame;
 };
 
 // Only a committed boundary can be saved or resumed. A failed object must be discarded.

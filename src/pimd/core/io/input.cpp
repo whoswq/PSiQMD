@@ -10,6 +10,8 @@
 #include <string_view>
 #include <tuple>
 
+#include "core/math/constants.h"
+
 namespace psiqmd::pimd {
 namespace {
 using Json = nlohmann::json;
@@ -162,7 +164,7 @@ Real time_step(const Json& value) {
             throw std::invalid_argument("solver.dt requires a number and au or fs");
         }
         // Same conversion as opendf 4844e5b, test_h5o2_numerical_stability.cpp.
-        if (unit == "fs") { dt *= 41.34137333518211; }
+        if (unit == "fs") { dt *= units::fs; }
     } else {
         dt = number(value, "solver.dt");
     }
@@ -292,7 +294,7 @@ bool compatible(const RunDefinition& saved, const RunDefinition& requested) {
         const auto& c = d.schedule;
         return std::tie(s.dimension, s.physical_mass, s.atom_types, s.bonds, d.model.type, d.model.parameters, m.method,
                         m.nbead, m.representation, m.action, m.integrator, m.dt, d.estimators, d.seed, c.flow,
-                        c.block_length, c.initial_sample, c.check_interval, c.sample_interval);
+                        c.block_length, c.initial_sample, c.check_interval, c.sample_interval, c.frame_interval);
     };
     return fields_for_resume(saved) == fields_for_resume(requested);
 }
