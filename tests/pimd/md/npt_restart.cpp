@@ -9,6 +9,7 @@
 #include "core/parallel/TrajectoryExecutor.h"
 #include "solver/md/MdSolver.h"
 #include "solver/md/NptIntegrator.h"
+#include "solver/md/io/MdInput.h"
 
 namespace {
 using namespace psiqmd::pimd;

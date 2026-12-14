@@ -1,7 +1,9 @@
 #include "solver/md/MdSolver.h"
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
+#include <utility>
 
 #include "solver/md/NptIntegrator.h"
 #include "solver/md/NvtIntegrator.h"
@@ -9,8 +11,20 @@
 namespace psiqmd::pimd {
 
 namespace {
-EvaluationLayout md_layout(const System& system, const AbstractModel& model, const MdParameters& params) {
-    const bool periodic = !model.reference_cell().empty();
+// Allow only unit-conversion roundoff for an explicit fixed cell.
+bool same_fixed_cell(ConstView actual, ConstView reference) {
+    if (actual.size() != reference.size()) { return false; }
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+        if (!(std::abs(actual[i] - reference[i]) <=
+              8 * std::numeric_limits<Real>::epsilon() * std::abs(reference[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+EvaluationLayout md_layout(const System& system, const AbstractModel& model, const MdParameters& params,
+                           bool periodic) {
     if (params.barostat) {
         const auto mode     = params.barostat->mode;
         const auto required = mode == CellMode::Isotropic ? CellVariation::Isotropic
@@ -29,18 +43,22 @@ EvaluationLayout md_layout(const System& system, const AbstractModel& model, con
 
 MdSolver::MdSolver(const input::Json& root, const System& system, AbstractModel& model, GroupEvaluator& evaluator,
                    const std::string& directory, std::uint64_t seed)
-    : AbstractSolver(read_md_schedule(root)),
+    : MdSolver(MdInput(root, system, model), system, model, evaluator, directory, seed) {}
+
+MdSolver::MdSolver(MdInput input, const System& system, AbstractModel& model, GroupEvaluator& evaluator,
+                   const std::string& directory, std::uint64_t seed)
+    : AbstractSolver(input.schedule),
       evaluator_(evaluator),
       model_(model),
       seed_(seed),
-      parameters_(read_md_parameters(root, system)),
-      primary_(evaluator.add_model("primary", model, md_layout(system, model, parameters_))),
-      files_(root, system, model, parameters_, schedule_, directory) {
-    const auto& bath = parameters_.thermostat;
-    read_start(root, start_, system, &model, bath ? std::optional<Real>{bath->temperature} : std::nullopt);
+      parameters_(std::move(input.parameters)),
+      primary_(
+          evaluator.add_model("primary", model, md_layout(system, model, parameters_, !input.reference_cell.empty()))),
+      start_(std::move(input.start)),
+      files_(std::move(input.output), directory) {
     if (start_.initial) {
-        auto&      cell      = start_.initial->cell;
-        const auto reference = model.reference_cell();
+        auto&       cell      = start_.initial->cell;
+        const auto& reference = input.reference_cell;
         if (reference.empty() && !cell.empty()) { throw std::invalid_argument("isolated MD does not support a cell"); }
         if (parameters_.barostat) {
             if (cell.empty()) { cell = reference; }
@@ -101,13 +119,13 @@ void MdSolver::check_state() {
     if (parameters_.barostat) { validate_npt_state(*parameters_.barostat, trajectory_->state); }
 }
 
-void MdSolver::sample_observables(Step step) {
+void MdSolver::sample_observables(SamplePosition sample) {
     check_state();
     const auto& state     = trajectory_->state;
     const Real  kinetic   = kinetic_energy(parameters_, state);
     const Real  potential = state.force.energy[0];
     if (!std::isfinite(kinetic + potential)) { throw std::runtime_error("nonfinite MD energy"); }
-    files_.record(step, state, {potential, kinetic, potential + kinetic});
+    files_.record(sample, state, {potential, kinetic, potential + kinetic});
 }
 
 void MdSolver::write_checkpoint() {

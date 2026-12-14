@@ -33,10 +33,13 @@ AbstractSolver::AbstractSolver(Schedule schedule, bool supports_exchange) : sche
 void AbstractSolver::exchange(Step) { throw std::logic_error("missing exchange implementation"); }
 
 void AbstractSolver::record_sample(RunState& run, Step step) {
-    sample_observables(step);
+    SamplePosition sample{step, run.output.samples, std::nullopt};
+    if (schedule_.writes_frame(step)) { sample.frame_row = run.output.frames; }
+    sample_observables(sample);
+
     ++run.output.samples;
     run.output.last_sample = step;
-    if (schedule_.writes_frame(step)) {
+    if (sample.frame_row) {
         ++run.output.frames;
         run.output.last_frame = step;
     }

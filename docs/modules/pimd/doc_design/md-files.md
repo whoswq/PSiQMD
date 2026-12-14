@@ -6,7 +6,7 @@ Ordinary NVE and NVT files retain version 3. For [periodic GeneralFF](model/gene
 
 ## Record layout
 
-The [writer](../../../../src/pimd/solver/md/io/MdIO.cpp) preallocates the scheduled rows and binds the selected datasets once. Use only the first `valid_sample_count` and `valid_frame_count` rows. Each count has a corresponding `last_sample_step` or `last_frame_step` attribute, zero when empty. Steps, IDs and counts are unsigned 64-bit integers. Scientific data are binary64.
+[MdInput](../../../../src/pimd/solver/md/io/MdInput.h) resolves the column selection and capacities once per run. The [writer](../../../../src/pimd/solver/md/io/MdIO.cpp) uses these settings to bind the datasets once per trajectory. [AbstractSolver](../../../../src/pimd/core/control/AbstractSolver.cpp) supplies the step, the next sample row and the optional frame row. It advances the in-memory counts only after the writer flushes the data and then the progress attributes. Use only the first `valid_sample_count` and `valid_frame_count` rows. Each count has a corresponding `last_sample_step` or `last_frame_step` attribute, zero when empty. Steps, IDs and counts are unsigned 64-bit integers. Scientific data are binary64.
 
 | Trajectory dataset | Dimensions | Interpretation |
 | --- | --- | --- |
@@ -15,13 +15,13 @@ The [writer](../../../../src/pimd/solver/md/io/MdIO.cpp) preallocates the schedu
 | `frame_step`, `frame_time` | frames | Subset of the sample grid |
 | `position`, `momentum`, `gradient` | frames × D | Cartesian bohr, canonical momentum and positive gradient, atom then xyz |
 
-The [input selection](../doc_guide/md.md#choose-output-intervals) appears in `definition.output.frame_fields` in table order. With no fields the frame interval is zero and the writer omits all frame datasets. It flushes the sample and any frame before updating the progress attributes. If publication fails, discard the failed destination.
+The [input selection](../doc_guide/md.md#choose-output-intervals) appears in `definition.output.frame_fields` in table order. With no fields the frame interval is zero and the writer omits all frame datasets. If publication fails, discard the failed destination.
 
 A checkpoint holds a committed `step` attribute, two vectors of length D named `position` and `momentum`, and `rng_state` with 624 unsigned 32-bit engine words and one cursor. Each run writes its final step once. A positive checkpoint interval adds periodic saves. The leader exclusively creates a temporary file in the destination directory, closes it, reopens it with the [read-only interface](../../../../src/pimd/core/io/hdf5_io.h), compares the physical arrays and engine, then replaces the checkpoint by atomic rename. This requires filesystem support for atomic rename. It cannot guarantee recovery after power loss or detect arbitrary finite corruption.
 
 ## Variable cell records
 
-All version 4 trajectory files include `cell` and `volume`. The remaining fields in the table apply to NPT. They use the sample grid even if no frames are requested. The [version 4 writer](../../../../src/pimd/solver/md/io/NptIO.cpp) stores each matrix as nine row-major entries. Pressure means the internal pressure at the most recent piston kick. No additional force or momentum update occurs during output.
+All version 4 trajectory files include `cell` and `volume`. The remaining fields in the table apply to NPT. They use the sample grid even if no frames are requested. The [version 4 writer](../../../../src/pimd/solver/md/io/MdIO.cpp) stores each matrix as nine row-major entries. Pressure means the internal pressure at the most recent piston kick. No additional force or momentum update occurs during output.
 
 | Trajectory dataset | Dimensions | Interpretation |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ Version 4 checkpoints add `cell` (nine entries) to the particle and engine datas
 [Starting from saved data](../doc_guide/md.md#start-from-saved-data) starts a new run at step zero. Use the new input for the model, masses, integrator, baths, time step, layout and schedule. The source remains read-only.
 
 - A directory selects `checkpoint_NNNNNN.h5` by global trajectory ID. A direct path selects one checkpoint or the last valid trajectory frame. Both require `position` and `momentum`.
-- For periodic systems, version 3 supplies `definition.cell`. Version 4 supplies `cell` from the checkpoint or the sample whose `sample_step` matches the selected `frame_step`. Fixed-cell runs keep that cell. NPT reads the corresponding piston momentum when present. A fixed-cell source has no piston, so a new one starts at rest.
+- For periodic systems, version 3 supplies `definition.cell`. Version 4 supplies `cell` from the checkpoint or the sample whose `sample_step` matches the selected `frame_step`. Fixed-cell runs keep that cell. NPT reads the corresponding piston momentum only from version 4 when present. The piston starts at rest for version 4 without that dataset and for all version 3 sources. Both readers ignore any extra `piston_momentum` dataset in version 3.
 - `restore_rng` defaults to false. The new stream uses the run seed and global ID. With `true` the reader loads only the checkpoint engine from `rng_state`. The new `definition.random` records `restore_rng` and omits the unused seed. Trajectory frames have no engine.
 
 The reader checks the file format, units, required array types and dimensions. The solver checks finite values and the geometry required by the target model and piston. The user supplies a consistent particle order. Atomic values are read as stored, including from version 3 files without a [conversion label](units.md#codata-2022). Changing masses at fixed momentum changes kinetic energy.

@@ -1,11 +1,13 @@
 // Verify independent restart data, atomic replacement and last-frame selection.
 #include <chrono>
 #include <fstream>
+#include <utility>
 
 #include "../check.h"
 #include "core/io/hdf5_io.h"
 #include "model/ModelFactory.h"
 #include "solver/md/io/MdIO.h"
+#include "solver/md/io/MdInput.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -37,37 +39,41 @@ void primitives(const fs::path& path) {
     file.close();
     auto source = h5::open_file_readonly(path);
     check(h5::read_attribute<std::string>(source, "kind") == "test", "attribute");
-    h5::ScalarSeries<Step> scalar(source, "step", {2}, h5::Access::open);
-    h5::VectorSeries       vector(source, "pair", {2, 2}, h5::Access::open);
-    Array                  row(2);
-    Array                  whole(2);
+    const auto scalar = h5::open_scalar_series<Step>(source, "step", 2);
+    const auto vector = h5::open_vector_series(source, "pair", 2);
+    check(vector.extent(0) == 2, "inferred vector rows");
+    Array row(2);
+    Array whole(2);
     h5::read_vector(vector, 1, row);
     h5::read_dataset(source, "all", {1, 2}, whole);
     check(h5::read_scalar(scalar, 1) == 42 && row == values && whole == values, "HDF5 row and array round trip");
     reject("width", [&] { h5::read_vector(vector, 1, View(row).first(1)); });
-    reject("shape", [&] { h5::ScalarSeries<Real> wrong(source, "pair", {2}, h5::Access::open); });
+    reject("shape", [&] { h5::open_scalar_series<Real>(source, "pair", 2); });
+    reject("shape", [&] { h5::open_vector_series(source, "pair", 2, 1); });
+    reject("shape", [&] { h5::open_vector_series(source, "pair", 1); });
+    reject("shape", [&] { h5::open_vector_series(source, "step", 1); });
+    reject("type", [&] { h5::open_scalar_series<Real>(source, "step", 2); });
 }
 
 void exercise(const fs::path& root) {
     const auto   root_json = input::read_json(input);
     auto         model     = create_model(root_json.at("model"));
     const auto   system    = read_model_system(root_json.at("system"), *model);
-    const auto   params    = read_md_parameters(root_json, system);
-    const auto   schedule  = read_md_schedule(root_json);
-    MdIO         writer(root_json, system, *model, params, schedule, root);
+    MdInput      settings(root_json, system, *model);
+    MdIO         writer(std::move(settings.output), root);
     MdTrajectory live{RunState(2026, 0), MdState(9)};
     live.state.particles.position    = model->reference_position();
     live.state.particles.momentum[0] = 11;
     live.run.rng.discard(9);
     writer.open(live, false);
-    writer.record(0, live.state, {42, 7, 49});
+    writer.record({0, 0, 0}, live.state, {42, 7, 49});
     reject<std::logic_error>("committed", [&] { writer.write_checkpoint(live); });
     live.run.next_step = 4;
     live.run.phase     = Phase::committed;
     writer.write_checkpoint(live);
     live.state.particles.momentum[0] = 1;
-    writer.record(2, live.state, {42, 8, 50});
-    writer.record(4, live.state, {42, 9, 51});
+    writer.record({2, 1, std::nullopt}, live.state, {42, 8, 50});
+    writer.record({4, 2, 1}, live.state, {42, 9, 51});
     live.run.next_step    = 5;
     const auto checkpoint = root / "checkpoint_000000.h5";
     std::ofstream(checkpoint.string() + ".tmp") << "keep";
@@ -88,7 +94,7 @@ void exercise(const fs::path& root) {
           "previous checkpoint lost or segment not reset");
     // A caller can pass a new state on each record. A short array must never publish a row.
     writer.open({RunState(2026, 1), MdState(9)}, false);
-    reject("width", [&] { writer.record(0, MdState(8), {42, 7, 49}); });
+    reject("width", [&] { writer.record({0, 0, 0}, MdState(8), {42, 7, 49}); });
     writer.close();
     auto failed = h5::open_file_readonly(root / "trajectory_000001.h5");
     check(h5::read_attribute<Step>(failed, "valid_sample_count") == 0 &&

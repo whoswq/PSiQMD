@@ -18,6 +18,7 @@
 #include "solver/Initialization.h"
 #include "solver/md/MdSolverState.h"
 #include "solver/md/io/MdIO.h"
+#include "solver/md/io/MdInput.h"
 
 namespace psiqmd::pimd {
 
@@ -31,11 +32,14 @@ class MdSolver final : public AbstractSolver {
     const char* completion_message() const override { return "Classical MD completed."; }
 
    private:
+    MdSolver(MdInput input, const System& system, AbstractModel& model, GroupEvaluator& evaluator,
+             const std::string& directory, std::uint64_t seed);
+
     // The core time loop invokes these operations on the group leader.
     RunState& initialize_trajectory(Step id) override;
     void      advance_step(Step step) override;
     void      check_state() override;
-    void      sample_observables(Step step) override;
+    void      sample_observables(SamplePosition sample) override;
     void      write_checkpoint() override;
     void      finalize_trajectory() override;
 

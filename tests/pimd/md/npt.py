@@ -275,6 +275,24 @@ def fresh_pressure(directory, source, index=0):
             assert f[field][0] == 0
 
 
+def fixed_source_extra_piston(root):
+    # Both v3 sources describe the same endpoint. Extra fields cannot start a piston.
+    case = case_for()
+    case["control"]["nstep"] = 1
+    run(fixed_case(case, "BAOAB"), root / "v3")
+    for source, name in ((CHECKPOINT, "v3-checkpoint"), (TRAJECTORY, "v3-frame")):
+        path = root / "v3" / source
+        with h5py.File(path, "r+") as f:
+            assert f.attrs["format_version"] == 3
+            piston = np.zeros(9)
+            piston[0] = 2.5
+            f["piston_momentum"] = piston if source == CHECKPOINT else np.tile(piston, (2, 1))
+        run(restart(case, path, restore=False), root / name)
+        with h5py.File(root / name / TRAJECTORY) as f:
+            np.testing.assert_array_equal(f["piston_momentum"][0], 0)
+    compare_runs(root / "v3-checkpoint", root / "v3-frame")
+
+
 def cross_ensemble(root):
     case = case_for()
     case["control"]["nstep"] = 5
@@ -457,6 +475,24 @@ def frame_geometry(root):
     run(target, root / "missing-frame-cell", error="missing cell")
 
 
+def estimator_selection(root):
+    case = case_for()
+    case["control"]["nstep"] = 1
+    case["estimators"] = ["volume", "total_energy", "pressure"]
+    run(case, root / "selected")
+    with h5py.File(root / "selected" / TRAJECTORY) as f:
+        keys = json.loads(f.attrs["definition"])["estimators"]
+        assert keys == case["estimators"] + ["cell", "piston_momentum", "virial", "force_cell",
+                                             "pressure_volume", "pressure_virial", "pressure_tensor"]
+        assert set(keys) <= set(f) and "kinetic_energy" not in f and "potential_energy" not in f
+    case["estimators"] = ["pressure", "pressure"]
+    run(case, root / "duplicate", error="duplicate estimator")
+    case["estimators"] = ["pressure_tensor"]
+    case["barostat"]["type"] = "isotropic"
+    del case["barostat"]["constraint"], case["barostat"]["measure"]
+    run(case, root / "unsupported-tensor", error="unsupported")
+
+
 def variants(root):
     for method in ("OCDAB", "ODABC", "GROMACS_vv", "GROMACS_vv_avek", "OABCD", "OABDC"):
         case = case_for(method)
@@ -507,7 +543,9 @@ def main():
         if not mpi:
             run(EXAMPLE, root / "example")
             verify(root / "example", 100)
+            estimator_selection(root)
             variants(root)
+            fixed_source_extra_piston(root)
             cross_ensemble(root)
             topology_change(root)
             checkpoint_inputs(root)

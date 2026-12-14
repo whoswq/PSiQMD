@@ -24,7 +24,7 @@ class AbstractSolver {
     virtual void      advance_step(Step step)        = 0;
     virtual void      check_state()                  = 0;
     // Compute observables and publish the entire sample (including any frame) or throw.
-    virtual void sample_observables(Step step) = 0;
+    virtual void sample_observables(SamplePosition sample) = 0;
     // Only complete md_mc blocks exchange, after recording the pre-exchange state.
     virtual void exchange(Step step);
 

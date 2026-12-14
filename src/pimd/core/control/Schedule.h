@@ -1,11 +1,20 @@
 // Trajectory time grid and event intervals shared by input preparation and control.
 #pragma once
 
+#include <optional>
+
 #include "core/types/scalar.h"
 
 namespace psiqmd::pimd {
 
 enum class Flow { time_evolution, md_mc };
+
+/// Destination of one sample. The leader advances progress only after publication succeeds.
+struct SamplePosition {
+    Step                step;        ///< Completed step, including zero for the initial sample
+    Step                sample_row;  ///< Zero-based sample index
+    std::optional<Step> frame_row;   ///< Zero-based frame index when this sample includes a frame
+};
 
 // Fixed time grid in completed steps. Zero disables an interval. An exchange follows each complete block in md_mc.
 struct Schedule {

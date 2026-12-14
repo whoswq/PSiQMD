@@ -14,23 +14,28 @@ void File::close() {
 
 VectorSeries create_vector_series(File& file, const std::string& key, std::size_t rows, std::size_t width) {
     return {
-        file, key, {rows, width},
-          Access::create
+        file, key, {rows, width}
     };
 }
 
-void write_bound_vector(const VectorSeries& field, std::size_t row, const Real* values) {
-    field.dataset().select({row, 0}, {1, field.extent(1)}).write_raw(values);
+VectorSeries open_vector_series(const File& file, const std::string& key, std::size_t width,
+                                std::optional<std::size_t> rows) {
+    return {file, key, rows, {width}};
 }
 
+namespace {
+HighFive::Selection vector_row(const VectorSeries& field, std::size_t row, std::size_t width) {
+    if (width != field.extent(1)) { throw std::invalid_argument("HDF5 vector width mismatch"); }
+    return field.dataset().select({row, 0}, {1, width});
+}
+}  // namespace
+
 void write_vector(const VectorSeries& field, std::size_t row, ConstView values) {
-    if (values.size() != field.extent(1)) { throw std::invalid_argument("HDF5 vector width mismatch"); }
-    write_bound_vector(field, row, values.data());
+    vector_row(field, row, values.size()).write_raw(values.data());
 }
 
 void read_vector(const VectorSeries& field, std::size_t row, View values) {
-    if (values.size() != field.extent(1)) { throw std::invalid_argument("HDF5 vector width mismatch"); }
-    field.dataset().select({row, 0}, {1, field.extent(1)}).read(values.data());
+    vector_row(field, row, values.size()).read(values.data());
 }
 
 void check_size(const Shape& shape, std::size_t elements) {

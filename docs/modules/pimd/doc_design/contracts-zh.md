@@ -25,7 +25,7 @@
 
 仅检查布局时调用 `parse_layout`，允许旧的 `solver_parm` 和仅含布局字段的新输入。缺省的轨迹数和珠子数均取 1。准备完整计算时，[Simulation](../../../../src/pimd/cpprun/Simulation.cpp) 核对布局计数，再调用[求解器工厂](../../../../src/pimd/solver/SolverFactory.cpp)。MD 文件定义固定为单珠，读取时核对珠子数。每条轨迹的进程数可以改变。
 
-[MD 输入](../../../../src/pimd/solver/md/io/MdIO.h)与[环聚合物声明式输入](../../../../src/pimd/solver/ring_polymer/RingPolymerInput.h)只接受结构化输入，拒绝未知字段、缺失的必填项、类型错误和不支持的方法组合。各分区的约定如下。
+[MD 输入](../../../../src/pimd/solver/md/io/MdInput.h)与[环聚合物声明式输入](../../../../src/pimd/solver/ring_polymer/RingPolymerInput.h)只接受结构化输入，拒绝未知字段、缺失的必填项、类型错误和不支持的方法组合。各分区的约定如下。
 
 | 字段 | 约定 |
 | --- | --- |
@@ -70,7 +70,7 @@
 
 ## 一条轨迹的提交顺序
 
-[AbstractSolver::run_trajectory](../../../../src/pimd/core/control/AbstractSolver.cpp) 先初始化并按需采样第 0 步。每一步依次推进、按需检查、推进步号、按需采样、在完整块末尾交换，然后提交。周期检查点与最终检查点重合时只写一次。采样成功后才递增记录数。执行中途出现异常将轨迹标为失败，禁止把失败状态写成有效检查点。
+[AbstractSolver::run_trajectory](../../../../src/pimd/core/control/AbstractSolver.cpp) 先初始化并按需采样第 0 步。每一步依次推进、按需检查、推进步号、按需采样、在完整块末尾交换，然后提交。周期检查点与最终检查点重合时只写一次。控制层从 `RunState.output` 取得下一条采样和可选帧的行号，通过 [`SamplePosition`](../../../../src/pimd/core/control/Schedule.h) 连同步号交给求解器。两组行号都从零开始。写入器更新文件内的有效记录数并刷新成功后，控制层才提交内存中的进度。执行中途出现异常将轨迹标为失败，禁止把失败状态写成有效检查点。
 
 [attempt_trial](../../../../src/pimd/core/control/TrialMove.h) 在独立缓冲区构造候选状态，接受时交换整个状态，拒绝时保留已经消耗的随机数。
 
@@ -84,6 +84,6 @@
 
 ## 恢复接口
 
-[MD 文件接口](md-files.md#recovery) 读取给定的位置和动量，按本次输入从第 0 步开始模拟。周期体系读取实际晶胞。定盒模拟固定该晶胞，NPT 取晶胞行列式为体积，读取已有的活塞动量，新活塞从静止开始。每次启动都重新求力，NPT 同时初始化压力和活塞传播快照。热浴周期从零计数。
+[MD 文件接口](md-files.md#recovery) 读取给定的位置和动量，按本次输入从第 0 步开始模拟。周期体系读取实际晶胞。定盒模拟固定该晶胞，NPT 取晶胞行列式为体积，从版本 4 文件读取已有的活塞动量。版本 3 文件和缺少活塞动量的版本 4 文件都让新活塞从静止开始。每次启动都重新求力，NPT 同时初始化压力和活塞传播快照。热浴周期从零计数。
 
 `restore_rng=true` 只从检查点恢复随机数流。轨迹文件只提供最后一个有效帧，晶胞和活塞动量取同一步的采样值。[重启测试](../../../../tests/pimd/md/npt_restart.cpp) 比较从文件读入与用同一组物理量直接初始化的结果。

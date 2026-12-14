@@ -10,11 +10,13 @@
 
 #include <hdf5.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <filesystem>
 #include <highfive/H5File.hpp>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -38,10 +40,12 @@ File create_file(const std::filesystem::path& path);
 /// Open an existing trajectory or checkpoint without write access.
 File open_file_readonly(const std::filesystem::path& path);
 
-/// Create a scalar file attribute.
+using Attribute = HighFive::Attribute;
+
+/// Keep the returned handle only for attributes updated during publication.
 template <class T>
-void write_attribute(File& file, const std::string& key, const T& value) {
-    file.createAttribute(key, value);
+Attribute write_attribute(File& file, const std::string& key, const T& value) {
+    return file.createAttribute(key, value);
 }
 
 /// Read one scalar attribute with the requested HDF5 type.
@@ -71,15 +75,14 @@ using Shape = std::vector<std::size_t>;
 /// Require the product of all extents to match the caller's buffer size.
 void check_size(const Shape& shape, std::size_t elements);
 
-/// Return a dataset handle after checking the element type, rank and all extents.
+namespace detail {
 template <class T>
-HighFive::DataSet open_dataset(const File& file, const std::string& key, const Shape& shape) {
-    auto field = file.getDataSet(key);
-    if (field.getDimensions() != shape || !(field.getDataType() == HighFive::create_datatype<T>())) {
+void check_dataset(const HighFive::DataSet& data, const std::string& key, bool shape_matches) {
+    if (!shape_matches || !(data.getDataType() == HighFive::create_datatype<T>())) {
         throw std::invalid_argument("invalid HDF5 type or shape for " + key);
     }
-    return field;
 }
+}  // namespace detail
 
 /// Create a dataset and write the caller's contiguous row-major array.
 template <class Container>
@@ -93,32 +96,36 @@ void write_dataset(File& file, const std::string& key, const Shape& shape, const
 template <class Container>
 void read_dataset(const File& file, const std::string& key, const Shape& shape, Container& values) {
     check_size(shape, values.size());
-    const auto field = open_dataset<typename Container::value_type>(file, key, shape);
+    const auto field = file.getDataSet(key);
+    detail::check_dataset<typename Container::value_type>(field, key, field.getDimensions() == shape);
     field.read(values.data());
 }
-
-/// Create a series or open an existing dataset with a matching layout.
-enum class Access { create, open };
 
 /// A series owns one dataset handle in the caller's file. The first axis gives
 /// the allocated row count. The solver tracks the committed prefix separately.
 template <class T, std::size_t Rank>
 class Series {
    public:
-    Series(File& file, const std::string& key, const std::array<std::size_t, Rank>& extents, Access access)
-        : extents_(extents), data_(bind(file, key, access)) {}
+    /// Allocate all rows, including any unused capacity.
+    Series(File& file, const std::string& key, const std::array<std::size_t, Rank>& extents)
+        : extents_(extents), data_(file.createDataSet<T>(key, HighFive::DataSpace(extents))) {}
+
+    /// Validate rank, element type and any known extents on the same handle used for reads.
+    Series(const File& file, const std::string& key, std::optional<std::size_t> rows,
+           const std::array<std::size_t, Rank - 1>& components)
+        : data_(file.getDataSet(key)) {
+        const auto shape   = data_.getDimensions();
+        const bool matches = shape.size() == Rank && (!rows || shape.front() == *rows) &&
+                             std::equal(components.begin(), components.end(), shape.begin() + 1);
+        detail::check_dataset<T>(data_, key, matches);
+        std::copy(shape.begin(), shape.end(), extents_.begin());
+    }
 
     /// The returned reference borrows the handle for the lifetime of this series.
     const HighFive::DataSet& dataset() const { return data_; }
     std::size_t              extent(std::size_t axis) const { return extents_.at(axis); }
 
    private:
-    HighFive::DataSet bind(File& file, const std::string& key, Access access) const {
-        const Shape shape(extents_.begin(), extents_.end());
-        if (access == Access::create) { return file.createDataSet<T>(key, HighFive::DataSpace(shape)); }
-        return open_dataset<T>(file, key, shape);
-    }
-
     std::array<std::size_t, Rank> extents_;  ///< [rows] for scalars or [rows, width] for vectors
     HighFive::DataSet             data_;     ///< Handle bound at construction
 };
@@ -131,11 +138,21 @@ using VectorSeries = Series<Real, 2>;
 /// Allocate one scalar per scheduled row before sampling begins.
 template <class T>
 ScalarSeries<T> create_scalar_series(File& file, const std::string& key, std::size_t rows) {
-    return {file, key, {rows}, Access::create};
+    return {file, key, {rows}};
+}
+
+/// Open a scalar column with the same row count as its companion columns.
+template <class T>
+ScalarSeries<T> open_scalar_series(const File& file, const std::string& key, std::size_t rows) {
+    return {file, key, rows, {}};
 }
 
 /// Allocate a [rows, width] series with contiguous components in each row.
 VectorSeries create_vector_series(File& file, const std::string& key, std::size_t rows, std::size_t width);
+
+/// Omit rows for the first column of a grid and use extent(0) to check the others.
+VectorSeries open_vector_series(const File& file, const std::string& key, std::size_t width,
+                                std::optional<std::size_t> rows = std::nullopt);
 
 /// Write one zero-based row without advancing the committed count.
 template <class T>
@@ -155,8 +172,5 @@ T read_scalar(const ScalarSeries<T>& field, std::size_t row) {
 void write_vector(const VectorSeries& field, std::size_t row, ConstView values);
 /// Fill the caller's buffer after matching its width to extent(1).
 void read_vector(const VectorSeries& field, std::size_t row, View values);
-
-/// Borrow extent(1) contiguous reals for one write. The caller checks the width at setup.
-void write_bound_vector(const VectorSeries& field, std::size_t row, const Real* values);
 
 }  // namespace psiqmd::pimd::h5

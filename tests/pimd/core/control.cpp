@@ -243,8 +243,8 @@ class TraceSolver final : public AbstractSolver {
         check(run.next_step % 2 == 0 && frame_.integration_gradient()[0] == 3, "check before commit");
         trace += 'C';
     }
-    void sample_observables(Step step) override {
-        check(run.next_step == step + 1 && frame_.physical().energy[0] == polymer_.q[0], "sample endpoint");
+    void sample_observables(SamplePosition sample) override {
+        check(run.next_step == sample.step + 1 && frame_.physical().energy[0] == polymer_.q[0], "sample endpoint");
         trace += 'S';
     }
     void exchange(Step step) override {

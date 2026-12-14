@@ -44,7 +44,7 @@ class ProbeSolver final : public AbstractSolver {
     }
     void advance_step(Step) override { test_(state_->trajectory_id); }
     void check_state() override {}
-    void sample_observables(Step) override {}
+    void sample_observables(SamplePosition) override {}
     void write_checkpoint() override {}
     void finalize_trajectory() override {}
 

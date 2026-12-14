@@ -27,7 +27,7 @@
 | [model/](../../../src/pimd/model/ModelFactory.cpp) | 绑定单构型势能与导数函数，包含六种小分子势与 GeneralFF |
 | [solver/](../../../src/pimd/solver/SolverFactory.cpp) | 组装经典 MD 轨迹，实现完整更新与 Langevin 恒温器 |
 
-[势能接口](../../../src/pimd/core/evaluation/AbstractModel.h)和[求解器执行接口](../../../src/pimd/core/control/AbstractSolver.h)属于 `core/`。各实现自行解析专用参数并管理状态。注册方式见[模块分工](../../modules/pimd/doc_design/architecture-zh.md)。`psipimd` 支持[四种并行布局](../../modules/pimd/doc_guide/startup.md#choose-a-layout)和[经典 MD](../../modules/pimd/doc_guide/md.md)。[MD 文件](../../modules/pimd/doc_design/md-files.md)使用版本 3，轨迹组根独立读写串行 HDF5。
+[势能接口](../../../src/pimd/core/evaluation/AbstractModel.h)和[求解器执行接口](../../../src/pimd/core/control/AbstractSolver.h)属于 `core/`。各实现自行解析专用参数并管理状态。注册方式见[模块分工](../../modules/pimd/doc_design/architecture-zh.md)。`psipimd` 支持[四种并行布局](../../modules/pimd/doc_guide/startup.md#choose-a-layout)和[经典 MD](../../modules/pimd/doc_guide/md.md)。[MD 文件](../../modules/pimd/doc_design/md-files.md)按轨迹选择格式。普通定盒模拟使用版本 3，NPT 模拟以及固定其导入晶胞的模拟使用版本 4。每个轨迹组的组根独立读写串行 HDF5。
 
 ### PIMD 的构建目标
 
@@ -38,7 +38,7 @@
 | `psipimd` | Simulation 构造模型和求解器 | `pimd_models`、`pimd_solvers`、gflags、glog 和仓库版本信息 |
 | `pimd_solvers`、`pimd_models` | 分别按方法名和模型名登记工厂 | 各自目录中的实现目标 |
 | `pimd_md` | 组装经典 MD 轨迹 | `pimd_evaluation`、`pimd_md_io` |
-| `pimd_md_io` | 解析 MD 参数，管理 MD 文件格式、轨迹和检查点 | `pimd_md_dynamics`、`pimd_initialization`、`pimd_io` |
+| `pimd_md_io` | 解析 MD 参数，管理 MD 文件格式、轨迹和检查点 | `pimd_md_dynamics`、`pimd_initialization`，私有依赖 `pimd_io` |
 | `pimd_md_dynamics` | [MD 参数与轨迹状态](../../../src/pimd/solver/md/MdSolverState.h)的准备和检查，velocity Verlet、BAOAB、OBABO 和[经典 NPT](../../modules/pimd/doc_design/solvers/npt.md) 整步更新 | `pimd_barostat` |
 | `pimd_barostat` | 压力估计、活塞、晶胞与粒子的耦合传播 | `pimd_thermostat` |
 | `pimd_initialization`、`pimd_thermostat` | 笛卡尔初态与调度参数、Langevin 参数与动量更新 | `pimd_core` |

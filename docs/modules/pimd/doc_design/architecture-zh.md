@@ -36,7 +36,8 @@
 | [MdSolverState](../../../../src/pimd/solver/md/MdSolverState.h) | `MdParameters` 定义两种分裂的参数和整步函数类型。`MdTrajectory` 组合 `MdState` 与运行进度。[构造与校验](../../../../src/pimd/solver/md/MdSolverState.cpp)供求解器与独立测试共用 |
 | [NvtIntegrator](../../../../src/pimd/solver/md/NvtIntegrator.cpp) | 定胞 NVE 与 NVT 共用动量和坐标更新。NVE 无热浴，BAOAB 在中点做一次整步热浴，OBABO 在两端各做一次半步热浴 |
 | [NptIntegrator](../../../../src/pimd/solver/md/NptIntegrator.cpp) | [九种 NPT 分裂](solvers/npt.md#complete-steps)用函数规定子步次序。[`NptOperations`](../../../../src/pimd/solver/md/NptIntegrator.h)在一步内共用轨迹、回调、随机引擎和矩阵缓存。分裂表给出热浴时长和输出阶段 |
-| [输入](../../../../src/pimd/solver/md/io/MdInput.cpp)与[文件读写](md-files.md) | 解析单位和选项，写出已提交的状态。重启只读初态及可选的随机流，求解器重新求力并初始化压力 |
+| [MdInput](../../../../src/pimd/solver/md/io/MdInput.cpp) | 解析参数、初态和调度，确定各输出列与容量，生成文件头模板 |
+| [MdIO](../../../../src/pimd/solver/md/io/MdIO.cpp) | 根据每条轨迹的实际晶胞和随机流补全[文件头](md-files.md)，按控制层给出的行号写入采样和帧。重启时读取物理初态及可选的随机流，求解器重新求力并初始化压力 |
 
 未来 PIMD 可沿用这一分工。定胞和变胞共用[环聚合物状态](../../../../src/pimd/solver/ring_polymer/RingPolymerState.h)和求值流程。坐标变换、采样质量、弹簧传播、压力估计及哪些自由度随晶胞缩放由具体方法定义。不能将 `[B,D]` 展平后直接套用[经典压力公式](../../../../src/pimd/solver/barostat/Pressure.cpp)，否则会把珠子计入物理粒子数。
 

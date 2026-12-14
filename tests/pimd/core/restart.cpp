@@ -37,7 +37,13 @@ class SegmentSolver final : public AbstractSolver {
     void check_state() override {
         if (fault == Fault::check) { throw std::runtime_error("check failed"); }
     }
-    void sample_observables(Step step) override {
+    void sample_observables(SamplePosition sample) override {
+        const auto step = sample.step;
+        check(sample.sample_row == samples.size(), "sample row before publication");
+        if (schedule_.frame_interval == 4) {
+            const std::optional<Step> expected = step % 4 == 0 ? std::optional<Step>(step / 4) : std::nullopt;
+            check(sample.frame_row == expected, "frame row before publication");
+        }
         if (fault == Fault::record && step == 2) { throw std::runtime_error("record failed"); }
         samples.push_back(step);
     }
@@ -94,11 +100,12 @@ void failures() {
     reject("multiple", [] { SegmentSolver invalid({Flow::time_evolution, 8, 0, 2, 0, 0, false, 3}); });
     reject("exchange", [] { SegmentSolver invalid({Flow::md_mc, 8, 0, 2, 0, 2}); });
 
-    SegmentSolver solver({Flow::time_evolution, 3, 1, 1, 1});
+    SegmentSolver solver({Flow::time_evolution, 3, 1, 1, 1, 0, false, 1});
     using Fault  = SegmentSolver::Fault;
     solver.fault = Fault::record;
     reject<std::runtime_error>("record failed", [&] { solver.run_trajectory(1); });
     check(solver.run.phase == Phase::failed && solver.run.output.samples == 1 && solver.run.output.last_sample == 1 &&
+              solver.run.output.frames == 1 && solver.run.output.last_frame == 1 &&
               solver.checkpoints == std::vector<Step>{1} && !solver.finalized,
           "failed record published");
     solver.fault = Fault::stale;

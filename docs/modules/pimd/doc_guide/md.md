@@ -154,6 +154,6 @@ Run `./build/psipimd -p restart.json -d water-next`. Each trajectory starts at s
 
 - A directory selects one checkpoint per trajectory ID. A single checkpoint supplies the same state to every trajectory, including the same stream if restored. A trajectory file supplies the last valid frame with both positions and momenta. This frame can precede the final step.
 - `restore_rng` defaults to false. Set `random.seed` for a reproducible new stream or omit it for a generated seed. Use `true` to read the checkpoint stream. Trajectory frames have no random stream.
-- Periodic runs use the imported cell. NPT uses its determinant as the volume and reads the piston momentum if present. A new piston starts at rest. NVE and NVT keep the cell fixed.
+- Periodic runs use the imported cell. NPT uses its determinant as the volume. It reads piston momentum from version 4 files when available. Otherwise the piston starts at rest. NVE and NVT keep the cell fixed.
 
 Each run recomputes the force and, in NPT, the initial pressure. Both baths start their intervals at zero. Restoring the stream alone need not reproduce uninterrupted NPT dynamics. See the [file contract](../doc_design/md-files.md#recovery).
