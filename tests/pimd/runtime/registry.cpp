@@ -1,7 +1,7 @@
 // Follow the executable's factory path without creating any trajectory files.
 #include <string_view>
 
-#include "check.h"
+#include "../check.h"
 #include "model/ModelFactory.h"
 #include "solver/SolverFactory.h"
 

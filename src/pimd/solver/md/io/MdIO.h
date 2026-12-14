@@ -12,6 +12,9 @@ namespace psiqmd::pimd {
 struct MdParameters;
 struct MdState;
 
+// Compare two row-major cells in bohr allowing only unit conversion roundoff.
+bool same_fixed_cell(ConstView actual, ConstView reference);
+
 // Parse the recording schedule and integrator settings before allocating a trajectory.
 std::vector<std::string> read_frame_fields(const input::Json& output);
 Schedule                 read_md_schedule(const input::Json& root);

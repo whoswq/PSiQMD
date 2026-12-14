@@ -1,7 +1,7 @@
 #include <cmath>
 #include <limits>
 
-#include "check.h"
+#include "../check.h"
 #include "core/math/constants.h"
 #include "core/math/physics.h"
 #include "core/math/random.h"

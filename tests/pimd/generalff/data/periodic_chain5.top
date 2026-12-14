@@ -1,0 +1,53 @@
+[ defaults ]
+; nbfunc        comb-rule       gen-pairs       fudgeLJ fudgeQQ
+1               2               yes             0.5          0.83333333
+
+[ atomtypes ]
+; name    at.num    mass    charge ptype  sigma      epsilon
+CT             6  12.010000  0.00000000  A     0.33996695      0.4577296
+CM             6  12.010000  0.00000000  A     0.34999847       0.359824
+
+
+[ moleculetype ]
+; Name            nrexcl
+MOL          3
+
+[ atoms ]
+;   nr       type  resnr residue  atom   cgnr    charge       mass  typeB    chargeB      massB
+; residue    1 MOL rtp MOL q 0.0
+    1         CT      1    MOL     C0      1 -0.20000000  12.010000   ; qtot -0.200000
+    2         CM      1    MOL     C1      2 0.10000000  12.010000   ; qtot -0.100000
+    3         CT      1    MOL     C2      3 0.20000000  12.010000   ; qtot 0.100000
+    4         CM      1    MOL     C3      4 0.10000000  12.010000   ; qtot 0.200000
+    5         CT      1    MOL     C4      5 -0.20000000  12.010000   ; qtot 0.000000
+
+[ bonds ]
+;    ai     aj funct         c0         c1         c2         c3
+      1      2     1   0.15260 259408.000000
+      2      3     1   0.15260 259408.000000
+      3      4     1   0.15260 259408.000000
+      4      5     1   0.15260 259408.000000
+
+[ pairs ]
+;    ai     aj funct         c0         c1         c2         c3
+      1      4     1
+      2      5     1
+
+[ angles ]
+;    ai     aj     ak funct         c0         c1         c2         c3
+      1      2      3     1   112.0000000 401.664000
+      2      3      4     1   112.0000000 401.664000
+      3      4      5     1   112.0000000 401.664000
+
+[ dihedrals ]
+;    ai     aj     ak     al funct         c0         c1         c2         c3         c4         c5
+      1      2      3      4     1  0.0000000  0.6527040  3
+      2      3      4      5     1  0.0000000  0.6527040  3
+
+[ system ]
+; Name
+Generic title
+
+[ molecules ]
+; Compound       #mols
+MOL                  8

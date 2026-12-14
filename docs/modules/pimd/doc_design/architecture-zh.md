@@ -2,7 +2,7 @@
 
 **让可以独立改变的科学选择在代码中也能独立改变。** 选势能面、选坐标表示、选系综、选积分器和分配 MPI 进程，分别回答不同的问题。如果换一种并行布局就得改积分公式，或者增加一个估计量就得改力场的继承关系，应当先检查这些职责在哪里混到了一起。
 
-[接口与验证范围](contracts-zh.md)列出了实现入口和验证依据。目前可运行[小分子力场](model/smallmol.md)的[经典 MD](solvers/md.md)。环聚合物支持参数解析和状态存储，文中的路径积分传播仅作设计示例。
+[接口与验证范围](contracts-zh.md)列出了实现入口和验证依据。[经典 MD](solvers/md.md) 支持[孤立小分子](model/smallmol.md)和固定正交晶胞下的 [GeneralFF](model/generalff.md)。环聚合物支持参数解析和状态存储，文中的路径积分传播仅作设计示例。
 
 ## 核心目录与依赖
 
@@ -36,7 +36,7 @@
 
 1. 在 `model/` 下直接继承 [AbstractModel](../../../../src/pimd/core/evaluation/AbstractModel.h)，将具体类标为 `final`。说明原子顺序、单位和支持的导数，实现单构型求值和体系检查。可参考 [SmallMoleculeModel](../../../../src/pimd/model/molecular_pes/SmallMoleculeModel.cpp)。
 2. 在[模型工厂](../../../../src/pimd/model/ModelFactory.cpp)解析 `model.type` 及专用参数，更新构建目标。用独立参考值验证能量和导数，并覆盖不支持的输入。
-3. C++ 调用者可在同一 `GroupEvaluator` 上按相同顺序调用 `add_model`，用 `model_index` 按名称取得编号，再用 `evaluate` 分别求值。每个请求指定独立的输出缓冲区和导数需求。求解器决定哪一项参与传播。参见[双模型测试](../../../../tests/pimd/group_evaluation.cpp)。命令行目前仍只读取一个模型。
+3. C++ 调用者可在同一 `GroupEvaluator` 上按相同顺序调用 `add_model`，用 `model_index` 按名称取得编号，再用 `evaluate` 分别求值。每个请求指定独立的输出缓冲区和导数需求。求解器决定哪一项参与传播。参见[双模型测试](../../../../tests/pimd/parallel/group_evaluation.cpp)。命令行目前仍只读取一个模型。
 
 ## 从一个构型到一次观测
 

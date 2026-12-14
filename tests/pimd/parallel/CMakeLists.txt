@@ -1,0 +1,22 @@
+pimd_test(partition pimd_parallel)
+
+add_executable(test_pimd_parallel parallel.cpp group_evaluation.cpp)
+target_link_libraries(test_pimd_parallel PRIVATE pimd_evaluation)
+add_dependencies(pimd_tests test_pimd_parallel)
+add_test(NAME pimd_no_para COMMAND test_pimd_parallel no_para)
+set_tests_properties(pimd_no_para PROPERTIES TIMEOUT 30)
+
+if(MPIEXEC_EXECUTABLE)
+    function(pimd_mpi_case name ranks)
+        add_test(NAME pimd_${name} COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" "${ranks}"
+            ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:test_pimd_parallel>" ${MPIEXEC_POSTFLAGS} "${name}")
+        set_tests_properties(pimd_${name} PROPERTIES TIMEOUT 45 PROCESSORS ${ranks})
+    endfunction()
+    pimd_mpi_case(traj_para 4)
+    pimd_mpi_case(calc_para 3)
+    pimd_mpi_case(calc_empty 4)
+    pimd_mpi_case(hybrid_empty 4)
+    pimd_mpi_case(hybrid_para 8)
+else()
+    message(WARNING "MPI launcher missing. Multi-process PIMD tests cannot run.")
+endif()

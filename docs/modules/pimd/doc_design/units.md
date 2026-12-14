@@ -20,6 +20,6 @@ The [model reader](../../../../src/pimd/model/ModelFactory.cpp) checks a fixed m
 
 ## Checks
 
-The [math test](../../../../tests/pimd/math.cpp) checks existing scales exactly. Independent decimal calculations use $a_0=\hbar^2/(m_e k_e e^2)$ and $E_\mathrm{h}=k_e e^2/a_0$ with electron mass $m_e$, Coulomb constant $k_e$ and elementary charge $e$. One hartree gives 627.5094742071363 kcal/mol or 219474.63146818128 inverse centimetres. The test allows a relative error of 2e-14 for rounded binary64 conversions.
+The [math test](../../../../tests/pimd/core/math.cpp) checks existing scales exactly. Independent decimal calculations use $a_0=\hbar^2/(m_e k_e e^2)$ and $E_\mathrm{h}=k_e e^2/a_0$ with electron mass $m_e$, Coulomb constant $k_e$ and elementary charge $e$. One hartree gives 627.5094742071363 kcal/mol or 219474.63146818128 inverse centimetres. The test allows a relative error of 2e-14 for rounded binary64 conversions.
 
-The [element test](../../../../tests/pimd/element.cpp) checks ordering, uniqueness, positivity, round trips and selected source values. [Input checks](../../../../tests/pimd/control.cpp) cover dimension and unit errors. The [MD tests](../../../../tests/pimd/md.py) compare trajectories for isotope labels and explicit masses, and verify kinetic energy after importing momentum with changed masses.
+The [element test](../../../../tests/pimd/core/element.cpp) checks ordering, uniqueness, positivity, round trips and selected source values. [Input checks](../../../../tests/pimd/core/control.cpp) cover dimension and unit errors. The [MD tests](../../../../tests/pimd/md/md.py) compare trajectories for isotope labels and explicit masses, and verify kinetic energy after importing momentum with changed masses.

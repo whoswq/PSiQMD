@@ -1,3 +1,5 @@
+#include <cmath>
+#include <limits>
 #include <set>
 
 #include "solver/md/MdSolver.h"
@@ -6,6 +8,18 @@
 namespace psiqmd::pimd {
 
 using namespace input;
+
+bool same_fixed_cell(ConstView actual, ConstView reference) {
+    if (actual.size() != reference.size()) { return false; }
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+        if (!(std::abs(actual[i] - reference[i]) <=
+              8 * std::numeric_limits<Real>::epsilon() * std::abs(reference[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Canonical field order is shared by file metadata and the writer.
 std::vector<std::string> read_frame_fields(const Json& output) {
     fields(output, "output", {"checkpoint_interval", "frame_interval", "frame_fields"});

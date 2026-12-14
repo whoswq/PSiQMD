@@ -2,6 +2,8 @@
 
 Each group leader writes one trajectory and one independent checkpoint per global ID. Both use the [version 3 header](../../../../src/pimd/solver/md/io/MdIO.cpp) with attributes `format_version`, `kind`, `trajectory_id`, `units` and `definition`. The JSON definition records effective masses and atom order, model parameters, integrator, optional thermostat, schedule, estimators, frame selection and random stream provenance. Scientific values use atomic units. The original spelling of units and [isotope labels](units.md#mass-selection) stays in the input snapshot.
 
+For [periodic GeneralFF](model/generalff.md), `definition.cell` stores the fixed 3 × 3 matrix once per file in row-major order and bohr. Positions remain unwrapped. Isolated files omit this field. Model parameters record the input paths and effective numerical settings. The topology and coordinates themselves remain external inputs.
+
 ## Record layout
 
 The [writer](../../../../src/pimd/solver/md/io/MdIO.cpp) preallocates the scheduled rows and binds the selected datasets once. Use only the first `valid_sample_count` and `valid_frame_count` rows. Each count has a corresponding `last_sample_step` or `last_frame_step` attribute, zero when empty. Steps, IDs and counts are unsigned 64-bit integers. Scientific data are binary64.
@@ -21,10 +23,10 @@ A checkpoint holds a committed `step` attribute, two vectors of length D named `
 
 [Starting from saved data](../doc_guide/md.md#start-from-saved-data) creates a new segment at step zero. The source remains read-only. The solver evaluates the current model again and starts fresh sample and frame counts. No history is copied. Version 2 and earlier files, legacy opendf files and the old `restart.mode` syntax are unsupported.
 
-The reader checks version, units, file kind, Cartesian layout, dimension, atom order, source step bounds and the requested datasets' types, sizes and finite values. The masses, model parameters, integrator, time step, output selection and MPI layout can change. Keeping canonical momentum while changing masses generally changes kinetic energy.
+The reader checks version, units, file kind, Cartesian layout, dimension, atom order, source step bounds and the requested datasets' types, sizes and finite values. The source and destination must agree on periodicity. Periodic imports also require matching ordered bond pairs and a matching fixed cell within eight machine epsilons relative to each reference component. Zero entries must match exactly. A mismatch stops import before propagation. The masses, model parameters, integrator, time step, output selection and MPI layout can change. Keeping canonical momentum while changing masses generally changes kinetic energy.
 
 - A directory selects `checkpoint_NNNNNN.h5` by global ID. A checkpoint needs no trajectory file. A direct checkpoint path can supply another trajectory's initial data when the random stream is discarded.
 - A direct trajectory path selects its last published frame. The frame count must equal the number of frames due through the last published sample. The reader checks the final frame step and time against the original grid and its corresponding sample. It reads only the selected boundary. Missing positions, missing requested momenta and empty frame histories fail.
 - Restoring the engine requires a checkpoint with the same global ID and a valid serialized state. This takes precedence over an input seed. New thermal draws consume the restored stream.
 
-The [file tests](../../../../tests/pimd/hdf5.cpp) check publication and incomplete files. The [program tests](../../../../tests/pimd/md.py) exercise parameter changes, corrupt boundaries and replay across MPI layouts.
+The [file tests](../../../../tests/pimd/md/hdf5.cpp) check publication and incomplete files. The [program tests](../../../../tests/pimd/md/md.py) exercise parameter changes, corrupt boundaries and replay across MPI layouts.

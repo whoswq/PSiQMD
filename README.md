@@ -1,6 +1,6 @@
 # PSiQMD
 
-PSiQMD is a molecular dynamics project developed from PSiNaD. Its [nonadiabatic dynamics module (NAD)](docs/modules/nad/README.md) follows coupled electronic and nuclear motion. In the [path integral molecular dynamics module (PIMD)](docs/modules/pimd/README.md), `psipimd` runs [classical MD](docs/modules/pimd/doc_guide/md.md) for six isolated molecules with velocity Verlet or Langevin BAOAB. It supports parallel trajectories, HDF5 output and restart. Ring-polymer propagation remains pending.
+PSiQMD is a molecular dynamics project developed from PSiNaD. Its [nonadiabatic dynamics module (NAD)](docs/modules/nad/README.md) follows coupled electronic and nuclear motion. In the [path integral molecular dynamics module (PIMD)](docs/modules/pimd/README.md), `psipimd` runs [classical MD](docs/modules/pimd/doc_guide/md.md) for six isolated molecules or [periodic GeneralFF systems](docs/modules/pimd/doc_design/model/generalff.md) with velocity Verlet or Langevin BAOAB. It supports parallel trajectories, HDF5 output and restart. Ring-polymer propagation remains pending.
 
 ## Executables and input
 

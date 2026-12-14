@@ -3,7 +3,7 @@
 #include <array>
 #include <cmath>
 
-#include "check.h"
+#include "../check.h"
 #include "solver/md/MdIntegrator.h"
 
 namespace {

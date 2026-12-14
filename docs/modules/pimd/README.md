@@ -1,6 +1,6 @@
 # Path integral molecular dynamics (PIMD)
 
-The `psipimd` executable runs classical MD for six isolated molecules or checks a parallel layout. Ring-polymer dynamics remains pending. For an [opendf input](doc_guide/startup.md#check-an-opendf-input), it preserves the scientific fields and stops before constructing a model or solver.
+The `psipimd` executable runs classical MD for six isolated molecules or periodic GeneralFF systems. It also checks a parallel layout. Ring-polymer dynamics remains pending. For an [opendf input](doc_guide/startup.md#check-an-opendf-input), it preserves the scientific fields and stops before constructing a model or solver.
 
 ## User guides
 
@@ -23,6 +23,8 @@ See the [module layout and build targets (Chinese)](../../shared/doc_design/modu
 ### Models
 
 The [single-configuration binding](../../../src/pimd/core/evaluation/AbstractModel.h) supplies energy and requested derivatives. The [evaluator](../../../src/pimd/core/evaluation/LocalEvaluator.h) schedules configurations. A model must specify units, sign, supported geometries and output capabilities. The [small-molecule contract](doc_design/model/smallmol.md) gives atom order, derivative conventions and comparison limits.
+
+The [GeneralFF contract](doc_design/model/generalff.md) covers AMBER and GROMACS input, direct Ewald, optional helPME and cell derivatives. Try the [periodic NVE](doc_guide/examples/generalff-nve.json) and [periodic NVT](doc_guide/examples/generalff-nvt.json) examples from the [MD guide](doc_guide/md.md#run-a-periodic-system).
 
 ### Solvers
 

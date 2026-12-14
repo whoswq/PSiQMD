@@ -1,11 +1,12 @@
 // Check the historical mass tables and the distinction between defaults and explicit isotope labels.
+#include "core/math/element.h"
+
 #include <array>
 #include <cmath>
 #include <string>
 #include <utility>
 
-#include "check.h"
-#include "core/math/element.h"
+#include "../check.h"
 
 int main() {
     using namespace psiqmd::pimd;
@@ -57,8 +58,8 @@ int main() {
     reject("2H", [] { element("2H"); });
     reject("element", [] { element(""); });
     reject("element", [] { resolve_isotope(std::string_view("1H\0", 3)); });
-    for (const char* invalid : {"NU", "Xx", "0H", "01H", "+2H", "-1H", "4H", "18", "2 H", "H2", "2H ",
-                                "3.0H", "99999999999999999H", "295Og"}) {
+    for (const char* invalid : {"NU", "Xx", "0H", "01H", "+2H", "-1H", "4H", "18", "2 H", "H2", "2H ", "3.0H",
+                                "99999999999999999H", "295Og"}) {
         reject(invalid, [&] { resolve_isotope(invalid); });
     }
 }

@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <limits>
 
-#include "check.h"
+#include "../check.h"
 #include "core/control/AbstractSolver.h"
 #include "core/evaluation/LocalEvaluator.h"
 #include "solver/ring_polymer/RingPolymerInput.h"

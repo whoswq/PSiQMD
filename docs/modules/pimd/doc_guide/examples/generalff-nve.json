@@ -1,0 +1,53 @@
+{
+    "system": {
+        "reader": "generalff"
+    },
+    "model": {
+        "type": "generalff",
+        "input_format": "amber",
+        "input_prmtop": "tests/pimd/generalff/data/periodic_chain5.prmtop",
+        "input_inpcrd": "tests/pimd/generalff/data/periodic_chain5.inpcrd",
+        "r_cutoff": "8 angstrom",
+        "neighbor_skin": "2 angstrom",
+        "electrostatics_backend": "ewald",
+        "ewald_alpha": 0.5263009708598366,
+        "ewald_kmax": 10,
+        "dispersion_correction": false
+    },
+    "initialization": {
+        "position": "reference",
+        "momentum": "zero"
+    },
+    "solver": {
+        "method": "md",
+        "nbead": 1,
+        "representation": "cartesian",
+        "action": "classical",
+        "integrator": "velocity_verlet",
+        "dt": "0.25 fs"
+    },
+    "control": {
+        "type": "time_evolution",
+        "ntraj": 1,
+        "nstep": 100,
+        "initial_sample": true,
+        "sample_interval": 1
+    },
+    "estimators": [
+        "potential_energy",
+        "kinetic_energy",
+        "total_energy"
+    ],
+    "random": {
+        "seed": 2026
+    },
+    "output": {
+        "frame_fields": [
+            "position",
+            "momentum",
+            "gradient"
+        ],
+        "frame_interval": 1,
+        "checkpoint_interval": 20
+    }
+}

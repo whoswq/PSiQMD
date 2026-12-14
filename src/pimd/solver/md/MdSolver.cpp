@@ -11,14 +11,19 @@ MdSolver::MdSolver(const input::Json& root, const System& system, AbstractModel&
                    const std::string& directory, std::uint64_t seed)
     : AbstractSolver(read_md_schedule(root)),
       evaluator_(evaluator),
-      primary_(evaluator.add_model("primary", model, {system.ndof(), system.dimension, false, {true}})),
+      cell_(model.reference_cell()),
+      primary_(evaluator.add_model("primary", model, {system.ndof(), system.dimension, !cell_.empty(), {true}})),
       seed_(seed),
       parameters_(read_md_parameters(root, system)),
       files_(root, system, model, parameters_, schedule_, directory) {
     const auto& bath = parameters_.thermostat;
     read_start(root, start_, system, &model, bath ? std::optional<Real>{bath->temperature} : std::nullopt);
     if (start_.initial && !start_.initial->cell.empty()) {
-        throw std::invalid_argument("isolated MD does not support a cell");
+        if (cell_.empty()) { throw std::invalid_argument("isolated MD does not support a cell"); }
+        // Allow rounding from length conversion. The reference cell always remains in force.
+        if (!same_fixed_cell(start_.initial->cell, cell_)) {
+            throw std::invalid_argument("initialization.cell must match the model's fixed cell");
+        }
     }
 }
 
@@ -39,7 +44,7 @@ RunState& MdSolver::initialize_trajectory(Step id) {
     validate_md_state(parameters_.mass.size(), state);
     // Arrays stay in place until finalization. A new segment always evaluates the current model.
     refresh_force_ =
-        evaluator_.bind(primary_, particles.position, {}, {state.force.energy, state.force.gradient, {}, {}, {}});
+        evaluator_.bind(primary_, particles.position, cell_, {state.force.energy, state.force.gradient, {}, {}, {}});
     refresh_force_();
     files_.open(trajectory.run, start_.restore_rng);
     return trajectory.run;

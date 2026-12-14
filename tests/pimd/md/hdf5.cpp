@@ -2,7 +2,7 @@
 #include <chrono>
 #include <fstream>
 
-#include "check.h"
+#include "../check.h"
 #include "core/io/hdf5_io.h"
 #include "model/ModelFactory.h"
 #include "solver/md/MdSolver.h"

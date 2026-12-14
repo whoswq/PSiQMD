@@ -40,7 +40,7 @@ struct MdState {
 // The group leader owns the physical state and the corresponding clock and random stream.
 using MdTrajectory = Trajectory<MdState>;
 
-// Integrate dR/dt = p/m and dp/dt = -grad U for one isolated molecule.
+// Integrate dR/dt = p/m and dp/dt = -grad U in isolation or in a fixed cell.
 // BAOAB inserts a Langevin momentum update between the two half drifts.
 class MdSolver final : public AbstractSolver {
    public:
@@ -60,6 +60,7 @@ class MdSolver final : public AbstractSolver {
 
     // The model index selects the energy and gradient request registered at setup.
     GroupEvaluator& evaluator_;
+    const Array     cell_;  // [d,d] fixed cell in bohr for all trajectories, empty in isolation
     const int       primary_;
 
     // Shared run settings and output destination.

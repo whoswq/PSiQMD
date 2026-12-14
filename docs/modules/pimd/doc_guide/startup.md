@@ -18,6 +18,8 @@ exe="$PWD/build/stage/bin/psipimd"
 
 The build-tree executable is `build/psipimd`. To configure a separate PIMD-only tree, add `-DPSINAD_BUILD_CXX_BACKENDS=OFF -DPSINAD_BUILD_SHARED_LIB=OFF` with the default static NAD library option left off. The PIMD executable requires the `thirdpart/gflags` and `thirdpart/glog` submodules. The full PIMD test suite also needs `thirdpart/Eigen`, NumPy and h5py. The JSON header and license are in the repository. Set `-DPSIPIMD_BUILD=OFF` to omit PIMD from an NAD build.
 
+[GeneralFF](../doc_design/model/generalff.md) includes direct Ewald in every PIMD build. To enable compressed PME, install the double-precision FFTW library and headers and use an OpenMP-capable C++ compiler. Add `-DPSIPIMD_ENABLE_HELPME=ON` to the CMake configure command. This build also installs the helPME license. Select `"electrostatics_backend": "pme"` under `model` to use it. Check [mesh convergence](../doc_design/model/generalff.md#verification) before using this backend for quantitative comparisons.
+
 ## Try an input
 
 Keep the absolute path in `exe` and use the launcher recorded by CMake. If the launcher is missing, configure with a matching MPI installation before running the multi-process examples. The default input is `param.json` and the default output directory is `default`. Relative paths resolve from the working directory.

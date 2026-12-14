@@ -3,7 +3,7 @@
 #include <limits>
 #include <type_traits>
 
-#include "check.h"
+#include "../check.h"
 #include "core/control/TrialMove.h"
 #include "core/state/System.h"
 #include "solver/ring_polymer/RingPolymerState.h"

@@ -2,7 +2,7 @@
 #include <limits>
 #include <memory>
 
-#include "check.h"
+#include "../check.h"
 #include "core/evaluation/LocalEvaluator.h"
 
 namespace {

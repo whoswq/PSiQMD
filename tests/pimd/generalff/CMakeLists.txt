@@ -1,0 +1,15 @@
+add_executable(test_pimd_generalff periodic.cpp)
+target_link_libraries(test_pimd_generalff PRIVATE pimd_models)
+target_compile_definitions(test_pimd_generalff PRIVATE PSIPIMD_ENABLE_HELPME=$<BOOL:${PSIPIMD_ENABLE_HELPME}>)
+add_dependencies(pimd_tests test_pimd_generalff)
+add_test(NAME pimd_generalff COMMAND test_pimd_generalff "${CMAKE_CURRENT_SOURCE_DIR}/data")
+
+set(generalff_md "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/periodic.py"
+    "$<TARGET_FILE:psipimd>" "${PROJECT_SOURCE_DIR}" "$<BOOL:${PSIPIMD_ENABLE_HELPME}>")
+add_test(NAME pimd_generalff_md COMMAND ${generalff_md})
+set_tests_properties(pimd_generalff_md PROPERTIES TIMEOUT 120)
+if(MPIEXEC_EXECUTABLE)
+    add_test(NAME pimd_generalff_mpi COMMAND ${generalff_md}
+        "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" ${MPIEXEC_PREFLAGS} -- ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(pimd_generalff_mpi PROPERTIES TIMEOUT 120 PROCESSORS 4)
+endif()

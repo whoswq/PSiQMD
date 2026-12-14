@@ -157,6 +157,9 @@ MdIO::MdIO(const Json& root, const System& system, const AbstractModel& model, c
         {"atom_types",    system.atom_types   },
         {"bonds",         system.bonds        }
     };
+    // The fixed cell applies to every frame and checkpoint. Preserve isolated v3 headers.
+    const auto cell = model.reference_cell();
+    if (!cell.empty()) { definition_["cell"] = cell; }
     definition_["model"]  = model.parameters();
     definition_["solver"] = {
         {"method",         "md"             },
@@ -287,6 +290,14 @@ Step MdIO::read_initial_state(const Initialization& start, MdTrajectory& traject
     if (solver.at("representation") != "cartesian" || solver.at("nbead") != 1 ||
         system.at("dimension") != system_.dimension || system.at("atom_types") != system_.atom_types) {
         throw std::invalid_argument("incompatible MD import: Cartesian dimensions or atom order");
+    }
+    if (saved.contains("cell") != definition_.contains("cell") ||
+        (saved.contains("cell") &&
+         !same_fixed_cell(input::array(saved.at("cell"), "fixed cell"), definition_.at("cell").get<Array>()))) {
+        throw std::invalid_argument("incompatible MD import: fixed cell");
+    }
+    if (saved.contains("cell") && system.at("bonds") != definition_.at("system").at("bonds")) {
+        throw std::invalid_argument("incompatible MD import: periodic system bonds");
     }
     const auto n     = system_.ndof();
     const auto nstep = input::integer(saved.at("control").at("nstep"), "control.nstep");

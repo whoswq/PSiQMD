@@ -1,0 +1,680 @@
+#include "model/generalff/GeneralFFModel.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include "bonded_kernels.h"
+#include "core/math/constants.h"
+#include "model/electrostatics/coulomb_pair.h"
+#include "model/support/cluster_pair_rows.h"
+#include "nonbonded_kernels.h"
+#include "readers/amber_reader.h"
+#include "readers/gromacs_reader.h"
+
+namespace psiqmd::pimd {
+namespace {
+using input::Json;
+constexpr Real coulomb = 1.0;  // Hartree atomic units
+
+std::string input_path(const Json& section, const char* key) {
+    auto path = input::name(section.at(key), key);
+    if (path.find('\0') != std::string::npos) { throw std::invalid_argument(std::string("NUL in ") + key); }
+    return path;
+}
+
+generalff::Topology read_topology(const Json& section) {
+    const auto format = section.value("input_format", "amber");
+    if (format == "amber" && !section.contains("input_top") && !section.contains("input_gro")) {
+        return generalff::read_amber(input_path(section, "input_prmtop"), input_path(section, "input_inpcrd"));
+    }
+    if (format == "gromacs" && !section.contains("input_prmtop") && !section.contains("input_inpcrd")) {
+        return generalff::read_gromacs(input_path(section, "input_top"), input_path(section, "input_gro"));
+    }
+    throw std::invalid_argument("generalff input_format must match amber or gromacs file keys");
+}
+
+int nonnegative(const Json& section, const char* key, int fallback) {
+    if (!section.contains(key)) { return fallback; }
+    const auto& entry = section.at(key);
+    if (!entry.is_number_integer() || entry < 0) {
+        throw std::invalid_argument(std::string(key) + " must be a nonnegative integer");
+    }
+    const auto value = entry.get<std::uint64_t>();
+    if (value > std::numeric_limits<int>::max()) { throw std::invalid_argument(std::string(key) + " exceeds int"); }
+    return static_cast<int>(value);
+}
+
+// Match the original mesh convention. Fix the mesh at setup so a probe
+// with a different cell cannot change the resolution of subsequent calls.
+int grid_size(int requested, Real edge, int kmax, int order) {
+    const int minimum = std::max(2 * kmax + 1, order);
+    // helPME switches to a full FFT if any mesh dimension equals the number
+    // of retained modes. Keep the compressed reciprocal range on all axes.
+    if (requested > 0) { return std::max({requested, 2 * kmax + 2, order}); }
+    const Real length = std::ceil(edge * units::au_2_ang);
+    if (length >= std::numeric_limits<int>::max()) { throw std::invalid_argument("PME grid length overflow"); }
+    for (int n = std::max(minimum + order, static_cast<int>(length)); n < std::numeric_limits<int>::max(); ++n) {
+        int m = n;
+        for (int factor : {2, 3, 5, 7}) {
+            while (m % factor == 0) { m /= factor; }
+        }
+        if (m == 1) { return n; }
+    }
+    throw std::invalid_argument("PME grid length overflow");
+}
+}  // namespace
+
+GeneralFFModel::GeneralFFModel(const Json& section) {
+    input::fields(
+        section, "model",
+        {"type", "input_format", "input_prmtop", "input_inpcrd", "input_top", "input_gro", "vacuum", "r_cutoff",
+         "neighbor_skin", "dispersion_correction", "electrostatics_backend", "ewald_alpha", "ewald_kmax",
+         "helpme_spline_order", "helpme_grid_a", "helpme_grid_b", "helpme_grid_c", "helpme_threads"});
+    topology_ = read_topology(section);
+    if (section.value("vacuum", false)) {
+        topology_.has_box = false;
+    } else if (section.contains("vacuum") && !topology_.has_box) {
+        throw std::invalid_argument("vacuum=false requires a cell");
+    }
+    r_cutoff_ =
+        input::quantity(section.value("r_cutoff", Json("10 angstrom")), "model.r_cutoff", units::Quantity::length);
+    const auto skin           = section.value("neighbor_skin", Json("2 angstrom"));
+    nb_skin_                  = skin == 0 ? 0 : input::quantity(skin, "model.neighbor_skin", units::Quantity::length);
+    ewald_kmax_               = nonnegative(section, "ewald_kmax", 8);
+    lj_dispersion_correction_ = section.value("dispersion_correction", true);
+    const Real alpha          = input::number(section.value("ewald_alpha", Json(0)), "model.ewald_alpha");
+    ewald_alpha_              = alpha == 0 ? 3.12341 / r_cutoff_ : alpha * units::au_2_ang;
+    if (!(ewald_alpha_ > 0 && std::isfinite(ewald_alpha_ * ewald_alpha_) && std::isfinite(r_cutoff_ + nb_skin_))) {
+        throw std::invalid_argument("invalid generalff screening or cutoff");
+    }
+
+    const auto backend = section.value("electrostatics_backend", "ewald");
+    if (backend != "ewald" && backend != "pme") {
+        throw std::invalid_argument("unsupported electrostatics_backend " + backend);
+    }
+    const auto cell = reference_cell();
+    validate_cell(cell);
+    parameters_ = section;
+    parameters_.erase("ewald_alpha");
+    parameters_["input_format"]           = section.value("input_format", "amber");
+    parameters_["vacuum"]                 = !topology_.has_box;
+    parameters_["electrostatics_backend"] = backend;
+    parameters_["r_cutoff"]               = r_cutoff_;
+    parameters_["neighbor_skin"]          = nb_skin_;
+    parameters_["ewald_alpha_per_bohr"]   = ewald_alpha_;
+    parameters_["ewald_kmax"]             = ewald_kmax_;
+    parameters_["dispersion_correction"]  = lj_dispersion_correction_;
+    if (backend == "pme") {
+        if (cell.empty()) { throw std::invalid_argument("PME requires a periodic cell"); }
+        const int order   = nonnegative(section, "helpme_spline_order", 5);
+        const int threads = nonnegative(section, "helpme_threads", 1);
+        if (order < 3 || order > std::numeric_limits<int>::max() / 2 ||
+            ewald_kmax_ > (std::numeric_limits<int>::max() - 1 - order) / 2) {
+            throw std::invalid_argument("PME requires helpme_spline_order >= 3 and a representable reciprocal range");
+        }
+        std::array<int, 3>    grid;
+        constexpr const char* keys[] = {"helpme_grid_a", "helpme_grid_b", "helpme_grid_c"};
+        for (int d = 0; d < 3; ++d) {
+            grid[d]              = grid_size(nonnegative(section, keys[d], 0), cell[4 * d], ewald_kmax_, order);
+            parameters_[keys[d]] = grid[d];
+        }
+        parameters_["helpme_threads"]      = threads;
+        parameters_["helpme_spline_order"] = order;
+        const electrostatics::PmeConfig config{ewald_alpha_, coulomb, order, grid, ewald_kmax_, threads};
+        pme_ = std::make_unique<electrostatics::PmeBackend>(config);
+    } else if (topology_.has_box) {
+        electrostatics::DirectEwald::mode_count(ewald_kmax_);
+    }
+    if (topology_.has_box) { prepare_pairs(); }
+}
+
+Array GeneralFFModel::reference_cell() const {
+    if (!topology_.has_box) { return {}; }
+    return Array(topology_.box_tensor, topology_.box_tensor + 9);
+}
+
+System GeneralFFModel::default_system() const {
+    System result{};
+    result.dimension = 3;
+    for (const auto& atom : topology_.atoms) {
+        result.physical_mass.insert(result.physical_mass.end(), 3, atom.mass);
+        result.atom_types.push_back(atom.name);
+    }
+    for (const auto& bond : topology_.bonds) {
+        result.bonds.push_back({static_cast<std::size_t>(bond.i), static_cast<std::size_t>(bond.j)});
+    }
+    return result;
+}
+
+void GeneralFFModel::validate_system(const System& system) const {
+    system.validate();
+    const auto expected = default_system();
+    if (system.dimension != 3 || system.atom_types != expected.atom_types || system.bonds != expected.bonds) {
+        throw std::invalid_argument("generalff requires the topology's atom order and bonds");
+    }
+}
+
+void GeneralFFModel::validate_layout(const EvaluationLayout& layout) const {
+    if (layout.dimension != 3 || layout.ndof != topology_.coords.size() || layout.has_cell != topology_.has_box) {
+        throw std::invalid_argument("generalff layout must match the Cartesian topology and boundary conditions");
+    }
+}
+
+void GeneralFFModel::validate_cell(ConstView cell) const {
+    if (!topology_.has_box && cell.empty()) { return; }
+    if (!topology_.has_box || cell.size() != 9) { throw std::invalid_argument("generalff cell mismatch"); }
+    electrostatics::Cell h;
+    std::copy_n(cell.begin(), 9, h.begin());
+    if (!electrostatics::orthorhombic(h)) { throw std::invalid_argument("generalff requires an orthorhombic cell"); }
+    if (std::min({h[0], h[4], h[8]}) <= 2 * r_cutoff_) {
+        throw std::invalid_argument("generalff box edge must exceed twice r_cutoff");
+    }
+}
+
+void GeneralFFModel::prepare_pairs() {
+    charges_.resize(topology_.Natom);
+    for (int i = 0; i < topology_.Natom; ++i) { charges_[i] = topology_.atoms[i].charge; }
+    erfc_table_.build(ewald_alpha_, r_cutoff_);
+    // Keep the four erfc coefficients contiguous for SIMD gathers.
+    // Differentiating that polynomial also supplies the screening force,
+    // so the kernel can omit the four exp coefficients in each interval.
+    const Real* src = erfc_table_.coeff();  // shared 8-coeff layout
+    const int   n   = erfc_table_.n();
+    erfc4_.resize(static_cast<std::size_t>(n) * 4u);
+    for (int i = 0; i < n; ++i) {
+        for (int c = 0; c < 4; ++c) {
+            erfc4_[static_cast<std::size_t>(i) * 4u + c] = src[static_cast<std::size_t>(i) * 8u + c];
+        }
+    }
+    // Full n_types x n_types LJ table for O(1) flat lookups in the hot kernel.
+    ljf_nt_ = topology_.lj.n_types;
+    lj_row_active_.assign(ljf_nt_, 0);
+    ljf_c12_.assign(static_cast<std::size_t>(ljf_nt_) * ljf_nt_, 0.0);
+    ljf_c6_.assign(static_cast<std::size_t>(ljf_nt_) * ljf_nt_, 0.0);
+    for (int a = 0; a < ljf_nt_; ++a) {
+        for (int b = 0; b < ljf_nt_; ++b) {
+            const generalff::LJPairEntry& lj = topology_.lj.pair(a, b);
+            // Cross-type overrides can be nonzero even for a zero diagonal.
+            if (lj.C12 != 0 || lj.C6 != 0) { lj_row_active_[a] = 1; }
+            ljf_c12_[static_cast<std::size_t>(a) * ljf_nt_ + b] = lj.C12;
+            ljf_c6_[static_cast<std::size_t>(a) * ljf_nt_ + b]  = lj.C6;
+        }
+    }
+    const Real rc  = r_cutoff_;
+    const Real rc3 = rc * rc * rc;
+    const Real rc9 = rc3 * rc3 * rc3;
+
+    const int              ntypes = topology_.lj.n_types;
+    std::vector<long long> count(static_cast<std::size_t>(ntypes), 0);
+    for (const auto& a : topology_.atoms) { ++count[static_cast<std::size_t>(a.lj_type)]; }
+
+    // E_tail = (2pi/V) sum_{a,b} N_a N_b
+    //          [C12_ab/(9 rc^9) - C6_ab/(3 rc^3)].
+    // The public virial contract is the derivative of the reported energy.
+    // At fixed absolute cutoff, dE_tail/d epsilon_aa = -E_tail, hence the
+    // conventional W=-D accumulated before the adapter sign flip receives
+    // +E_tail on each diagonal.
+    Real sumE = 0.0;
+    for (int ta = 0; ta < ntypes; ++ta) {
+        for (int tb = 0; tb < ntypes; ++tb) {
+            const generalff::LJPairEntry& lj = topology_.lj.pair(ta, tb);
+            const Real                    nn = static_cast<Real>(count[ta]) * static_cast<Real>(count[tb]);
+            sumE += nn * (lj.C12 / (9.0 * rc9) - lj.C6 / (3.0 * rc3));
+        }
+    }
+
+    tail_coefficient_ = 2 * units::pi * sumE;
+}
+
+namespace {
+constexpr int kWidth = NeighborList::kClusterSize;
+static_assert(kWidth * kWidth == 16, "A GeneralFF tile occupies one 16-bit mask");
+
+using cluster_rows::minimum_image;
+
+// Keep one bounded segment of an i row in L1. At four sites per tile this
+// workspace is 12 KiB, independent of the box and the length of the row.
+struct alignas(64) RealSpaceBlock {
+    static constexpr int kTiles = 64;
+    static constexpr int kSize  = kTiles * kWidth;
+    int                  neighbors[kSize];
+    int                  lane[kSize];
+    Real                 dx[kSize];  // Pair displacements in bohr, indexed by original lane
+    Real                 dy[kSize];
+    Real                 dz[kSize];
+    Real                 r2[kSize];           // Squared distances in bohr^2, indexed by active pair
+    Real                 force_scale[kSize];  // Force divided by displacement, hartree/bohr^2
+
+    // Compact the distances and j indices in place. The saved lane refers
+    // to the original displacement, so no second image calculation is needed.
+    template <bool Derivatives, bool Adjacent>
+    int select(int count, int pi, const Real* x, const Real* y, const Real* z, const Real* length, Real cutoff2) {
+        const Real xi        = x[pi];
+        const Real yi        = y[pi];
+        const Real zi        = z[pi];
+        const auto distance2 = [&](int k) {
+            const int  pj = neighbors[k];
+            const Real rx = minimum_image<Adjacent>(xi - x[pj], length[0]);
+            const Real ry = minimum_image<Adjacent>(yi - y[pj], length[1]);
+            const Real rz = minimum_image<Adjacent>(zi - z[pj], length[2]);
+            if constexpr (Derivatives) {
+                dx[k] = rx;
+                dy[k] = ry;
+                dz[k] = rz;
+            }
+            return rx * rx + ry * ry + rz * rz;
+        };
+        // Short rows have too little work to amortize a separate SIMD pass.
+        int active = 0;
+        if (count < 2 * kWidth) {
+            for (int k = 0; k < count; ++k) {
+                const Real raw = distance2(k);
+                if (raw < cutoff2) {
+                    if constexpr (Derivatives) { lane[active] = k; }
+                    neighbors[active] = neighbors[k];
+                    r2[active++]      = raw;
+                }
+            }
+            return active;
+        }
+#pragma omp simd
+        for (int k = 0; k < count; ++k) { r2[k] = distance2(k); }
+        // active <= k, so writes cannot overwrite an unread candidate.
+        for (int k = 0; k < count; ++k) {
+            const Real raw = r2[k];
+            if constexpr (Derivatives) { lane[active] = k; }
+            neighbors[active] = neighbors[k];
+            r2[active]        = raw;
+            active += raw < cutoff2;
+        }
+        return active;
+    }
+};
+
+// The screening function and its derivative use the same Hermite polynomial.
+// Separate radial evaluation from force scatter so the SIMD loop carries just
+// one reduction and can overlap the independent LJ and interpolation work.
+template <bool Derivatives, bool HasLJ>
+Real evaluate_radial(RealSpaceBlock& block, int count, Real qi, const Real* q, const int* types, const Real* c12,
+                     const Real* c6, const Real* table, Real inv_h, int last_interval) {
+    Real energy = 0.0;
+#pragma omp simd reduction(+ : energy)
+    for (int k = 0; k < count; ++k) {
+        const int  pj         = block.neighbors[k];
+        const Real r          = std::sqrt(block.r2[k]);
+        const Real inv_r      = Real(1) / r;
+        const Real inv2       = inv_r * inv_r;
+        Real       repulsion  = 0;
+        Real       attraction = 0;
+        if constexpr (HasLJ) {
+            const Real inv6 = inv2 * inv2 * inv2;
+            repulsion       = c12[types[pj]] * (inv6 * inv6);
+            attraction      = c6[types[pj]] * inv6;
+        }
+
+        const Real  u       = r * inv_h;
+        const int   index   = std::min(static_cast<int>(u), last_interval);
+        const Real  t       = u - static_cast<Real>(index);
+        const Real* c       = table + 4 * index;
+        const Real  erfc_ar = ((c[3] * t + c[2]) * t + c[1]) * t + c[0];
+        const Real  dpoly   = (Real(3) * c[3] * t + Real(2) * c[2]) * t + c[1];
+        const Real  qq      = qi * q[pj];
+        const auto  coulomb = electrostatics::screened_samples(inv_r, qq, erfc_ar, inv_h * dpoly);
+        energy += repulsion - attraction + coulomb.energy;
+        if constexpr (Derivatives) {
+            const Real lj_grad   = (Real(6) * attraction - Real(12) * repulsion) * inv2;
+            block.force_scale[k] = -(lj_grad + coulomb.gradient_over_r);
+        }
+    }
+    return energy;
+}
+}  // namespace
+
+void GeneralFFModel::rebuild_cluster_exclusion_masks() {
+    const int* sites    = nb_list_.cluster_site();
+    const int  clusters = nb_list_.n_cluster();
+    const int  lanes    = clusters * kWidth;
+    cluster_position_.resize(topology_.Natom);
+    cc_q_.resize(lanes);
+    cc_t_.resize(lanes);
+    for (int pos = 0; pos < lanes; ++pos) {
+        const int site = sites[pos];
+        if (site < 0) { continue; }
+        cluster_position_[site] = pos;
+        cc_q_[pos]              = charges_[site];
+        cc_t_[pos]              = topology_.atoms[site].lj_type;
+    }
+
+    const auto& tiles = nb_list_.cluster_pairs;
+    excluded_.assign(clusters, {});
+    const bool compact = clusters <= kCompactClusters;
+    candidates_.resize(tiles.size());
+    tile_offsets_.resize(clusters + 1);
+    std::size_t p = 0;
+    for (int ic = 0; ic < clusters; ++ic) {
+        tile_offsets_[ic] = p;
+        if (p == tiles.size() || tiles[p].i_cluster != ic) { continue; }
+
+        // Visit each exclusion once for the entire group of j clusters.
+        for (int i = 0; i < kWidth; ++i) {
+            const int site = sites[ic * kWidth + i];
+            if (site < 0) { continue; }
+            for (int other : topology_.exclusions[site]) {
+                const int pos      = cluster_position_[other];
+                auto&     excluded = excluded_[pos / kWidth];
+                if (excluded.i_cluster != ic) { excluded = {ic, 0}; }
+                excluded.bits |= static_cast<std::uint16_t>(1u << (i * kWidth + pos % kWidth));
+            }
+        }
+        do {
+            const auto&    tile     = tiles[p];
+            const auto&    excluded = excluded_[tile.j_cluster];
+            const unsigned bits     = excluded.i_cluster == ic ? excluded.bits : 0u;
+            candidates_[p]          = {static_cast<std::uint16_t>(tile.lane_mask & ~bits),
+                                       static_cast<std::uint16_t>(compact ? tile.j_cluster : 0)};
+            ++p;
+        } while (p < tiles.size() && tiles[p].i_cluster == ic);
+    }
+    if (p != tiles.size()) { throw std::logic_error("GeneralFF requires tiles ordered by center cluster"); }
+    tile_offsets_[clusters] = p;
+}
+
+void GeneralFFModel::accumulate_real_space_periodic(const Real* R, const Real L[3], Real ke, Real* dV, Real* vir,
+                                                    Real& energy) {
+    nb_list_.gather_cluster_xyz_stride3(R, cc_x_, cc_y_, cc_z_);
+    const bool adjacent = nb_list_.adjacent_images_only();
+    if (!dV && !vir) {
+        if (adjacent) {
+            evaluate_rows<false, true>(L, ke, nullptr, energy);
+        } else {
+            evaluate_rows<false, false>(L, ke, nullptr, energy);
+        }
+        return;
+    }
+
+    const int lanes = nb_list_.n_cluster() * kWidth;
+    cc_fx_.assign(lanes, 0.0);
+    cc_fy_.assign(lanes, 0.0);
+    cc_fz_.assign(lanes, 0.0);
+    if (adjacent) {
+        evaluate_rows<true, true>(L, ke, vir, energy);
+    } else {
+        evaluate_rows<true, false>(L, ke, vir, energy);
+    }
+
+    // Convert cluster forces to gradients in the caller's site order.
+    if (dV) {
+        const int* sites = nb_list_.cluster_site();
+        for (int pos = 0; pos < lanes; ++pos) {
+            const int site = sites[pos];
+            if (site < 0) { continue; }
+            dV[3 * site] -= cc_fx_[pos];
+            dV[3 * site + 1] -= cc_fy_[pos];
+            dV[3 * site + 2] -= cc_fz_[pos];
+        }
+    }
+}
+
+template <bool Derivatives, bool Adjacent>
+void GeneralFFModel::evaluate_rows(const Real L[3], Real ke, Real* vir, Real& energy) {
+    RealSpaceBlock block;
+    const int      clusters      = nb_list_.n_cluster();
+    const bool     compact       = clusters <= kCompactClusters;
+    const auto&    tiles         = nb_list_.cluster_pairs;
+    const Real     rc2           = r_cutoff_ * r_cutoff_;
+    const Real     inv_h         = erfc_table_.inv_h();
+    const int      last_interval = erfc_table_.n() - 1;
+    const Real*    table         = erfc4_.data();
+    const Real*    q             = cc_q_.data();
+    const int*     types         = cc_t_.data();
+    Real* __restrict sx          = cc_fx_.data();
+    Real* __restrict sy          = cc_fy_.data();
+    Real* __restrict sz          = cc_fz_.data();
+    Real total                   = 0.0;
+    Real xx                      = 0.0;
+    Real xy                      = 0.0;
+    Real xz                      = 0.0;
+    Real yy                      = 0.0;
+    Real yz                      = 0.0;
+    Real zz                      = 0.0;
+    for (int ic = 0; ic < clusters; ++ic) {
+        const auto stop = tile_offsets_[ic + 1];
+        for (auto begin = tile_offsets_[ic]; begin < stop;) {
+            const auto end = std::min(begin + RealSpaceBlock::kTiles, stop);
+            for (int i = 0; i < kWidth; ++i) {
+                int count = 0;
+                for (auto p = begin; p < end; ++p) {
+                    // Four free slots per tile cover the full-width LUT write.
+                    const auto& tile = candidates_[p];
+                    const int   jc   = compact ? tile.j_cluster : tiles[p].j_cluster;
+                    count += cluster_rows::append_neighbors(block.neighbors + count, jc, tile.mask, i);
+                }
+                if (!count) {
+                    continue;  // Padding or fully excluded.
+                }
+                const int pi = ic * kWidth + i;
+                const int active =
+                    block.select<Derivatives, Adjacent>(count, pi, cc_x_.data(), cc_y_.data(), cc_z_.data(), L, rc2);
+                if (!active) { continue; }
+
+                const int  type = types[pi];
+                const Real qi   = ke * q[pi];
+                if (lj_row_active_[type]) {
+                    const auto offset = static_cast<std::size_t>(type) * ljf_nt_;
+                    total += evaluate_radial<Derivatives, true>(block, active, qi, q, types, ljf_c12_.data() + offset,
+                                                                ljf_c6_.data() + offset, table, inv_h, last_interval);
+                } else {
+                    total += evaluate_radial<Derivatives, false>(block, active, qi, q, types, nullptr, nullptr, table,
+                                                                 inv_h, last_interval);
+                }
+
+                if constexpr (Derivatives) {
+                    // Stable selection preserves unique j sites within a row.
+                    // Rows remain serial because distinct i sites can share j.
+                    Real tx  = 0.0;
+                    Real ty  = 0.0;
+                    Real tz  = 0.0;
+                    Real vxx = 0.0;
+                    Real vxy = 0.0;
+                    Real vxz = 0.0;
+                    Real vyy = 0.0;
+                    Real vyz = 0.0;
+                    Real vzz = 0.0;
+#pragma omp simd reduction(+ : tx, ty, tz, vxx, vxy, vxz, vyy, vyz, vzz)
+                    for (int k = 0; k < active; ++k) {
+                        const int  pj   = block.neighbors[k];
+                        const int  lane = block.lane[k];
+                        const Real dx   = block.dx[lane];
+                        const Real dy   = block.dy[lane];
+                        const Real dz   = block.dz[lane];
+                        const Real f    = block.force_scale[k];
+                        const Real fx   = f * dx;
+                        const Real fy   = f * dy;
+                        const Real fz   = f * dz;
+                        tx += fx;
+                        ty += fy;
+                        tz += fz;
+                        sx[pj] -= fx;
+                        sy[pj] -= fy;
+                        sz[pj] -= fz;
+                        vxx += dx * fx;
+                        vxy += dx * fy;
+                        vxz += dx * fz;
+                        vyy += dy * fy;
+                        vyz += dy * fz;
+                        vzz += dz * fz;
+                    }
+                    sx[pi] += tx;
+                    sy[pi] += ty;
+                    sz[pi] += tz;
+                    xx += vxx;
+                    xy += vxy;
+                    xz += vxz;
+                    yy += vyy;
+                    yz += vyz;
+                    zz += vzz;
+                }
+            }
+            begin = end;
+        }
+    }
+    energy += total;
+    // Only this central-force contribution is symmetric. Add it to the
+    // existing bonded virial without symmetrizing the rest of the tensor.
+    if (vir) {
+        vir[0] += xx;
+        vir[1] += xy;
+        vir[2] += xz;
+        vir[3] += xy;
+        vir[4] += yy;
+        vir[5] += yz;
+        vir[6] += xz;
+        vir[7] += yz;
+        vir[8] += zz;
+    }
+}
+
+void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult result) {
+    validate_layout({configuration.position.size(), 3, !configuration.cell.empty(), {}});
+    validate_cell(configuration.cell);
+    if (!result.hessian.empty() || !result.cell_derivative.empty() ||
+        (!result.gradient.empty() && result.gradient.size() != configuration.position.size()) ||
+        (!result.virial.empty() && result.virial.size() != 9)) {
+        throw std::invalid_argument("generalff supports only energy, Cartesian gradient and affine virial");
+    }
+    const auto* R    = configuration.position.data();
+    auto*       virp = result.virial.empty() ? nullptr : result.virial.data();
+    auto*       dVp  = result.gradient.empty() ? nullptr : result.gradient.data();
+    // Bonded terms accumulate their virial during gradient scattering.
+    if (virp && !dVp) {
+        gradient_scratch_.resize(configuration.position.size());
+        dVp = gradient_scratch_.data();
+    }
+    if (dVp) { std::fill_n(dVp, configuration.position.size(), 0.0); }
+    if (virp) { std::fill_n(virp, 9, 0.0); }
+    const bool periodic = topology_.has_box;
+    Real       L[3]{};
+    if (periodic) {
+        for (int d = 0; d < 3; ++d) { L[d] = configuration.cell[4 * d]; }
+    }
+    auto delta = [&](int a, int b, Real out[3]) {
+        out[0] = R[3 * a + 0] - R[3 * b + 0];
+        out[1] = R[3 * a + 1] - R[3 * b + 1];
+        out[2] = R[3 * a + 2] - R[3 * b + 2];
+        if (periodic) {
+            for (int d = 0; d < 3; ++d) { out[d] -= L[d] * std::round(out[d] / L[d]); }
+        }
+    };
+
+    Real energy = 0.0;
+    for (const auto& t : topology_.bonds) { generalff::bonded::accumulate_bond(t, energy, dVp, virp, delta); }
+    for (const auto& t : topology_.angles) { generalff::bonded::accumulate_angle(t, energy, dVp, virp, delta); }
+    for (const auto& t : topology_.dihedrals) { generalff::bonded::accumulate_dihedral(t, energy, dVp, virp, delta); }
+
+    namespace nb      = generalff::nonbonded;
+    const Real  ke    = coulomb;
+    const auto& atoms = topology_.atoms;
+
+    if (!periodic) {
+        // Vacuum uses all pairs with unscreened Coulomb interactions.
+        for (int i = 0; i < topology_.Natom; ++i) {
+            for (int j = i + 1; j < topology_.Natom; ++j) {
+                Real d[3];
+                delta(i, j, d);
+                const Real r2  = generalff::dot3(d, d);
+                const Real r   = std::sqrt(r2);
+                const Real qq  = ke * atoms[i].charge * atoms[j].charge;
+                Real       E   = 0.0;
+                Real       dor = 0.0;
+                if (topology_.exclusions[i].count(j) > 0) {
+                    electrostatics::coulomb_term(r, qq, 0.0, electrostatics::Coulomb::ExcludedCorrection, E, dor);
+                } else {
+                    const auto& lj = topology_.lj.pair(atoms[i].lj_type, atoms[j].lj_type);
+                    nb::lj_term(r2, lj.C12, lj.C6, E, dor);
+                    electrostatics::coulomb_term(r, qq, 0.0, electrostatics::Coulomb::Full, E, dor);
+                }
+                energy += E;
+                nb::scatter_pair(i, j, d, dor, dVp, virp);
+            }
+        }
+    } else {
+        // Periodic real space uses a Verlet list and screened Coulomb interactions.
+        const Real                alpha  = ewald_alpha_;
+        const std::array<Real, 3> boxL   = {L[0], L[1], L[2]};
+        const std::array<Real, 3> boxInv = {1.0 / L[0], 1.0 / L[1], 1.0 / L[2]};
+        auto                      coord  = [R](int i, int dim) { return R[3 * i + dim]; };
+
+        const bool rebuilt = nb_list_.update_if_needed(topology_.Natom, coord, boxL, boxInv, r_cutoff_, nb_skin_);
+        if (rebuilt) { rebuild_cluster_exclusion_masks(); }
+
+        accumulate_real_space_periodic(R, L, ke, dVp, virp, energy);
+
+        // Exclusion correction (-erf q_i q_j / r), independent of the cutoff so
+        // the reciprocal-space contribution of every excluded pair is cancelled.
+        for (int i = 0; i < topology_.Natom; ++i) {
+            for (int j : topology_.exclusions[i]) {
+                if (j <= i) { continue; }
+                Real d[3];
+                delta(i, j, d);
+                const Real r   = generalff::norm3(d);
+                const Real qq  = ke * atoms[i].charge * atoms[j].charge;
+                Real       E   = 0.0;
+                Real       dor = 0.0;
+                electrostatics::coulomb_term(r, qq, alpha, electrostatics::Coulomb::ExcludedCorrection, E, dor);
+                energy += E;
+                nb::scatter_pair(i, j, d, dor, dVp, virp);
+            }
+        }
+
+        // Reciprocal-space + self energy: direct Ewald or helPME.
+        namespace es = electrostatics;
+        const es::Cell      cell{L[0], 0, 0, 0, L[1], 0, 0, 0, L[2]};
+        const es::SitesView sites{R, charges_.data(), charges_.size()};
+        const auto&         reciprocal =
+            pme_ ? pme_->evaluate(sites, cell) : direct_ewald_.evaluate(sites, cell, {alpha, ewald_kmax_, ke});
+        energy += reciprocal.energy();
+        if (dVp) {
+            for (int i = 0; i < 3 * topology_.Natom; ++i) { dVp[i] += reciprocal.gradient[i]; }
+        }
+        if (virp) {
+            for (int i = 0; i < 9; ++i) { virp[i] += reciprocal.virial[i]; }
+        }
+
+        // At fixed cutoff U_tail is proportional to 1/V. Its contribution
+        // to the force virial is +U_tail on each diagonal before sign conversion.
+        if (lj_dispersion_correction_) {
+            const Real tail = tail_coefficient_ / (L[0] * L[1] * L[2]);
+            energy += tail;
+            if (virp) {
+                for (int axis = 0; axis < 3; ++axis) { virp[4 * axis] += tail; }
+            }
+        }
+    }
+    // Scaled 1-4 pairs are identical for vacuum and periodic: scnb*LJ + scee/r.
+    // In the periodic path the exclusion loop has already cancelled their
+    // reciprocal-space contribution, leaving exactly the scee/r real-space term.
+    for (const auto& p : topology_.pairs14) {
+        Real d[3];
+        delta(p.i, p.j, d);
+        const Real  r2     = generalff::dot3(d, d);
+        const Real  r      = std::sqrt(r2);
+        const auto& lj     = topology_.lj.pair14(atoms[p.i].lj_type, atoms[p.j].lj_type);
+        const Real  qq     = ke * atoms[p.i].charge * atoms[p.j].charge;
+        Real        E_lj   = 0.0;
+        Real        dor_lj = 0.0;
+        Real        E_c    = 0.0;
+        Real        dor_c  = 0.0;
+        nb::lj_term(r2, lj.C12, lj.C6, E_lj, dor_lj);
+        electrostatics::coulomb_term(r, qq, 0.0, electrostatics::Coulomb::Full, E_c, dor_c);
+        energy += p.scnb * E_lj + p.scee * E_c;
+        nb::scatter_pair(p.i, p.j, d, p.scnb * dor_lj + p.scee * dor_c, dVp, virp);
+    }
+
+    // Convert W = sum r (x) F to the positive affine derivative -W once.
+    for (auto& component : result.virial) { component = -component; }
+    if (!std::isfinite(energy)) { throw std::domain_error("nonfinite GeneralFF energy"); }
+    result.energy = energy;
+}
+
+}  // namespace psiqmd::pimd

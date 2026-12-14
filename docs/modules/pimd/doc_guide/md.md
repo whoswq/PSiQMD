@@ -22,6 +22,17 @@ Set `model.species` to a key from the [atom order table](../doc_design/model/sma
 
 Use positive values for step size, temperature and friction. Bare numbers mean atomic time, thermal energy in hartree and inverse atomic time respectively. Strings such as `"0.1 fs"`, `"300 K"` and `"0.01 fs^-1"` select the indicated units. For reproducible fresh streams supply an unsigned 64-bit `random.seed`. Otherwise WORLD rank zero generates one seed, broadcasts it and records it in `psipimd.INFO`. Streams follow global trajectory IDs across group layouts.
 
+## Run a periodic system
+
+From the repository root, run the [NVE input](examples/generalff-nve.json) or [NVT input](examples/generalff-nvt.json) with the same executable.
+
+```sh
+./build/psipimd -p docs/modules/pimd/doc_guide/examples/generalff-nve.json -d chain-nve
+./build/psipimd -p docs/modules/pimd/doc_guide/examples/generalff-nvt.json -d chain-nvt
+```
+
+Both inputs run 100 steps of 0.25 fs in a 20 Å cubic box with an 8 Å cutoff. Each trajectory has 101 frames including step zero. NVE starts at rest. NVT draws thermal momenta at 300 K. Use `model.type` and `system.reader` set to `generalff` to read the topology, atom order and masses. The coordinates and fixed cell come from the coordinate file. Keep the topology and coordinate files accessible to every rank, including on restart. See [GeneralFF inputs](../doc_design/model/generalff.md#input-files) for file formats, units and electrostatics.
+
 ## Units and isotopes
 
 To run heavy water, replace the `system` section of the [water example](examples/water-md.json) with the following object. Keep `model.species` set to `#h2o`.

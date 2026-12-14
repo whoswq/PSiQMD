@@ -1,11 +1,13 @@
 #include "model/ModelFactory.h"
 
+#include "model/generalff/GeneralFFModel.h"
 #include "model/molecular_pes/SmallMoleculeModel.h"
 
 namespace psiqmd::pimd {
 
 std::unique_ptr<AbstractModel> create_model(const input::Json& section) {
     const auto type = input::name(section.at("type"), "model.type");
+    if (type == "generalff") { return std::make_unique<GeneralFFModel>(section); }
     if (type == "smallmol") {
         input::fields(section, "model", {"type", "species"});
         return std::make_unique<SmallMoleculeModel>(parse_species(input::name(section.at("species"), "model.species")));

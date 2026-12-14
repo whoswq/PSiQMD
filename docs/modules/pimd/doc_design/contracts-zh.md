@@ -4,16 +4,17 @@
 
 | 功能 | 已实现的边界 | 可执行的检查 |
 | --- | --- | --- |
-| 数据布局 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/state/System.h) | [data.cpp](../../../../tests/pimd/data.cpp) 检查连续布局、借用、切片、乘法溢出、质量与拓扑 |
-| 状态 | [相空间](../../../../src/pimd/core/state/PhaseSpace.h)和[力计算结果](../../../../src/pimd/core/state/PhaseSpace.h)分开持有 | [data.cpp](../../../../tests/pimd/data.cpp) 检查原始梯度、失效顺序与成组提交 |
-| 势能 | [单构型势能](../../../../src/pimd/core/evaluation/AbstractModel.h)和[本地求值](../../../../src/pimd/core/evaluation/LocalEvaluator.cpp) | [evaluation.cpp](../../../../tests/pimd/evaluation.cpp) 检查两种模型的可选输出、能力、别名与非有限值 |
-| 更新与调度 | [完整更新函数](../../../../src/pimd/solver/md/MdIntegrator.h)、[时间表](../../../../src/pimd/core/control/Schedule.h)与[控制流程](../../../../src/pimd/core/control/AbstractSolver.cpp) | [control.cpp](../../../../tests/pimd/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
-| 输入与组装 | [原始输入解析](../../../../src/pimd/core/io/input.cpp)与[组件选择](../../../../src/pimd/solver/SolverFactory.h) | [control.cpp](../../../../tests/pimd/control.cpp) 从 JSON 到绑定，验证单位、种子、组合和拒绝路径 |
-| 并行求值 | [轨迹组求值服务](../../../../src/pimd/core/evaluation/GroupEvaluator.cpp) | [六组并行用例](../../../../tests/pimd/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/group_evaluation.cpp) |
-| 分段执行 | [随机流](../../../../src/pimd/core/math/random.h)、[输出进度](../../../../src/pimd/core/state/Trajectory.h)与[恢复接口](../../../../src/pimd/solver/md/io/MdIO.h) | [restart.cpp](../../../../tests/pimd/restart.cpp) 比较连续与分段运行的随机流，检查采样、保存和失败边界 |
-| 模块注册 | [模型](../../../../src/pimd/model/ModelFactory.cpp)和[求解器](../../../../src/pimd/solver/SolverFactory.cpp)按名称绑定 | [registry.cpp](../../../../tests/pimd/registry.cpp) 验证模型和求解器的工厂路径 |
-| 经典 MD | [小分子势能](model/smallmol.md)与[两种积分器](solvers/md.md) | [NVE](../../../../tests/pimd/md_nve.cpp) 和 [NVT](../../../../tests/pimd/md_nvt.cpp) 检查能量误差和采样分布 |
-| 文件恢复 | [版本 3 的轨迹与检查点](md-files.md) | [md.py](../../../../tests/pimd/md.py) 检查字段选择、初态导入和跨布局恢复随机流。[hdf5.cpp](../../../../tests/pimd/hdf5.cpp) 检查不完整文件和写入失败 |
+| 数据布局 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/state/System.h) | [data.cpp](../../../../tests/pimd/core/data.cpp) 检查连续布局、借用、切片、乘法溢出、质量与拓扑 |
+| 状态 | [相空间](../../../../src/pimd/core/state/PhaseSpace.h)和[力计算结果](../../../../src/pimd/core/state/PhaseSpace.h)分开持有 | [data.cpp](../../../../tests/pimd/core/data.cpp) 检查原始梯度、失效顺序与成组提交 |
+| 势能 | [单构型势能](../../../../src/pimd/core/evaluation/AbstractModel.h)和[本地求值](../../../../src/pimd/core/evaluation/LocalEvaluator.cpp) | [evaluation.cpp](../../../../tests/pimd/core/evaluation.cpp) 检查两种模型的可选输出、能力、别名与非有限值 |
+| 更新与调度 | [完整更新函数](../../../../src/pimd/solver/md/MdIntegrator.h)、[时间表](../../../../src/pimd/core/control/Schedule.h)与[控制流程](../../../../src/pimd/core/control/AbstractSolver.cpp) | [control.cpp](../../../../tests/pimd/core/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
+| 输入与组装 | [原始输入解析](../../../../src/pimd/core/io/input.cpp)与[组件选择](../../../../src/pimd/solver/SolverFactory.h) | [control.cpp](../../../../tests/pimd/core/control.cpp) 从 JSON 到绑定，验证单位、种子、组合和拒绝路径 |
+| 并行求值 | [轨迹组求值服务](../../../../src/pimd/core/evaluation/GroupEvaluator.cpp) | [六组并行用例](../../../../tests/pimd/parallel/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/parallel/group_evaluation.cpp) |
+| 分段执行 | [随机流](../../../../src/pimd/core/math/random.h)、[输出进度](../../../../src/pimd/core/state/Trajectory.h)与[恢复接口](../../../../src/pimd/solver/md/io/MdIO.h) | [restart.cpp](../../../../tests/pimd/core/restart.cpp) 比较连续与分段运行的随机流，检查采样、保存和失败边界 |
+| 模块注册 | [模型](../../../../src/pimd/model/ModelFactory.cpp)和[求解器](../../../../src/pimd/solver/SolverFactory.cpp)按名称绑定 | [registry.cpp](../../../../tests/pimd/runtime/registry.cpp) 验证模型和求解器的工厂路径 |
+| 经典 MD | [小分子势能](model/smallmol.md)与[两种积分器](solvers/md.md) | [NVE](../../../../tests/pimd/md/md_nve.cpp) 和 [NVT](../../../../tests/pimd/md/md_nvt.cpp) 检查能量误差和采样分布 |
+| 周期力场 | [GeneralFF](model/generalff.md) 在正交晶胞下提供势能、梯度和仿射维里 | [单点检查](../../../../tests/pimd/generalff/periodic.cpp) 覆盖能量、导数与变胞求值。[轨迹检查](../../../../tests/pimd/generalff/periodic.py) 覆盖固定晶胞 NVE、NVT 和跨布局重启 |
+| 文件恢复 | [版本 3 的轨迹与检查点](md-files.md) | [md.py](../../../../tests/pimd/md/md.py) 检查字段选择、初态导入和跨布局恢复随机流。[hdf5.cpp](../../../../tests/pimd/md/hdf5.cpp) 检查不完整文件和写入失败 |
 
 [构建与检查命令](runtime.md#failure-handling-and-checks)覆盖这些接口。控制流和分段执行用独立的测试替身验证。[运行指南](../doc_guide/md.md)给出可执行程序支持的计算组合。
 
@@ -28,8 +29,8 @@
 | 字段 | 约定 |
 | --- | --- |
 | `system` | `dimension` 为正整数，显式体系用 `physical_mass` 按分量给出正的有限质量，或用 `isotopes` 按原子给出标签。内置小分子可用 `reader=smallmol` 并指定 `isotopes`。质量与坐标的[单位和同位素规则](units.md)在初始化时生效。可给出每个原子的 `atom_types` 和从零编号的 `bonds` 索引对 |
-| `model` | 可执行程序读取一个 `type=smallmol` 的模型，配合 `species` 选择分子，可搭配 `system.reader=smallmol`。环聚合物的输入测试还允许用 `parameters` 声明有限标量参数 |
-| `initialization` | 单个实空间构型的 `position`，可附 `momentum` 和 `cell`，均为按行展开的数组。仅导入位置时可单独初始化动量。小分子也支持参考构型、零动量和热抽样 |
+| `model` | 可执行程序读取一个模型。`type=smallmol` 配合 `species` 选择分子。`type=generalff` 配合 `system.reader=generalff` 读取拓扑、质量和参考构型。环聚合物的输入测试还允许用 `parameters` 声明有限标量参数 |
+| `initialization` | 单个实空间构型的 `position`，可附 `momentum` 和 `cell`，均为按行展开的数组。仅导入位置时可单独初始化动量。两类模型均支持参考构型、零动量和热抽样。周期 MD 使用参考晶胞，若显式给出 `cell`，须与参考晶胞一致 |
 | `solver` | `method=md` 要求 `nbead=1` 和 `representation=cartesian`。对于 `method=pimd`，可声明 `primitive`、`staging` 或 `normal_mode`。还需给出 `action`、`integrator` 和正的 `dt`。数值时间步按原子单位解释，字符串接受 `au`、`fs`、`ps` 或 `ns`。沿用 PSiQMD 输入约定，1 fs 对应 41.34137333518211 原子时间单位 |
 | `thermostat` | Langevin 的 `gamma` 接受逆原子时间、`fs^-1` 或 `ps^-1`。热浴与初始化的 `temperature` 可用 K 或[热能单位](../doc_guide/md.md#units-and-isotopes) |
 | `control` | 选择 `type=time_evolution` 或 `md_mc`，给出正的 `ntraj` 与终止步 `nstep`。后者须为下一步留出整数范围。`md_mc` 需要正的 `block_length`，普通推进时该值为零 |
@@ -81,4 +82,4 @@
 
 ## 恢复接口
 
-[MD 文件接口](md-files.md#recovery) 只读取新模拟的初态。每段从第 0 步开始，允许选择是否恢复随机流。[程序测试](../../../../tests/pimd/md.py) 比较相同动力学条件下连续运行与恢复随机流后分段运行的末态，并检查变更质量和积分器的情形。
+[MD 文件接口](md-files.md#recovery) 只读取新模拟的初态。每段从第 0 步开始，允许选择是否恢复随机流。[程序测试](../../../../tests/pimd/md/md.py) 比较相同动力学条件下连续运行与恢复随机流后分段运行的末态，并检查变更质量和积分器的情形。

@@ -64,6 +64,9 @@ class AbstractModel {
     virtual input::Json parameters() const { return input::Json::object(); }
     virtual System      default_system() const { return {}; }
     virtual Array       reference_position() const { return {}; }
+    // Initial [d,d] cell in bohr, row-major with lattice vectors in columns.
+    // Each evaluation takes its current cell explicitly through ConfigurationView.
+    virtual Array reference_cell() const { return {}; }
 };
 
 }  // namespace psiqmd::pimd

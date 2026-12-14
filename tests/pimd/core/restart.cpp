@@ -1,7 +1,7 @@
 // Check the driver's segment boundaries independently of the MD file format.
 #include <vector>
 
-#include "check.h"
+#include "../check.h"
 #include "core/control/AbstractSolver.h"
 
 namespace {

@@ -1,0 +1,100 @@
+// Single-configuration AMBER and GROMACS force field, with rank-local numerical workspaces.
+#pragma once
+
+#include <memory>
+
+#include "core/evaluation/AbstractModel.h"
+#include "model/electrostatics/erfc_exp_table.h"
+#include "model/electrostatics/ewald.h"
+#include "model/electrostatics/pme.h"
+#include "model/generalff/topology.h"
+#include "model/support/neighbor_list.h"
+
+namespace psiqmd::pimd {
+
+// Bonded terms and scaled 1-4 pairs plus LJ and Coulomb interactions.
+// A periodic call takes the current orthorhombic cell, independent of the
+// reference cell. The virial is the affine energy derivative, in hartree.
+class GeneralFFModel final : public AbstractModel {
+   public:
+    explicit GeneralFFModel(const input::Json& section);
+    ModelCapabilities capabilities() const override { return {1, topology_.has_box, true, false, true}; }
+    void              validate_layout(const EvaluationLayout& layout) const override;
+    void              validate_system(const System& system) const override;
+    void              evaluate(ConfigurationView configuration, ModelResult result) override;
+
+    input::Json parameters() const override { return parameters_; }
+    System      default_system() const override;
+    Array       reference_position() const override { return topology_.coords; }
+    Array       reference_cell() const override;
+
+   private:
+    void                validate_cell(ConstView cell) const;
+    void                prepare_pairs();
+    generalff::Topology topology_;
+    input::Json         parameters_;
+    Real                r_cutoff_;     // Real-space cutoff in bohr
+    Real                nb_skin_;      // Verlet skin in bohr
+    Real                ewald_alpha_;  // Screening in inverse bohr
+    int                 ewald_kmax_;   // Largest absolute index per reciprocal axis
+    bool                lj_dispersion_correction_;
+    Real                tail_coefficient_ = 0;  // Tail energy times volume, hartree bohr^3
+
+    NeighborList                                nb_list_{NeighborList::ColumnLayout::CompactXYZ};
+    std::unique_ptr<electrostatics::PmeBackend> pme_;
+    electrostatics::DirectEwald                 direct_ewald_;
+    Array                                       gradient_scratch_;  // [3N] hartree/bohr for virial-only requests
+
+    // Periodic tables depend only on the topology, screening and cutoff.
+    ErfcExpTable erfc_table_;
+    /// Four erfc Hermite coefficients per interval. Their derivative supplies
+    /// the force. The symmetric LJ table is expanded for contiguous type rows.
+    std::vector<Real>          erfc4_;    // [intervals, 4] dimensionless cubic coefficients
+    std::vector<Real>          ljf_c12_;  // [types, types] hartree bohr^12, partner type contiguous
+    std::vector<Real>          ljf_c6_;   // [types, types] hartree bohr^6, partner type contiguous
+    int                        ljf_nt_ = 0;
+    std::vector<unsigned char> lj_row_active_;  ///< Nonzero C6 or C12 for any partner.
+    std::vector<Real>          charges_;        ///< Immutable reciprocal charges in site order.
+
+    // Cluster-order positions and force accumulators change on every evaluation.
+    std::vector<Real> cc_x_;   // [4 * clusters] bohr, lane contiguous
+    std::vector<Real> cc_y_;   // [4 * clusters] bohr
+    std::vector<Real> cc_z_;   // [4 * clusters] bohr
+    std::vector<Real> cc_fx_;  // [4 * clusters] hartree/bohr
+    std::vector<Real> cc_fy_;  // [4 * clusters] hartree/bohr
+    std::vector<Real> cc_fz_;  // [4 * clusters] hartree/bohr
+
+    // The permutation, parameters and masked half-list survive until the next build.
+    std::vector<Real> cc_q_;              // [4 * clusters] elementary charges
+    std::vector<int>  cc_t_;              // [4 * clusters] LJ type index
+    std::vector<int>  cluster_position_;  // [N] cluster lane for each topology site
+
+    // Each cluster has one contiguous run of tiles. Cache its j IDs with the
+    // exclusion-filtered masks when they fit. Larger lists keep full IDs in nb_list_.
+    struct CandidateTile {
+        std::uint16_t mask;
+        std::uint16_t j_cluster;
+    };
+    static constexpr int       kCompactClusters = 1 << 16;
+    std::vector<std::size_t>   tile_offsets_;  // [clusters + 1] offsets in tiles
+    std::vector<CandidateTile> candidates_;    // [tiles] in center-cluster order
+
+    // A stamp avoids clearing all j masks for every i cluster.
+    struct ExclusionMask {
+        int           i_cluster = -1;
+        std::uint16_t bits      = 0;
+    };
+    std::vector<ExclusionMask> excluded_;  // [clusters] scratch indexed by partner cluster
+
+    /// Periodic LJ and screened Coulomb in atomic units. Recheck the cutoff
+    /// against current positions even on steps that reuse the Verlet list.
+    void accumulate_real_space_periodic(const Real* R, const Real L[3], Real ke, Real* dV, Real* vir, Real& energy);
+
+    template <bool Derivatives, bool Adjacent>
+    void evaluate_rows(const Real L[3], Real ke, Real* vir, Real& energy);
+
+    /// Refresh the static data owned by this neighbor-list generation.
+    void rebuild_cluster_exclusion_masks();
+};
+
+}  // namespace psiqmd::pimd
