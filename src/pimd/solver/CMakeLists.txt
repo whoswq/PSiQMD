@@ -11,4 +11,4 @@ target_link_libraries(pimd_ring_input PUBLIC pimd_initialization pimd_thermostat
 add_subdirectory(md)
 
 add_library(pimd_solvers STATIC SolverFactory.cpp)
-target_link_libraries(pimd_solvers PUBLIC pimd_evaluation PRIVATE pimd_md)
+target_link_libraries(pimd_solvers PUBLIC pimd_core PRIVATE pimd_md)

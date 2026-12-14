@@ -1,4 +1,4 @@
-#include "core/evaluation/LocalEvaluator.h"
+#include "core/evaluation/Evaluation.h"
 
 #include <cmath>
 #include <functional>
@@ -86,7 +86,7 @@ void validate_potential(AbstractModel& model, const EvaluationLayout& layout, bo
     model.validate_layout(layout);
 }
 
-void validate_storage(const EvaluationSizes& n, ConstView position, ConstView cell, ResultsView results) {
+static void validate_storage(const EvaluationSizes& n, ConstView position, ConstView cell, ResultsView results) {
     require_size(position, n.position, "position");
     require_size(cell, n.cell, "cell");
     require_size(results.energy, n.energy, "energy");
@@ -107,39 +107,71 @@ void validate_storage(const EvaluationSizes& n, ConstView position, ConstView ce
     }
 }
 
-void validate_inputs(ConstView position, ConstView cell) {
-    require_finite(position, "position");
-    require_finite(cell, "cell");
-}
-
-LocalEvaluator::LocalEvaluator(AbstractModel& model, const EvaluationLayout& layout, std::size_t beads,
-                               bool distributed)
-    : model_(model),
-      sizes_(layout, beads),
-      ndof_(layout.ndof),
-      gradient_width_(beads ? sizes_.gradient / beads : 0),
-      hessian_width_(beads ? sizes_.hessian / beads : 0),
-      virial_width_(beads ? sizes_.virial / beads : 0),
-      derivative_width_(beads ? sizes_.cell_derivative / beads : 0) {
+Evaluation::Evaluation(AbstractModel& model, const EvaluationLayout& layout, std::size_t beads, bool distributed)
+    : model_(model), layout_(layout), sizes_(layout, beads), width_(layout, 1) {
     validate_potential(model, layout, distributed);
 }
 
-void LocalEvaluator::evaluate(ConstView position, ConstView cell, ResultsView results) const {
-    validate_storage(sizes_, position, cell, results);
-    validate_inputs(position, cell);
-    evaluate_validated(position, cell, results);
+// An exception caught by the solver must still fail the whole trajectory group.
+void Evaluation::begin_request() const {
+    if (!failed_) { return; }
+    if (*failed_) { throw std::logic_error("cannot reuse a failed evaluation"); }
+    *failed_ = true;
 }
 
-void LocalEvaluator::evaluate_validated(ConstView position, ConstView cell, ResultsView results) const {
-    for (std::size_t i = 0; i < sizes_.energy; ++i) {
-        model_.evaluate({position.subspan(i * ndof_, ndof_), cell},
-                        {results.energy[i], results.gradient.subspan(i * gradient_width_, gradient_width_),
-                         results.hessian.subspan(i * hessian_width_, hessian_width_),
-                         results.virial.subspan(i * virial_width_, virial_width_),
-                         results.cell_derivative.subspan(i * derivative_width_, derivative_width_)});
-    }
+void Evaluation::bind(ConstView position, ConstView cell, ResultsView output) {
+    begin_request();
+    validate_storage(sizes_, position, cell, output);
+    bound_ = Arrays{position, cell, output};
+    if (failed_) { *failed_ = false; }
+}
 
-    // Check the partition before its results can be published or gathered.
+void Evaluation::validate_cell() const {
+    begin_request();
+    model_.validate_cell(bound_.value().cell);
+    if (failed_) { *failed_ = false; }
+}
+
+void Evaluation::evaluate() const {
+    begin_request();
+    run(bound_.value(), false);
+}
+
+void Evaluation::evaluate(ConstView position, ConstView cell, ResultsView output) const {
+    begin_request();
+    validate_storage(sizes_, position, cell, output);
+    run({position, cell, output}, true);
+}
+
+void Evaluation::run(const Arrays& arrays, bool checked) const {
+    // A later invalid bead must not leave an earlier bead evaluated. Single-bead
+    // dynamics validates its state on the solver schedule, outside the force loop.
+    const bool check_values = checked || sizes_.energy > 1;
+    if (check_values) {
+        require_finite(arrays.position, "position");
+        require_finite(arrays.cell, "cell");
+    }
+    if (distribution_) {
+        distribution_->dispatch(arrays);
+    } else {
+        evaluate_beads(arrays);
+        if (check_values) { check_results(arrays.output); }
+    }
+    if (failed_) { *failed_ = false; }
+}
+
+void Evaluation::evaluate_beads(const Arrays& arrays) const {
+    const auto& [position, cell, results] = arrays;
+    for (std::size_t i = 0; i < results.energy.size(); ++i) {
+        model_.evaluate({position.subspan(i * width_.position, width_.position), cell},
+                        {results.energy[i], results.gradient.subspan(i * width_.gradient, width_.gradient),
+                         results.hessian.subspan(i * width_.hessian, width_.hessian),
+                         results.virial.subspan(i * width_.virial, width_.virial),
+                         results.cell_derivative.subspan(i * width_.cell_derivative, width_.cell_derivative)});
+    }
+}
+
+void Evaluation::check_results(ResultsView results) {
     require_finite(results.energy, "energy");
     require_finite(results.gradient, "gradient");
     require_finite(results.hessian, "hessian");

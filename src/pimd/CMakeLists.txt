@@ -26,7 +26,7 @@ add_library(pimd_core STATIC
     core/math/physics.cpp
     core/math/random.cpp
     core/state/System.cpp
-    core/evaluation/LocalEvaluator.cpp
+    core/evaluation/Evaluation.cpp
     core/control/AbstractSolver.cpp
     core/io/input.cpp
     core/io/snapshot.cpp)
@@ -34,7 +34,7 @@ target_include_directories(pimd_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # Vendored nlohmann JSON 3.11.3 supplies the input types shared by module readers.
 target_include_directories(pimd_core SYSTEM PUBLIC "${PROJECT_SOURCE_DIR}/thirdpart/nlohmann_json/include")
 
-add_library(pimd_evaluation STATIC core/evaluation/GroupEvaluator.cpp core/parallel/TrajectoryExecutor.cpp)
+add_library(pimd_evaluation STATIC cpprun/Trajectories.cpp)
 target_link_libraries(pimd_evaluation PUBLIC pimd_core pimd_parallel)
 
 add_library(pimd_io STATIC core/io/hdf5_io.cpp)
@@ -46,7 +46,7 @@ add_subdirectory(solver)
 
 add_executable(psipimd cpprun/psipimd.cpp cpprun/Simulation.cpp)
 target_include_directories(psipimd PRIVATE "${PROJECT_BINARY_DIR}/generate")
-target_link_libraries(psipimd PRIVATE pimd_solvers pimd_models gflags::gflags glog::glog)
+target_link_libraries(psipimd PRIVATE pimd_evaluation pimd_solvers pimd_models gflags::gflags glog::glog)
 set_target_properties(psipimd PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 install(TARGETS psipimd RUNTIME DESTINATION bin COMPONENT pimd)

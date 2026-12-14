@@ -6,6 +6,7 @@
 #include <string>
 
 #include "../check.h"
+#include "TestEvaluation.h"
 #include "solver/md/NptIntegrator.h"
 #include "solver/md/NvtIntegrator.h"
 
@@ -32,14 +33,14 @@ void incompatible_steps() {
     auto&                    state = trajectory.state;
     const auto               rng   = trajectory.run.rng;
     state.force.gradient[0]        = 1;
-    const auto refresh             = [] { throw std::runtime_error("unexpected evaluation"); };
+    TestEvaluation model(state, [] { throw std::runtime_error("unexpected evaluation"); });
 
-    reject("NVE", [&] { integrate_nve_step(nvt, state, refresh); });
-    reject("NVE", [&] { integrate_nve_step(npt, state, refresh); });
-    reject("NVT", [&] { integrate_nvt_step(nve, trajectory, refresh); });
-    reject("NVT", [&] { integrate_nvt_step(npt, trajectory, refresh); });
-    reject("NPT", [&] { integrate_npt_step(nve, trajectory, refresh, {}); });
-    reject("NPT", [&] { integrate_npt_step(nvt, trajectory, refresh, {}); });
+    reject("NVE", [&] { integrate_nve_step(nvt, state, model.evaluation); });
+    reject("NVE", [&] { integrate_nve_step(npt, state, model.evaluation); });
+    reject("NVT", [&] { integrate_nvt_step(nve, trajectory, model.evaluation); });
+    reject("NVT", [&] { integrate_nvt_step(npt, trajectory, model.evaluation); });
+    reject("NPT", [&] { integrate_npt_step(nve, trajectory, model.evaluation); });
+    reject("NPT", [&] { integrate_npt_step(nvt, trajectory, model.evaluation); });
     check(state.particles.momentum[0] == 0 && trajectory.run.rng == rng, "wrong step changed trajectory");
 }
 
@@ -82,8 +83,8 @@ void thermal_draws(const std::string& method) {
     }
     check(initial_rng == reference, "Maxwell draw count");
 
-    int calls = 0;
-    integrate_nvt_step(params, trajectory, [&] {
+    int            calls = 0;
+    TestEvaluation model(state, [&] {
         ++calls;
         check(trajectory.run.rng == reference, "expected one bath before evaluation");
         for (std::size_t i = 0; i < mass.size(); ++i) {
@@ -93,6 +94,7 @@ void thermal_draws(const std::string& method) {
         state.force.energy[0] = 0;
         std::fill(state.force.gradient.begin(), state.force.gradient.end(), 0);
     });
+    integrate_nvt_step(params, trajectory, model.evaluation);
     check(calls == 1, "NVT force count");
     for (std::size_t i = 0; i < mass.size(); ++i) {
         Real p = first[i];
@@ -105,7 +107,8 @@ void thermal_draws(const std::string& method) {
     // A failed evaluation must stop OBABO before its second draw group.
     reference.discard(2 * mass.size());
     reject<std::runtime_error>("force failed", [&] {
-        integrate_nvt_step(params, trajectory, [] { throw std::runtime_error("force failed"); });
+        TestEvaluation broken(state, [] { throw std::runtime_error("force failed"); });
+        integrate_nvt_step(params, trajectory, broken.evaluation);
     });
     check(trajectory.run.rng == reference, "NVT drew noise after a failed evaluation");
 }
@@ -119,7 +122,8 @@ void obabo_drift_rounding() {
     auto& atom         = trajectory.state.particles;
     atom.position[0]   = 1;
     atom.momentum[0]   = 1;
-    integrate_nvt_step(params, trajectory, [] {});
+    TestEvaluation model(trajectory.state, [] {});
+    integrate_nvt_step(params, trajectory, model.evaluation);
     check(atom.position[0] == 1 + dt, "OBABO requires one full drift");
 }
 
@@ -136,11 +140,12 @@ Point probe(const MdParameters& params, Point start, std::uint32_t seed = Random
     state.particles.position[0] = start.x;
     state.particles.momentum[0] = start.p;
     oscillator(state);
-    int calls = 0;
-    integrate_nvt_step(params, trajectory, [&] {
+    int            calls = 0;
+    TestEvaluation model(state, [&] {
         ++calls;
         oscillator(state);
     });
+    integrate_nvt_step(params, trajectory, model.evaluation);
     check(calls == 1 && state.force.gradient[0] == state.particles.position[0], "NVT final force refresh");
     return {state.particles.position[0], state.particles.momentum[0]};
 }
@@ -195,12 +200,11 @@ void equilibrium(const std::string& method, Real dt) {
     Real               xx = 0, pp = 0, xp = 0;
     Real               x = 0, p = 0;
     for (std::uint64_t id = 0; id < replicas; ++id) {
-        MdTrajectory trajectory{RunState(2026, id), MdState(1)};
-        auto&        state = trajectory.state;
-        oscillator(state);
-        for (Step step = 1; step <= steps; ++step) {
-            integrate_nvt_step(params, trajectory, [&] { oscillator(state); });
-        }
+        MdTrajectory   trajectory{RunState(2026, id), MdState(1)};
+        auto&          state = trajectory.state;
+        TestEvaluation model(state, [&] { oscillator(state); });
+        model.evaluation.evaluate();
+        for (Step step = 1; step <= steps; ++step) { integrate_nvt_step(params, trajectory, model.evaluation); }
         const Real q = state.particles.position[0];
         const Real r = state.particles.momentum[0];
         x += q;

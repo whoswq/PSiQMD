@@ -196,9 +196,10 @@ bool Simulation::initialize_solver(const std::string& snapshot, const std::strin
     }
     MPI_Bcast(&seed, 1, MPI_UINT64_T, 0, MPI_COMM_WORLD);
     return on_each_rank(MPI_COMM_WORLD, "construct model and solver", [&] {
-        primary_ = create_model(root.at("model"));
-        system_  = read_model_system(root.at("system"), *primary_);
-        solver_  = create_solver(root, system_, *primary_, evaluator_, directory, seed);
+        // Materialize only the selected combination, once per rank and before any output.
+        auto& model = *models_.emplace_back(create_model(root.at("model")));
+        system_     = read_model_system(root.at("system"), model);
+        solvers_.push_back(create_solver(root, system_, model, directory, seed));
     });
 }
 
@@ -212,7 +213,6 @@ bool Simulation::initialize(const MpiSession& session, const Options& options,
     }
     broadcast_config(config);
 
-    beads_                    = config.nbead;
     std::uint64_t seed        = 0;
     bool          restore_rng = false;
     if (config.calculation) {
@@ -226,7 +226,7 @@ bool Simulation::initialize(const MpiSession& session, const Options& options,
 
     if (!on_root(MPI_COMM_WORLD, "snapshot", [&] {
             // Protect previous histories and input snapshots even when a startup probe allows reuse.
-            if (solver_ && fs::exists(options.directory) && !fs::is_empty(options.directory)) {
+            if (!solvers_.empty() && fs::exists(options.directory) && !fs::is_empty(options.directory)) {
                 throw std::invalid_argument("calculation requires a new or empty output directory " +
                                             options.directory);
             }
@@ -241,7 +241,7 @@ bool Simulation::initialize(const MpiSession& session, const Options& options,
         log_layout(session, mode, config, groups, layouts);
         if (restore_rng) {
             LOG(INFO) << "Random stream            checkpoint (overrides random.seed)";
-        } else if (solver_) {
+        } else if (!solvers_.empty()) {
             LOG(INFO) << "Random seed              " << seed;
         }
         if (options.timing) {
@@ -252,7 +252,7 @@ bool Simulation::initialize(const MpiSession& session, const Options& options,
     });
 }
 
-bool Simulation::execute() { return !solver_ || TrajectoryExecutor::execute(*groups_, beads_, evaluator_, *solver_); }
+bool Simulation::execute() { return solvers_.empty() || run_trajectories(*groups_, *solvers_.front()); }
 
 bool Simulation::finalize(bool success) {
     if (!success) {
@@ -264,8 +264,8 @@ bool Simulation::finalize(bool success) {
     }
     return on_root(MPI_COMM_WORLD, "log completion", [&] {
         // Announce success on the terminal only after verifying the final file write.
-        const char* message = solver_ ? solver_->completion_message()
-                                      : "Runtime initialization completed.\nPIMD solver integration pending.";
+        const char* message = !solvers_.empty() ? solvers_.front()->completion_message()
+                                                : "Runtime initialization completed.\nPIMD solver integration pending.";
         google::SetStderrLogging(google::GLOG_ERROR);
         LOG(INFO) << message;
         log_->flush();

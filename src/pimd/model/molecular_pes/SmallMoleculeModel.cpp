@@ -59,7 +59,9 @@ Kernel select_kernel(MolecularSpecies species) {
 }  // namespace
 
 SmallMoleculeModel::SmallMoleculeModel(MolecularSpecies species)
-    : species_(species), ndof_(molecular_system(species).ndof()), kernel_(select_kernel(species)) {}
+    : species_(species), ndof_(molecular_system(species).ndof()), kernel_(select_kernel(species)) {
+    if (ndof_ > max_dof) { throw std::logic_error("smallmol exceeds the Fortran workspace"); }
+}
 
 input::Json SmallMoleculeModel::parameters() const {
     return {
@@ -98,10 +100,8 @@ void SmallMoleculeModel::evaluate(ConfigurationView input, ModelResult result) {
     int flag = !result.hessian.empty() ? 2 : !result.gradient.empty() ? 1 : 0;
     // Fortran declares mutable coordinates in some entry points. Its flag=2
     // always writes a gradient, even for a Hessian-only caller.
-    constexpr std::size_t               max_dof = 21;
-    std::array<Real, max_dof>           position;  // [D] private xyz coordinates in bohr
-    std::array<Real, max_dof>           scratch;   // [D] discarded gradient in hartree/bohr
-    std::array<Real, max_dof * max_dof> matrix;    // [D,D] column-major Hessian in hartree/bohr^2
+    std::array<Real, max_dof> position;  // [D] private xyz coordinates in bohr
+    std::array<Real, max_dof> scratch;   // [D] discarded gradient in hartree/bohr
     std::copy(input.position.begin(), input.position.end(), position.begin());
     for (std::size_t i = 0; i < ndof_; i += 3) {
         for (std::size_t j = 0; j < i; j += 3) {
@@ -114,13 +114,13 @@ void SmallMoleculeModel::evaluate(ConfigurationView input, ModelResult result) {
     Real* g = result.gradient.empty() ? scratch.data() : result.gradient.data();
 
     pimd_pes_error = 0;
-    kernel_(position.data(), &result.energy, g, matrix.data(), &flag);
+    kernel_(position.data(), &result.energy, g, hessian_.data(), &flag);
     if (pimd_pes_error) { throw std::domain_error("smallmol undefined internal coordinates"); }
     if (flag == 2) {
         // Convert the Fortran matrix without assuming exact Hessian symmetry.
         for (std::size_t row = 0; row < ndof_; ++row) {
             for (std::size_t col = 0; col < ndof_; ++col) {
-                result.hessian[row * ndof_ + col] = matrix[row + ndof_ * col];
+                result.hessian[row * ndof_ + col] = hessian_[row + ndof_ * col];
             }
         }
     }

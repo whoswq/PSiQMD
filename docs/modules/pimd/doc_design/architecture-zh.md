@@ -15,8 +15,8 @@
 | `state/` | [体系与初始构型](../../../../src/pimd/core/state/System.h)、[相空间](../../../../src/pimd/core/state/PhaseSpace.h)、[力计算结果](../../../../src/pimd/core/state/PhaseSpace.h)和[运行进度](../../../../src/pimd/core/state/Trajectory.h)各自持有数据。每条轨迹的随机引擎由 `RunState` 持有 |
 | `io/` | [解析输入和换算单位](../../../../src/pimd/core/io/input.cpp)、[读写原始字节](../../../../src/pimd/core/io/snapshot.cpp)、串行 HDF5 读写。写出时只接收已算好的结果 |
 | `control/` | [公共时间循环](../../../../src/pimd/core/control/AbstractSolver.cpp)按[时间表](../../../../src/pimd/core/control/Schedule.h)调度完整更新、采样和检查点。输入只需引用 `Schedule` 和 `Flow` 的定义 |
-| `evaluation/` | [检查模型能力并执行本地求值](../../../../src/pimd/core/evaluation/LocalEvaluator.cpp)，[分发珠子并收集结果](../../../../src/pimd/core/evaluation/GroupEvaluator.cpp) |
-| `parallel/` | [管理 MPI 会话和通信域](../../../../src/pimd/core/parallel/MpiRuntime.cpp)，[按批次分配轨迹](../../../../src/pimd/core/parallel/TrajectoryExecutor.cpp)并划分珠子区间 |
+| `evaluation/` | [检查模型能力并执行本地求值](../../../../src/pimd/core/evaluation/Evaluation.cpp)，绑定当前轨迹的坐标与输出数组 |
+| `parallel/` | [管理 MPI 会话和通信域](../../../../src/pimd/core/parallel/MpiRuntime.cpp)并划分珠子区间 |
 
 通用线性代数和傅里叶变换归 `math/`。力场、周期几何和压浴共用 [Vector3](../../../../src/pimd/core/math/Vector3.h) 表示三维向量，计算点积、叉积和范数。粒子坐标和动量仍按 `xyz` 顺序连续存储，`load_vector3` 从指定位置读取三个分量。[Matrix3](../../../../src/pimd/core/math/Matrix3.h) 负责矩阵与向量相乘、矩阵指数及相关函数。
 
@@ -24,7 +24,7 @@
 
 ## 从入口读到积分器
 
-[Simulation](../../../../src/pimd/cpprun/Simulation.cpp) 的 `initialize` 读取输入，构造当前进程的模型、体系与求解器并建立通信组。`execute` 调用 `TrajectoryExecutor`，只有组根进入 [AbstractSolver 的时间循环](../../../../src/pimd/core/control/AbstractSolver.cpp)。`finalize` 检查执行结果和日志，资源随对象离开作用域释放。模型和质量数组的寿命覆盖求解器及其借用的视图。
+[Simulation](../../../../src/pimd/cpprun/Simulation.cpp) 的 `initialize` 读取输入，构造当前进程的模型、体系与求解器并建立通信组。`execute` 调用 [run_trajectories](../../../../src/pimd/cpprun/Trajectories.cpp) 组织批次和组内分片，只有组根进入 [AbstractSolver 的时间循环](../../../../src/pimd/core/control/AbstractSolver.cpp)。`finalize` 检查执行结果和日志，资源随对象离开作用域释放。模型和质量数组的寿命覆盖求解器及其借用的视图。
 
 ### 动力学方法与系综
 
@@ -35,7 +35,7 @@
 | [MdSolver](../../../../src/pimd/solver/md/MdSolver.cpp) | 持有运行参数，初始化每条轨迹，绑定求值器，选择完整步，按调度检查状态和输出 |
 | [MdSolverState](../../../../src/pimd/solver/md/MdSolverState.h) | `MdParameters` 定义两种分裂的参数和整步函数类型。`MdTrajectory` 组合 `MdState` 与运行进度。[构造与校验](../../../../src/pimd/solver/md/MdSolverState.cpp)供求解器与独立测试共用 |
 | [NvtIntegrator](../../../../src/pimd/solver/md/NvtIntegrator.cpp) | 定胞 NVE 与 NVT 共用动量和坐标更新。NVE 无热浴，BAOAB 在中点做一次整步热浴，OBABO 在两端各做一次半步热浴 |
-| [NptIntegrator](../../../../src/pimd/solver/md/NptIntegrator.cpp) | [九种 NPT 分裂](solvers/npt.md#complete-steps)用函数规定子步次序。[`NptOperations`](../../../../src/pimd/solver/md/NptIntegrator.h)在一步内共用轨迹、回调、随机引擎和矩阵缓存。分裂表给出热浴时长和输出阶段 |
+| [NptIntegrator](../../../../src/pimd/solver/md/NptIntegrator.cpp) | [九种 NPT 分裂](solvers/npt.md#complete-steps)用函数规定子步次序。[`NptOperations`](../../../../src/pimd/solver/md/NptIntegrator.h)在一步内共用轨迹、求值接口、随机引擎和矩阵缓存。分裂表给出热浴时长和输出阶段 |
 | [MdInput](../../../../src/pimd/solver/md/io/MdInput.cpp) | 解析参数、初态和调度，确定各输出列与容量，生成文件头模板 |
 | [MdIO](../../../../src/pimd/solver/md/io/MdIO.cpp) | 根据每条轨迹的实际晶胞和随机流补全[文件头](md-files.md)，按控制层给出的行号写入采样和帧。重启时读取物理初态及可选的随机流，求解器重新求力并初始化压力 |
 
@@ -51,7 +51,7 @@
 
 1. 在 `model/` 下直接继承 [AbstractModel](../../../../src/pimd/core/evaluation/AbstractModel.h)，将具体类标为 `final`。说明原子顺序、单位和支持的导数，实现单构型求值和体系检查。可参考 [SmallMoleculeModel](../../../../src/pimd/model/molecular_pes/SmallMoleculeModel.cpp)。
 2. 在[模型工厂](../../../../src/pimd/model/ModelFactory.cpp)解析 `model.type` 及专用参数，更新构建目标。用独立参考值验证能量和导数，并覆盖不支持的输入。
-3. C++ 调用者可在同一 `GroupEvaluator` 上按相同顺序调用 `add_model`，用 `model_index` 按名称取得编号，再用 `evaluate` 分别求值。每个请求指定独立的输出缓冲区和导数需求。求解器决定哪一项参与传播。参见[双模型测试](../../../../tests/pimd/parallel/group_evaluation.cpp)。命令行目前仍只读取一个模型。
+3. 每个进程的 `Simulation` 独立构造并持有当前计算所需的模型对象。求解器为每项请求保存一个 `Evaluation`，借用本进程的模型，构造时按相同顺序调用 `register_evaluation`。开始运行后不能追加请求。多个请求可同时绑定到各自的输出数组，分别调用 `evaluate()`。参见[双模型测试](../../../../tests/pimd/parallel/group_evaluation.cpp)。命令行仍只支持一个模型和求解器组合，尚无跨阶段状态传递。
 
 ## 从一个构型到一次观测
 
@@ -62,7 +62,7 @@
 | 体系由什么组成 | System 与输入读取器 | 固定的维数、物理质量、原子类型和拓扑，以及独立的初始构型和势能参数 |
 | 怎样构造一条新轨迹 | Initialization | 按所选方法建立的坐标、共轭动量和必要的辅助状态 |
 | 某个物理构型的势能是多少 | Model | 单构型的能量和请求的导数 |
-| 由谁计算各个构型 | Evaluator | 按原构型顺序排列的求值结果 |
+| 由谁计算各个构型 | Evaluation | 按原构型顺序排列的求值结果 |
 | 传播时需要怎样的梯度 | Action、偏置与坐标变换 | 对原始物理梯度施加修正，并转换到传播坐标 |
 | 一步更新包含哪些操作 | 求解器选定的积分器或采样器 | 依照算法规定的顺序和求值时刻完成一步传播或一次试探 |
 | 何时推进、检查、采样和保存 | Control | 完整更新之间的时序和已提交的进度 |

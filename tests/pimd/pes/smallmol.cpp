@@ -5,7 +5,7 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 
-#include "core/evaluation/LocalEvaluator.h"
+#include "core/evaluation/Evaluation.h"
 #include "reference.h"
 
 extern "C" {
@@ -187,8 +187,21 @@ void check_model(Model model, const Json& old, const Json& frozen) {
                 n, 3, false, {false, true}
             };
             EvaluationBuffers output(layout, 1);
-            LocalEvaluator(pes, layout, 1).evaluate(x, {}, output.view());
+            Evaluation(pes, layout, 1).evaluate(x, {}, output.view());
             check(output.energy[0] == v && output.gradient.empty() && output.hessian == h, "Hessian-only request");
+            // Reuse this model for dynamics after an explicit second-derivative request.
+            const EvaluationLayout md_layout{n, 3, false, {true}};
+            Evaluation             md(pes, md_layout);
+            EvaluationBuffers      force(md.sizes());
+            check(force.hessian.capacity() == 0, "MD allocated Hessian storage");
+            md.bind(x, {}, force.view());
+            md.evaluate();
+            const Real expected_energy = frozen.at(1).at("energy");
+            near(force.energy[0], expected_energy, tolerance(expected_energy), "energy after Hessian request");
+            const auto expected_gradient = frozen.at(1).at("gradient").get<Array>();
+            for (std::size_t i = 0; i < n; ++i) {
+                near(force.gradient[i], expected_gradient[i], tolerance(expected_gradient[i]), "MD gradient");
+            }
             if (model.species == MolecularSpecies::ch2o) {
                 // Also exercise the legacy 12-direction entry against an
                 // asymmetric geometry before switching to the H5O2 AD stack.
@@ -209,8 +222,8 @@ void check_model(Model model, const Json& old, const Json& frozen) {
     wrong               = system;
     wrong.atom_types[0] = "X";
     reject("order", [&] { pes.validate_system(wrong); });
-    reject("dimensions", [&] { LocalEvaluator(pes, {n + 3, 3, false, {true}}, 1); });
-    reject("dimensions", [&] { LocalEvaluator(pes, {n, 1, false, {}}, 1); });
+    reject("dimensions", [&] { Evaluation(pes, {n + 3, 3, false, {true}}, 1); });
+    reject("dimensions", [&] { Evaluation(pes, {n, 1, false, {}}, 1); });
     Real  energy = sentinel;
     Array short_gradient(n - 1);
     reject("shape", [&] { pes.evaluate({x, {}}, {energy, short_gradient, {}, {}, {}}); });
@@ -223,7 +236,7 @@ void check_model(Model model, const Json& old, const Json& frozen) {
     });
 
     const EvaluationLayout layout{n, 3, false, {true}};
-    LocalEvaluator         local(pes, layout, 1);
+    Evaluation             local(pes, layout, 1);
     EvaluationBuffers      output(layout, 1);
     reject<std::domain_error>("coincident", [&] { local.evaluate(Array(n), {}, output.view()); });
     auto bad = x;

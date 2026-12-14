@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "../check.h"
+#include "TestEvaluation.h"
 #include "solver/md/NvtIntegrator.h"
 
 namespace {
@@ -30,14 +31,14 @@ void one_step_and_reversal() {
     const auto         initial = trajectory.run.rng;
     Step               calls   = 0;
 
-    const auto refresh = [&] {
+    TestEvaluation model(state, [&] {
         ++calls;
         oscillator(state);
-    };
+    });
     state.particles.position[0] = 1.5;
     state.particles.momentum[0] = -0.5;
-    refresh();
-    integrate_nve_step(params, state, refresh);
+    model.evaluation.evaluate();
+    integrate_nve_step(params, state, model.evaluation);
 
     // x1 = x0 + h*p0/m - h^2*k*x0/(2m), p1 = p0 - h*k*(x0+x1)/2.
     near(state.particles.position[0], 1.405, "Verlet position");
@@ -47,7 +48,7 @@ void one_step_and_reversal() {
     near(kinetic_energy(params, state), 0.4702530625, "kinetic energy at final momentum");
 
     state.particles.momentum[0] *= -1;
-    integrate_nve_step(params, state, refresh);
+    integrate_nve_step(params, state, model.evaluation);
     near(state.particles.position[0], 1.5, "time-reversed position");
     near(state.particles.momentum[0], 0.5, "time-reversed momentum");
     check(calls == 3, "expected one preparation and one refresh per step");
@@ -62,12 +63,12 @@ void half_drift_rounding() {
     MdState            state(1);
     state.particles.position[0] = 1;
     state.particles.momentum[0] = 1;
-    const auto free_particle    = [&] {
+    TestEvaluation model(state, [&] {
         state.force.energy[0]   = 0;
         state.force.gradient[0] = 0;
-    };
-    free_particle();
-    integrate_nve_step(params, state, free_particle);
+    });
+    model.evaluation.evaluate();
+    integrate_nve_step(params, state, model.evaluation);
     check(state.particles.position[0] == 1, "two half drifts must round independently");
 }
 
@@ -79,11 +80,12 @@ Real maximum_relative_error(Step steps) {
     state.particles.position[0] = 1;
     state.particles.momentum[0] = 0;
     oscillator(state);
-    const Real initial = 0.5 * stiffness;
-    Real       maximum = 0;
-    const Real bound   = dt * dt * stiffness / (4 * mass);
+    const Real     initial = 0.5 * stiffness;
+    Real           maximum = 0;
+    const Real     bound   = dt * dt * stiffness / (4 * mass);
+    TestEvaluation model(state, [&] { oscillator(state); });
     for (Step step = 1; step <= steps; ++step) {
-        integrate_nve_step(params, state, [&] { oscillator(state); });
+        integrate_nve_step(params, state, model.evaluation);
         const Real energy = kinetic_energy(params, state) + state.force.energy[0];
         const Real error  = std::abs(energy - initial) / initial;
         // Verlet preserves p^2/(2m) + (1 - h^2*k/(4m)) U. At a turning point this bounds the true energy error.

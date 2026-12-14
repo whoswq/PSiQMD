@@ -19,7 +19,7 @@ constexpr int kDof   = kAtoms * kAxes;
 using Geometry      = std::array<double, kDof>;
 using HessianMatrix = Eigen::Matrix<double, kDof, kDof>;
 
-using Evaluation = Result<kDof>;
+using PotentialResult = Result<kDof>;
 struct InitialState {
     Geometry position{};
     Geometry mass{};
@@ -34,18 +34,16 @@ struct NveStatistics {
     double fitted_drift   = 0.0;
 };
 
-enum class ForcePath { Production, Legacy };
-
 SmallMoleculeModel make_forcefield() { return SmallMoleculeModel(MolecularSpecies::h5o2); }
 InitialState       initial_state() {
     return {fixed<kDof>(reference_position(MolecularSpecies::h5o2)),
             fixed<kDof>(molecular_system(MolecularSpecies::h5o2).physical_mass)};
 }
 
-Evaluation evaluate_legacy(const Geometry& position, const int flag) {
-    Evaluation result;
-    Geometry   mutable_position = position;
-    int        mutable_flag     = flag;
+PotentialResult evaluate_legacy(const Geometry& position, const int flag) {
+    PotentialResult result;
+    Geometry        mutable_position = position;
+    int             mutable_flag     = flag;
     h5o2_pot_cart_ccall(mutable_position.data(), &result.energy, result.gradient.data(), result.hessian.data(),
                         &mutable_flag);
     return result;
@@ -71,7 +69,7 @@ Geometry distorted_geometry(const Geometry& equilibrium, const int sample, const
     return position;
 }
 
-HessianMatrix stored_hessian(const Evaluation& evaluation) {
+HessianMatrix stored_hessian(const PotentialResult& evaluation) {
     HessianMatrix result;
     for (int column = 0; column < kDof; ++column)
         for (int row = 0; row < kDof; ++row) result(row, column) = evaluation.hessian[row + kDof * column];
@@ -85,8 +83,8 @@ HessianMatrix finite_difference_hessian(SmallMoleculeModel& forcefield, const Ge
         Geometry minus = position;
         plus[column] += step;
         minus[column] -= step;
-        const Evaluation plus_evaluation  = evaluate(forcefield, plus);
-        const Evaluation minus_evaluation = evaluate(forcefield, minus);
+        const PotentialResult plus_evaluation  = evaluate(forcefield, plus);
+        const PotentialResult minus_evaluation = evaluate(forcefield, minus);
         for (int row = 0; row < kDof; ++row) {
             result(row, column) = (plus_evaluation.gradient[row] - minus_evaluation.gradient[row]) / (2.0 * step);
         }
@@ -164,25 +162,29 @@ Geometry initial_momentum(const Geometry& mass, const int seed) {
     return momentum;
 }
 
-NveStatistics run_nve(SmallMoleculeModel& forcefield, const Geometry& initial_position, const Geometry& mass,
-                      const int seed, const double timestep_fs, const double duration_fs, const ForcePath path) {
+class LegacyModel final : public AbstractModel {
+   public:
+    ModelCapabilities capabilities() const override { return {1}; }
+    void              evaluate(ConfigurationView config, ModelResult output) override {
+        Geometry position;
+        std::copy(config.position.begin(), config.position.end(), position.begin());
+        const auto legacy = evaluate_legacy(position, 1);
+        output.energy     = legacy.energy;
+        std::copy(legacy.gradient.begin(), legacy.gradient.end(), output.gradient.begin());
+    }
+};
+
+NveStatistics run_nve(AbstractModel& model, const Geometry& initial_position, const Geometry& mass, const int seed,
+                      const double timestep_fs, const double duration_fs) {
     const auto         momentum = initial_momentum(mass, seed);
     const int          steps    = static_cast<int>(std::llround(duration_fs / timestep_fs));
     const MdParameters params(mass, timestep_fs * units::fs, "velocity_verlet");
     MdState            state(kDof);
     state.particles.position.assign(initial_position.begin(), initial_position.end());
     state.particles.momentum.assign(momentum.begin(), momentum.end());
-    const std::function<void()> refresh = [&] {
-        if (path == ForcePath::Production) {
-            forcefield.evaluate({state.particles.position, {}},
-                                {state.force.energy[0], state.force.gradient, {}, {}, {}});
-        } else {
-            const auto legacy     = evaluate_legacy(fixed<kDof>(state.particles.position), 1);
-            state.force.energy[0] = legacy.energy;
-            std::copy(legacy.gradient.begin(), legacy.gradient.end(), state.force.gradient.begin());
-        }
-    };
-    refresh();
+    Evaluation evaluation(model, {kDof, 3, false, {true}});
+    evaluation.bind(state.particles.position, {}, {state.force.energy, state.force.gradient, {}, {}, {}});
+    evaluation.evaluate();
     NveStatistics result;
     result.initial_energy = state.force.energy[0] + kinetic_energy(params, state);
 
@@ -197,7 +199,7 @@ NveStatistics run_nve(SmallMoleculeModel& forcefield, const Geometry& initial_po
     double regression_xy_sum = 0.0;
 
     for (int step = 1; step <= steps; ++step) {
-        integrate_nve_step(params, state, refresh);
+        integrate_nve_step(params, state, evaluation);
         const double error = state.force.energy[0] + kinetic_energy(params, state) - result.initial_energy;
         if (!std::isfinite(error)) {
             throw std::runtime_error("non-finite NVE energy at step " + std::to_string(step));
@@ -237,9 +239,9 @@ void generated_energy_and_gradient_remain_consistent_across_step_sweep() {
     std::array<double, steps.size()> maximum_scaled_error{};
 
     for (int sample = 0; sample < 12; ++sample) {
-        const double     amplitude = 0.005 + 0.095 * static_cast<double>(sample) / 11.0;
-        const Geometry   position  = distorted_geometry(initial.position, sample, amplitude);
-        const Evaluation analytic  = evaluate(forcefield, position);
+        const double          amplitude = 0.005 + 0.095 * static_cast<double>(sample) / 11.0;
+        const Geometry        position  = distorted_geometry(initial.position, sample, amplitude);
+        const PotentialResult analytic  = evaluate(forcefield, position);
         for (std::size_t step_index = 0; step_index < steps.size(); ++step_index) {
             const double step = steps[step_index];
             for (int coordinate = 0; coordinate < kDof; ++coordinate) {
@@ -274,8 +276,8 @@ void low_degree_tail_seeds_match_full_tapenade_hessian() {
             const double phase = 0.71 * (i + 1) + 1.051 * sample * (i + 1);
             position[i] += 0.12 * std::sin(phase) * sample / (samples - 1);
         }
-        const Evaluation legacy     = evaluate_legacy(position, 2);
-        const Evaluation production = evaluate(forcefield, position, 2);
+        const PotentialResult legacy     = evaluate_legacy(position, 2);
+        const PotentialResult production = evaluate(forcefield, position, 2);
         check(production.energy == legacy.energy, "production.energy");
         for (int i = 0; i < kDof; ++i)
             near(production.gradient[i], legacy.gradient[i], 1.0e-12, "production.gradient[i]");
@@ -386,14 +388,12 @@ void velocity_verlet_nve_energy_error_is_bounded_and_second_order() {
     auto               forcefield = make_forcefield();
     const InitialState initial    = initial_state();
 
+    LegacyModel legacy;
     for (int seed = 1; seed <= 2; ++seed) {
-        const Geometry      position = distorted_geometry(initial.position, seed + 71, 0.018 + 0.006 * seed);
-        const NveStatistics coarse =
-            run_nve(forcefield, position, initial.mass, seed, 0.20, 1000.0, ForcePath::Production);
-        const NveStatistics fine =
-            run_nve(forcefield, position, initial.mass, seed, 0.10, 1000.0, ForcePath::Production);
-        const NveStatistics legacy_fine =
-            run_nve(forcefield, position, initial.mass, seed, 0.10, 1000.0, ForcePath::Legacy);
+        const Geometry      position    = distorted_geometry(initial.position, seed + 71, 0.018 + 0.006 * seed);
+        const NveStatistics coarse      = run_nve(forcefield, position, initial.mass, seed, 0.20, 1000.0);
+        const NveStatistics fine        = run_nve(forcefield, position, initial.mass, seed, 0.10, 1000.0);
+        const NveStatistics legacy_fine = run_nve(legacy, position, initial.mass, seed, 0.10, 1000.0);
 
         std::cout << std::setprecision(16) << "H5O2 NVE seed=" << seed << " E0=" << fine.initial_energy
                   << " coarse_max=" << coarse.max_abs_error << " fine_max=" << fine.max_abs_error

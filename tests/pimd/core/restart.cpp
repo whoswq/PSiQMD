@@ -19,6 +19,7 @@ class SegmentSolver final : public AbstractSolver {
     std::optional<RandomWords> initial_random;
     std::vector<Step>          checkpoints;
     std::vector<Step>          samples;
+    std::vector<Step>          checks;
     bool                       finalized = false;
     enum class Fault { none, stale, check, record, checkpoint };
     Fault fault = Fault::none;
@@ -29,12 +30,14 @@ class SegmentSolver final : public AbstractSolver {
         run = RunState(seed, id);
         if (initial_random) { run.rng = deserialize_engine(*initial_random); }
         checkpoints.clear();
+        checks.clear();
         samples.clear();
         finalized = false;
         return run;
     }
     void advance_step(Step) override { run.rng(); }
     void check_state() override {
+        checks.push_back(current_step());
         if (fault == Fault::check) { throw std::runtime_error("check failed"); }
     }
     void sample_observables(SamplePosition sample) override {
@@ -65,6 +68,7 @@ void segment_boundaries() {
     Schedule      schedule{Flow::time_evolution, 8, 0, 2, 3, 0, true, 4};
     SegmentSolver solver(schedule);
     solver.run_trajectory(first_id);
+    check(solver.checks == std::vector<Step>{0, 2, 3, 4, 6, 8}, "one check per sample or save boundary");
     reference.discard(8);
     check(solver.finalized && solver.run.rng == reference && solver.checkpoints == std::vector<Step>{3, 6, 8},
           "nonperiodic final checkpoint");
@@ -85,9 +89,11 @@ void segment_boundaries() {
     independent.discard(8);
     check(solver.run.rng == independent && solver.run.output.samples == 5, "trajectory inherited previous stream");
 
+    schedule.check_interval      = 4;
     schedule.checkpoint_interval = 4;
     SegmentSolver periodic(schedule);
     periodic.run_trajectory(1);
+    check(periodic.checks == std::vector<Step>{0, 2, 4, 6, 8}, "overlapping checks");
     check(periodic.checkpoints == std::vector<Step>{4, 8}, "duplicate final checkpoint");
     schedule.checkpoint_interval = 0;
     SegmentSolver terminal(schedule);

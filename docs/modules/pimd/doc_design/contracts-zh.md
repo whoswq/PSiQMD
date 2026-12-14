@@ -6,10 +6,10 @@
 | --- | --- | --- |
 | 数据布局 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/state/System.h) | [data.cpp](../../../../tests/pimd/core/data.cpp) 检查连续布局、借用、切片、乘法溢出、质量与拓扑 |
 | 状态 | [相空间](../../../../src/pimd/core/state/PhaseSpace.h)和[力计算结果](../../../../src/pimd/core/state/PhaseSpace.h)分开持有 | [data.cpp](../../../../tests/pimd/core/data.cpp) 检查原始梯度、失效顺序与成组提交 |
-| 势能 | [单构型势能](../../../../src/pimd/core/evaluation/AbstractModel.h)和[本地求值](../../../../src/pimd/core/evaluation/LocalEvaluator.cpp) | [evaluation.cpp](../../../../tests/pimd/core/evaluation.cpp) 检查两种模型的可选输出、能力、别名与非有限值 |
+| 势能 | [单构型势能](../../../../src/pimd/core/evaluation/AbstractModel.h)和[本地求值](../../../../src/pimd/core/evaluation/Evaluation.cpp) | [evaluation.cpp](../../../../tests/pimd/core/evaluation.cpp) 检查两种模型的可选输出、能力、别名与非有限值 |
 | 更新与调度 | [定胞](../../../../src/pimd/solver/md/NvtIntegrator.h)和[变胞](../../../../src/pimd/solver/md/NptIntegrator.h)更新、[时间表](../../../../src/pimd/core/control/Schedule.h)与[控制流程](../../../../src/pimd/core/control/AbstractSolver.cpp) | [control.cpp](../../../../tests/pimd/core/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
 | 输入与组装 | [原始输入解析](../../../../src/pimd/core/io/input.cpp)与[组件选择](../../../../src/pimd/solver/SolverFactory.h) | [control.cpp](../../../../tests/pimd/core/control.cpp) 从 JSON 到绑定，验证单位、种子、组合和拒绝路径 |
-| 并行求值 | [轨迹组求值服务](../../../../src/pimd/core/evaluation/GroupEvaluator.cpp) | [六组并行用例](../../../../tests/pimd/parallel/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/parallel/group_evaluation.cpp) |
+| 并行求值 | [轨迹组求值服务](../../../../src/pimd/cpprun/Trajectories.cpp) | [六组并行用例](../../../../tests/pimd/parallel/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/parallel/group_evaluation.cpp) |
 | 分段执行 | [随机流](../../../../src/pimd/core/math/random.h)、[输出进度](../../../../src/pimd/core/state/Trajectory.h)与[恢复接口](../../../../src/pimd/solver/md/io/MdIO.h) | [restart.cpp](../../../../tests/pimd/core/restart.cpp) 比较连续与分段运行的随机流，检查采样、保存和失败边界 |
 | 模块注册 | [模型](../../../../src/pimd/model/ModelFactory.cpp)和[求解器](../../../../src/pimd/solver/SolverFactory.cpp)按名称绑定 | [registry.cpp](../../../../tests/pimd/runtime/registry.cpp) 验证模型和求解器的工厂路径 |
 | 经典 MD | [小分子势能](model/smallmol.md)与[定盒积分器](solvers/md.md) | [状态测试](../../../../tests/pimd/md/md_state.cpp)检查参数、初始压力和数据布局。[NVE](../../../../tests/pimd/md/md_nve.cpp) 和 [NVT](../../../../tests/pimd/md/md_nvt.cpp) 检查能量误差和采样分布 |
@@ -54,17 +54,19 @@
 
 `ParticleState` 只含长度为 $D$ 的坐标与动量。[`RingPolymerState`](../../../../src/pimd/solver/ring_polymer/RingPolymerState.h) 的 `q`、`p` 形状为 `[B,D]`，表示由具体方法固定。经典 MD 的 [MdTrajectory](../../../../src/pimd/solver/md/MdSolverState.h) 将 `RunState` 与 `MdState` 组合，后者持有坐标、动量、实际晶胞、势能和正梯度。NPT 还保存[活塞与压力状态](../../../../src/pimd/solver/barostat/Barostat.h)。每次变胞后立即检查晶胞几何，无需重新求力。临时数组由独立工作区持有。工作区的类型随方法确定。
 
-[求值请求](../../../../src/pimd/core/evaluation/LocalEvaluator.h)对全部珠子指定同一组输出和同一可选晶胞。每次单构型调用只看到一个珠子。能量必须写入，空的可选视图表示未请求。输出须覆盖写入，彼此及与输入之间均不得重叠。失败时整次结果作废。
+[求值请求](../../../../src/pimd/core/evaluation/Evaluation.h)对全部珠子指定同一组输出和同一可选晶胞。每次单构型调用只看到一个珠子。能量必须写入，空的可选视图表示未请求。输出须覆盖写入，彼此及与输入之间均不得重叠。失败时整次结果作废。
 
 | 输出 | 汇总形状 | 定义与单位 |
 | --- | --- | --- |
 | `energy` | `[B]` | 未加权物理势能 $U$，hartree |
 | `gradient` | `[B,D]` | 正梯度 $\mathbf{g}=\nabla_{\mathbf{R}}U$，hartree/bohr。机械力为 $-\mathbf{g}$ |
-| `hessian` | `[B,D,D]` | 笛卡尔二阶导数，hartree/bohr² |
+| `hessian` | `[B,D,D]` | 笛卡尔二阶导数，hartree/bohr²。仅显式请求时分配。经典 MD 不请求此项，[小分子模型](model/smallmol.md)自行复用 Fortran 所需的工作区 |
 | `virial` | `[B,d,d]` | 仿射应变导数，hartree。是否支持由模型单独声明 |
 | `cell_derivative` | `[B,d,d]` | 固定笛卡尔位置时对晶胞的显式导数，hartree/bohr。要求给出晶胞 |
 
-求值器借用 `AbstractModel`。每个进程单独构造本地实例。模型不保留调用者的视图。`LocalEvaluator` 在构造时校验模型能力，并保存本地分片各字段的总长度和每个珠子的元素数。单次求值入口在接收新数组时检查长度、存储及重叠情况。经典 MD 通过 `GroupEvaluator::bind` 一次检查并借用整条轨迹的固定缓冲区，更换存储后必须重新绑定。两种入口在每次求值前都检查当前输入的有限性。输入检查失败时不调用模型，也不改写输出。求值过程中若任一模型调用失败，调用者必须丢弃整次请求的输出。多进程组将已检查的输入分发到按固定布局分配的独立缓冲区，各进程直接使用本地切片，在返回或收集前检查本地结果的有限性。特定模型的动态几何限制由其求值函数检查。
+`Evaluation` 借用本进程独立构造的模型。构造时检查能力和固定布局。带数组参数的单次求值检查长度、存储、重叠和输入输出的有限性，保留已有绑定。固定数组由 `bind` 检查长度、存储和重叠，`evaluate()` 原位覆盖结果。释放或更换数组前调用 `unbind()`。多珠子请求先检查整条路径的输入，非法输入不会触发部分求值。多进程组在收集前检查每个分片的结果。求值失败时整次结果作废。
+
+绑定的单珠子 MD 按[时间表](solvers/md.md#validation-and-storage)统一检查动力学状态。模型自身的几何限制和变胞后的即时检查仍有效。定期检查、采样和保存重合时，同一状态只检查一次。交换改变状态后，保存前重新检查。
 
 环聚合物的 [ForceFrame](../../../../src/pimd/solver/ring_polymer/RingPolymerState.h) 依次通过 `update_position`、`evaluate`、`update_sampling`、`update_integration` 填写实空间位置、原始物理结果、修正后的实空间梯度和传播梯度。后两者分别保存，均为 `[B,D]`。刷新前先使依赖结果失效，异常后读取未完成的阶段会报错。改变 `q` 前由更新函数调用 `invalidate`，只改晶胞时调用 `invalidate_evaluation`。这要求方法显式管理刷新点，数组写入不会自动触发求值。
 
@@ -76,7 +78,7 @@
 
 ## 并行求值和随机流
 
-[TrajectoryExecutor](../../../../src/pimd/core/parallel/TrajectoryExecutor.cpp) 沿用[现有分组和批次](runtime.md#communicators-and-batches)。准备时核对组内请求是否相同，在 WORLD 上协调准备结果。多进程执行要求后端支持各进程独立求值，包括每组只有一个进程的轨迹并行。
+[Simulation::run_trajectories](../../../../src/pimd/cpprun/Trajectories.cpp) 沿用[现有分组和批次](runtime.md#communicators-and-batches)。准备时核对组内请求是否相同，在 WORLD 上协调准备结果。多进程执行要求后端支持各进程独立求值，包括每组只有一个进程的轨迹并行。
 
 每个活跃组只有组根调用轨迹函数，独占完整状态、随机流和输出进度。单进程组直接调用本地求值器。多进程组每次在 `bead_comm` 内广播请求和可选晶胞，通过 `Scatterv` 分发坐标，各进程计算本地构型。组内归约成功状态后，才用 `Gatherv` 按珠子顺序收集各字段。分到零个珠子的进程参加通信但不调用模型。组根正常返回或抛出异常时都会通知工作进程结束。各组可以发起不同次数的求值。每批结束时包含空闲组在内的全部进程协调状态，失败则不启动下一批。此机制要求进程及 MPI 通信仍正常。
 

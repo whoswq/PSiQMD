@@ -2,6 +2,8 @@
 // the Fortran AD stack and error status are shared across the species.
 #pragma once
 
+#include <array>
+
 #include "core/evaluation/AbstractModel.h"
 #include "model/molecular_pes/MolecularSpecies.h"
 
@@ -22,8 +24,11 @@ class SmallMoleculeModel final : public AbstractModel {
     Array             reference_position() const override { return psiqmd::pimd::reference_position(species_); }
 
    private:
-    MolecularSpecies species_;
-    std::size_t      ndof_;                                     // Number of Cartesian coordinates of this molecule.
+    static constexpr std::size_t max_dof = 21;  // H5O2+
+    // Fortran requires a matrix argument even for energy and gradient calls.
+    std::array<Real, max_dof * max_dof> hessian_{};  // [D,D] column-major, hartree/bohr^2
+    MolecularSpecies                    species_;
+    std::size_t                         ndof_;                  // Number of Cartesian coordinates of this molecule.
     void (*kernel_)(double*, double*, double*, double*, int*);  // x, U, gradient, Hessian, derivative order
 };
 

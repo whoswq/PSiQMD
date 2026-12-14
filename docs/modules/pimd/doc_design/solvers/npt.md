@@ -26,7 +26,7 @@ For each fixed generator $\mathbf L$, the [matrix routine](../../../../../src/pi
 
 ## Complete steps
 
-Each step uses one [`NptOperations`](../../../../../src/pimd/solver/md/NptIntegrator.h) instance to share the trajectory, callbacks, random engine and matrix cache. [`MdParameters::NptSplit`](../../../../../src/pimd/solver/md/MdSolverState.h) groups the step function, bath durations and output stages.
+Each step uses one [`NptOperations`](../../../../../src/pimd/solver/md/NptIntegrator.h) instance to share the trajectory, bound evaluation, random engine and matrix cache. [`MdParameters::NptSplit`](../../../../../src/pimd/solver/md/MdSolverState.h) groups the step function, bath durations and output stages.
 
 The [nine functions](../../../../../src/pimd/solver/md/NptIntegrator.cpp) follow `opendf` revision `b82a6df5`, `solvers/solvers_statistics/npt/nptpimd_dynamics.cpp`. Each row is read left to right. A substep is half a time step unless marked `1`. `F` is an instantaneous evaluation. The step starts with the last stored gradient and affine derivative.
 

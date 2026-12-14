@@ -6,8 +6,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
-#include "core/parallel/TrajectoryExecutor.h"
+#include "core/control/AbstractSolver.h"
+#include "core/parallel/MpiRuntime.h"
 
 namespace psiqmd::pimd {
 
@@ -31,17 +33,21 @@ class Simulation {
     bool execute();
     bool finalize(bool success);
 
-   private:
-    bool initialize_solver(const std::string& snapshot, const std::string& directory, std::uint64_t& seed,
-                           bool& restore_rng);
+    /// Collective on WORLD. Only the group leader propagates the trajectory.
+    static bool run_trajectories(const TrajectoryGroups& groups, AbstractSolver& solver);
 
-    std::optional<TrajectoryGroups> groups_;
-    std::unique_ptr<StartupLog>     log_;
-    int                             beads_ = 1;
-    System                          system_;
-    std::unique_ptr<AbstractModel>  primary_;
-    GroupEvaluator                  evaluator_;
-    std::unique_ptr<AbstractSolver> solver_;
+   private:
+    struct BeadWork;
+    static bool prepare_evaluations(const TrajectoryGroups& groups, int ranks, AbstractSolver& solver,
+                                    std::vector<BeadWork>& work);
+    bool        initialize_solver(const std::string& snapshot, const std::string& directory, std::uint64_t& seed,
+                                  bool& restore_rng);
+
+    std::optional<TrajectoryGroups>              groups_;
+    std::unique_ptr<StartupLog>                  log_;
+    System                                       system_;
+    std::vector<std::unique_ptr<AbstractModel>>  models_;
+    std::vector<std::unique_ptr<AbstractSolver>> solvers_;
 };
 
 }  // namespace psiqmd::pimd

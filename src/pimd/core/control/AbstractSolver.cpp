@@ -2,6 +2,7 @@
 
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace psiqmd::pimd {
 
@@ -30,6 +31,17 @@ AbstractSolver::AbstractSolver(Schedule schedule, bool supports_exchange) : sche
     }
 }
 
+void AbstractSolver::register_evaluation(std::string name, Evaluation& evaluation) {
+    if (requests_frozen_) { throw std::logic_error("late evaluation registration"); }
+    if (name.empty()) { throw std::invalid_argument("missing evaluation name"); }
+    for (const auto& request : requests_) {
+        if (request.name == name || &request.evaluation == &evaluation) {
+            throw std::invalid_argument("duplicate evaluation " + name);
+        }
+    }
+    requests_.push_back({std::move(name), evaluation});
+}
+
 void AbstractSolver::exchange(Step) { throw std::logic_error("missing exchange implementation"); }
 
 void AbstractSolver::record_sample(RunState& run, Step step) {
@@ -46,15 +58,23 @@ void AbstractSolver::record_sample(RunState& run, Step step) {
 }
 
 void AbstractSolver::run_trajectory(Step id) {
-    current_step_ = 0;
-    auto& run     = initialize_trajectory(id);
+    current_step_    = 0;
+    requests_frozen_ = true;
+    for (auto& request : requests_) {
+        if (!request.evaluation.distribution_) { request.evaluation.model_.reset_evaluation_cache(); }
+    }
+    auto& run = initialize_trajectory(id);
+    if (evaluation_failed_) { throw std::runtime_error("initial evaluation failed"); }
     if (run.phase != Phase::initial || run.trajectory_id != id || run.next_step != 1 || run.output.samples ||
         run.output.frames || run.output.last_sample || run.output.last_frame) {
         throw std::logic_error("expected a fresh trajectory with empty output");
     }
     try {
         run.phase = Phase::updating;
-        if (schedule_.initial_sample) { record_sample(run, 0); }
+        if (schedule_.initial_sample) {
+            check_state();
+            record_sample(run, 0);
+        }
         run.phase = Phase::committed;
 
         // Time evolution. Only complete blocks exchange, after sampling the pre-exchange state.
@@ -62,12 +82,21 @@ void AbstractSolver::run_trajectory(Step id) {
             run.phase     = Phase::updating;
             current_step_ = step;
             advance_step(step);
-            if (due(step, schedule_.check_interval)) { check_state(); }
+            if (evaluation_failed_) { throw std::runtime_error("step evaluation failed"); }
+
+            const bool sample = due(step, schedule_.sample_interval);
+            const bool save   = step == schedule_.nstep || due(step, schedule_.checkpoint_interval);
+            const bool move   = due(step, schedule_.block_length);
+            if (due(step, schedule_.check_interval) || sample || (save && !move)) { check_state(); }
             run.next_step = step + 1;
-            if (due(step, schedule_.sample_interval)) { record_sample(run, step); }
-            if (due(step, schedule_.block_length)) { exchange(step); }
+            if (sample) { record_sample(run, step); }
+            if (move) {
+                exchange(step);
+                // Samples precede exchange. A checkpoint saves the resulting state.
+                if (save) { check_state(); }
+            }
             run.phase = Phase::committed;
-            if (step == schedule_.nstep || due(step, schedule_.checkpoint_interval)) { write_checkpoint(); }
+            if (save) { write_checkpoint(); }
         }
         finalize_trajectory();
     } catch (...) {

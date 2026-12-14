@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../check.h"
+#include "TestEvaluation.h"
 #include "solver/md/MdSolverState.h"
 #include "solver/md/NptIntegrator.h"
 
@@ -85,16 +86,15 @@ bool ensemble(const std::string& method, const BarostatParameters& baro, int rep
     constexpr int          tilt[]{1, 2, 5};
     for (int id = 0; id < replicas; ++id) {
         MdTrajectory trajectory{RunState(seed, id), MdState(masses.size())};
-        auto&        state                     = trajectory.state;
-        auto&        npt                       = state.npt.emplace(baro.mode);
-        auto&        h                         = state.cell.cell;
-        h                                      = {edge, 0, 0, 0, edge, 0, 0, 0, edge};
-        const std::function<void()> refresh    = [&] { evaluate(state, iso); };
-        const CellValidator         check_cell = [](ConstView) {};
-        initialize_npt(params, state, refresh);
+        auto&        state = trajectory.state;
+        auto&        npt   = state.npt.emplace(baro.mode);
+        auto&        h     = state.cell.cell;
+        h                  = {edge, 0, 0, 0, edge, 0, 0, 0, edge};
+        TestEvaluation model(state, [&] { evaluate(state, iso); });
+        initialize_npt(params, state, model.evaluation);
         for (int step = 0; step < steps; ++step) {
             trajectory.run.next_step = step + 1;
-            integrate_npt_step(params, trajectory, refresh, check_cell);
+            integrate_npt_step(params, trajectory, model.evaluation);
         }
         validate_md_values(state);
         validate_npt_state(baro, state);

@@ -97,12 +97,12 @@ void validate_npt_state(const BarostatParameters& params, const MdState& state) 
     }
 }
 
-void initialize_npt(const MdParameters& params, MdState& state, const std::function<void()>& refresh) {
+void initialize_npt(const MdParameters& params, MdState& state, Evaluation& evaluation) {
     auto&       npt      = state.npt.value();
     const auto& barostat = params.barostat.value();
     validate_piston(barostat.mode, npt.piston_momentum);
     npt.volume = validated_volume(barostat.mode, state.cell.cell);
-    refresh();
+    evaluation.evaluate();
     npt.force_cell     = matrix3(state.cell.cell);
     npt.force_stage    = 0;
     npt.pressure_stage = 0;

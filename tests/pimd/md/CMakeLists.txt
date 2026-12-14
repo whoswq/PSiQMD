@@ -4,7 +4,8 @@ pimd_test(md_nvt pimd_core pimd_md_dynamics)
 pimd_test(npt_math pimd_md_dynamics)
 pimd_test(npt_reference pimd_md_dynamics)
 pimd_test(npt_ensemble pimd_md_dynamics)
-pimd_test(npt_restart pimd_md pimd_io)
+# Select the configured MPI headers before any bundled with HDF5.
+pimd_test(npt_restart pimd_evaluation pimd_md pimd_io)
 pimd_test(hdf5 pimd_md_io pimd_io pimd_models)
 
 set(md_test "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/md.py" "$<TARGET_FILE:psipimd>"

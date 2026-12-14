@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../check.h"
+#include "TestEvaluation.h"
 #include "solver/md/NptIntegrator.h"
 
 namespace {
@@ -325,14 +326,14 @@ MdTrajectory exercise(const Split& split, BarostatParameters baro) {
     auto& cell = state.npt.emplace(baro.mode);
     cell.piston_momentum.assign(ref.live.begin(), ref.live.end());
 
-    Step       evaluations = 0;
-    const auto refresh     = [&] {
+    Step           evaluations = 0;
+    TestEvaluation model(state, [&] {
         compare(state.particles.position, ref.q, "force input positions");
         compare(state.cell.cell, ref.h, "force input cell");
         state.force.energy[0] = probe(state.particles.position, state.cell.cell, state.force.gradient, cell.virial);
         ++evaluations;
-    };
-    initialize_npt(params, state, refresh);
+    });
+    initialize_npt(params, state, model.evaluation);
     check(evaluations == 1 && trajectory.run.next_step == 1, "NPT initialization");
     ref.verify(trajectory);
 
@@ -347,12 +348,12 @@ MdTrajectory exercise(const Split& split, BarostatParameters baro) {
             if (event == Ov && step % piston.interval) { continue; }
             expected.push_back(event);
         }
-        std::size_t cursor  = 0;
-        Step        cells   = 0;
-        Step        forces  = 0;
-        Step        kicks   = 0;
-        evaluations         = 0;
-        const auto validate = [&](ConstView h) {
+        std::size_t cursor = 0;
+        Step        cells  = 0;
+        Step        forces = 0;
+        Step        kicks  = 0;
+        evaluations        = 0;
+        model.check_cell   = [&](ConstView h) {
             check(cursor < expected.size() && expected[cursor] == C, "cell validated at wrong stage");
             compare(h, state.cell.cell, "validated cell");
             ++cells;
@@ -376,7 +377,7 @@ MdTrajectory exercise(const Split& split, BarostatParameters baro) {
             ref.verify(trajectory);
         };
         try {
-            integrate_npt_step(params, trajectory, refresh, validate, observe);
+            integrate_npt_step(params, trajectory, model.evaluation, observe);
             check(cursor == expected.size() && cells == 2, "incomplete NPT step");
             ref.verify(trajectory);
         } catch (const std::exception&) {
@@ -399,12 +400,12 @@ void first_piston(CellMode mode, CellMeasure measure, PressureDrive drive) {
     auto&                    cell  = state.npt.emplace(mode);
     state.particles.momentum       = {1, 2, -1, 2, -4, 2};
     state.cell.cell                = {2, 0, 0, 0, 3, 0, 0, 0, 4};
-    const auto refresh             = [&] {
+    TestEvaluation model(state, [&] {
         state.force.energy[0] = 0;
         std::fill(state.force.gradient.begin(), state.force.gradient.end(), 0);
         cell.virial = {1, 0.5, -0.125, 0.5, 2, 0.125, -0.125, 0.125, -2};
-    };
-    initialize_npt(params, state, refresh);
+    });
+    initialize_npt(params, state, model.evaluation);
     const bool ek = drive == PressureDrive::Ek;
     near(cell.int_pressure, (ek ? 17.L : 8.L) / 72, "initial pressure");
     bool       first   = true;
@@ -427,7 +428,7 @@ void first_piston(CellMode mode, CellMeasure measure, PressureDrive drive) {
             near(cell.piston_momentum[k], expected, "flexible first piston");
         }
     };
-    integrate_npt_step(params, trajectory, refresh, [](ConstView) {}, inspect);
+    integrate_npt_step(params, trajectory, model.evaluation, inspect);
     check(!first, "missing OABCD event");
 }
 
@@ -450,17 +451,17 @@ void isotropic_endpoint(const std::string& method) {
     state.particles.position       = {0.125, -0.375, 0.75};
     state.particles.momentum       = velocity;
     state.cell.cell                = {2, 0, 0, 0, 2, 0, 0, 0, 2};
-    const auto refresh             = [&] {
+    TestEvaluation model(state, [&] {
         const auto& h         = state.cell.cell;
         const Real  v         = h[0] * h[4] * h[8];
         const Real  d         = 2 - v / 8;
         state.force.energy[0] = 2 * std::log(v / 8) - v / 8;
         std::fill(state.force.gradient.begin(), state.force.gradient.end(), 0);
         cell.virial = {d, 0, 0, 0, d, 0, 0, 0, d};
-    };
-    initialize_npt(params, state, refresh);
+    });
+    initialize_npt(params, state, model.evaluation);
     trajectory.run.next_step = 2;
-    integrate_npt_step(params, trajectory, refresh, [](ConstView) {});
+    integrate_npt_step(params, trajectory, model.evaluation);
 
     // OACDB twice maps q to 2q+2v modulo 4, with intermediate (0.5, 0, -1.625).
     // U_Middle yields 4q+8v log 2 modulo 8 after its pair of unwrapped free drifts.

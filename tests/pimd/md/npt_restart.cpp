@@ -6,7 +6,7 @@
 
 #include "../check.h"
 #include "core/io/hdf5_io.h"
-#include "core/parallel/TrajectoryExecutor.h"
+#include "cpprun/Simulation.h"
 #include "solver/md/MdSolver.h"
 #include "solver/md/NptIntegrator.h"
 #include "solver/md/io/MdInput.h"
@@ -29,6 +29,7 @@ struct Probe final : AbstractModel {
     int               calls      = 0;
     bool              fail_force = false;
     bool              fail_cell  = false;
+    bool              nan_energy = false;
     Real              stiffness  = .4;
 
     ModelCapabilities capabilities() const override { return support; }
@@ -40,7 +41,8 @@ struct Probe final : AbstractModel {
     void evaluate(ConfigurationView config, ModelResult result) override {
         ++calls;
         if (fail_force && calls == 3) { throw std::runtime_error("injected force failure"); }
-        check(result.virial.size() == 9 && result.gradient.size() == 6, "incomplete NPT request");
+        check(result.virial.size() == 9 && result.gradient.size() == 6 && result.hessian.empty(),
+              "incorrect NPT request");
         const auto r  = config.position;
         const auto h  = config.cell;
         result.energy = 0;
@@ -54,6 +56,7 @@ struct Probe final : AbstractModel {
             result.energy += .005 * h[i] * h[i];
             for (int j = 0; j < 3; ++j) { result.virial[3 * (i / 3) + j] += .01 * h[i] * h[3 * j + i % 3]; }
         }
+        if (nan_energy && calls == 3) { result.energy = std::numeric_limits<Real>::quiet_NaN(); }
     }
 };
 
@@ -134,10 +137,9 @@ void inputs() {
 void run(const TrajectoryGroups& groups, const Json& root, Probe& model, const fs::path& directory, int calls,
          bool success = true) {
     check(fs::create_directory(directory), "NPT output directory");
-    GroupEvaluator evaluator;
-    MdSolver       solver(root, system_data, model, evaluator, directory.string(), 1807);
+    MdSolver solver(root, system_data, model, directory.string(), 1807);
     model.calls = 0;
-    check(TrajectoryExecutor::execute(groups, 1, evaluator, solver) == success, "unexpected NPT run status");
+    check(Simulation::run_trajectories(groups, solver) == success, "unexpected NPT run status");
     check(model.calls == calls, "sampling, restart or checkpoint changed force count");
     if (!success) { check(solver.current_step() == 2, "failed at wrong step"); }
 }
@@ -189,16 +191,18 @@ void compare_runs(const TrajectoryGroups& groups, const fs::path& directory, con
 
         // Reference a fresh seven-step run, including the first force and both due baths.
         // A cut after step four exercises the live piston following a final GROMACS bath.
-        auto       expected = from_arrays(directory / "first", params.barostat->mode, restore);
-        auto&      state    = expected.state;
-        const auto refresh  = [&] {
-            model.evaluate({state.particles.position, state.cell.cell},
-                           {state.force.energy[0], state.force.gradient, {}, state.npt->virial, {}});
+        auto                   expected = from_arrays(directory / "first", params.barostat->mode, restore);
+        auto&                  state    = expected.state;
+        const EvaluationLayout layout{
+            6, 3, true, {true, false, true}
         };
-        initialize_npt(params, state, refresh);
+        Evaluation evaluation(model, layout);
+        evaluation.bind(state.particles.position, state.cell.cell,
+                        {state.force.energy, state.force.gradient, {}, state.npt->virial, {}});
+        initialize_npt(params, state, evaluation);
         for (Step step = 1; step <= 7; ++step) {
             expected.run.next_step = step;
-            integrate_npt_step(params, expected, refresh, [](ConstView) {});
+            integrate_npt_step(params, expected, evaluation);
         }
         check(actual.run.rng == expected.run.rng && actual.state.cell.cell == state.cell.cell &&
                   actual.state.particles.position == state.particles.position &&
@@ -206,6 +210,31 @@ void compare_runs(const TrajectoryGroups& groups, const fs::path& directory, con
                   actual.state.npt->piston_momentum == state.npt->piston_momentum,
               "NPT restart differs from fresh dynamics with the same physical inputs");
     }
+}
+
+// A transient NaN in the energy does not affect propagation. The next force
+// overwrites it unless a scheduled check, sample or checkpoint intervenes.
+void scheduled_checks(const TrajectoryGroups& groups, const fs::path& directory) {
+    auto  root                 = settings("OADBC", "MTK", "Ek");
+    auto& control              = root["control"];
+    control["nstep"]           = 3u;
+    control["initial_sample"]  = false;
+    control["sample_interval"] = 0u;
+    control["check_interval"]  = 0u;
+    root.erase("output");
+    Probe model;
+    model.nan_energy = true;
+    run(groups, root, model, directory / "between-checks", 4);
+
+    control["check_interval"] = 2u;
+    run(groups, root, model, directory / "check", 3, false);
+    control["check_interval"]  = 0u;
+    control["sample_interval"] = 2u;
+    run(groups, root, model, directory / "sample", 3, false);
+    control["sample_interval"]            = 0u;
+    root["output"]["checkpoint_interval"] = 2u;
+    run(groups, root, model, directory / "save", 3, false);
+    check(!fs::exists(directory / "save" / "checkpoint_000000.h5"), "saved an invalid state");
 }
 
 void failures(const TrajectoryGroups& groups, const fs::path& directory) {
@@ -228,13 +257,11 @@ void failures(const TrajectoryGroups& groups, const fs::path& directory) {
     for (auto variation : {CellVariation::Fixed, CellVariation::Isotropic, CellVariation::Diagonal}) {
         Probe model;
         model.support.cell_variation = variation;
-        GroupEvaluator evaluator;
-        reject("cell variation", [&] { MdSolver solver(root, system_data, model, evaluator, directory.string(), 1); });
+        reject("cell variation", [&] { MdSolver solver(root, system_data, model, directory.string(), 1); });
     }
     Probe missing;
     missing.support.virial = false;
-    GroupEvaluator evaluator;
-    reject("virial", [&] { MdSolver solver(root, system_data, missing, evaluator, directory.string(), 1); });
+    reject("virial", [&] { MdSolver solver(root, system_data, missing, directory.string(), 1); });
 }
 }  // namespace
 
@@ -260,6 +287,7 @@ int main(int argc, char** argv) {
             }
         }
         failures(groups, root);
+        scheduled_checks(groups, root);
     } catch (const std::exception& error) {
         std::cerr << root << ' ' << error.what() << '\n';
         return 1;

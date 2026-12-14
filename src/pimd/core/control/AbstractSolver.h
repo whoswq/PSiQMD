@@ -1,7 +1,11 @@
 // Public contract for a trajectory method. The leader runs one trajectory at a time.
 #pragma once
 
+#include <string>
+#include <vector>
+
 #include "core/control/Schedule.h"
+#include "core/evaluation/Evaluation.h"
 #include "core/state/Trajectory.h"
 
 namespace psiqmd::pimd {
@@ -19,6 +23,9 @@ class AbstractSolver {
     explicit AbstractSolver(Schedule schedule, bool supports_exchange = false);
     const Schedule schedule_;
 
+    /// Declare requests in the same order on all ranks before running trajectories.
+    void register_evaluation(std::string name, Evaluation& evaluation);
+
     // The method owns the returned state through finalization and starts each segment at step zero.
     virtual RunState& initialize_trajectory(Step id) = 0;
     virtual void      advance_step(Step step)        = 0;
@@ -33,8 +40,16 @@ class AbstractSolver {
     virtual void finalize_trajectory() = 0;
 
    private:
-    Step current_step_ = 0;  // Diagnostic position, including failed updates before commit.
-    void record_sample(RunState& run, Step step);
+    friend class Simulation;
+    struct Request {
+        std::string name;
+        Evaluation& evaluation;
+    };
+    std::vector<Request> requests_;
+    bool                 requests_frozen_   = false;  ///< MPI command order cannot change during execution
+    bool                 evaluation_failed_ = false;  ///< Also set if a method catches a request error
+    Step                 current_step_      = 0;      // Diagnostic position, including failed updates before commit.
+    void                 record_sample(RunState& run, Step step);
 };
 
 }  // namespace psiqmd::pimd

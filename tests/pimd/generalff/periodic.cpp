@@ -6,7 +6,7 @@
 #include <limits>
 
 #include "../check.h"
-#include "core/evaluation/LocalEvaluator.h"
+#include "core/evaluation/Evaluation.h"
 #include "core/math/constants.h"
 #include "model/ModelFactory.h"
 

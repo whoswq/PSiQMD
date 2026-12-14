@@ -1,9 +1,11 @@
 // Interface tests only. Distinct numeric tags expose layout, optional-output and binding errors.
+#include "core/evaluation/Evaluation.h"
+
+#include <cmath>
 #include <limits>
 #include <memory>
 
 #include "../check.h"
-#include "core/evaluation/LocalEvaluator.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -61,19 +63,19 @@ void check_bindings() {
     check(results.energy.size() == 2 && results.gradient.empty() && results.hessian.empty() && results.virial.empty() &&
               results.cell_derivative.empty(),
           "energy-only allocation");
-    EnergyOnly     energy;
-    LocalEvaluator energy_only(energy, isolated, 2);
+    EnergyOnly energy;
+    Evaluation energy_only(energy, isolated, 2);
     energy_only.evaluate(positions, {}, results.view());
     check(results.energy == Array{4, 8}, "energy-only binding");
-    Tagger         model;
-    LocalEvaluator local(model, isolated, 2);
+    Tagger     model;
+    Evaluation local(model, isolated, 2);
     local.evaluate(positions, {}, results.view());
     check(results.energy == Array{101, 205}, "distinct model");
 
     // The caller can reuse full storage for an energy-only request without exposing other arrays.
     EvaluationBuffers all(full, 2);
     Tagger            all_model;
-    LocalEvaluator(all_model, full, 2).evaluate(positions, cell, all.view());
+    Evaluation(all_model, full, 2).evaluate(positions, cell, all.view());
     check(all.energy == Array{101, 205}, "per-bead energy");
     check(all.gradient == Array{111, 112, 113, 114, 215, 216, 217, 218}, "gradient order");
     check(all.hessian.size() == 32 && all.hessian[0] == 121 && all.hessian[15] == 136 && all.hessian[16] == 225 &&
@@ -92,44 +94,67 @@ void check_bindings() {
     };
     EvaluationBuffers strain_only(strain, 2);
     Tagger            strain_model;
-    LocalEvaluator(strain_model, strain, 2).evaluate(positions, {}, strain_only.view());
+    Evaluation(strain_model, strain, 2).evaluate(positions, {}, strain_only.view());
     check(strain_only.virial == before.virial && strain_only.cell_derivative.empty(), "isolated strain");
 
     EvaluationBuffers empty(full, 0);
     Tagger            never;
     never.inject_failure = true;
-    LocalEvaluator(never, full, 0).evaluate({}, cell, empty.view());
+    Evaluation(never, full, 0).evaluate({}, cell, empty.view());
 }
 
 void check_setup() {
     EnergyOnly energy;
-    reject("gradient", [&] { LocalEvaluator(energy, full, 2); });
-    reject("explicit cell", [&] { LocalEvaluator(energy, {4, 2, true, {}}, 2); });
-    reject("ndof", [&] { LocalEvaluator(energy, {3, 2, false, {}}, 2); });
+    reject("gradient", [&] { Evaluation(energy, full, 2); });
+    reject("explicit cell", [&] { Evaluation(energy, {4, 2, true, {}}, 2); });
+    reject("ndof", [&] { Evaluation(energy, {3, 2, false, {}}, 2); });
     reject("dimension", [&] { EvaluationBuffers({4, 0, false, {}}, 2); });
     auto missing_cell     = full;
     missing_cell.has_cell = false;
     reject("cell_derivative", [&] { EvaluationBuffers(missing_cell, 2); });
     Tagger limited;
     limited.support = {1, true, true, true};
-    reject("Hessian", [&] { LocalEvaluator(limited, full, 2); });
+    reject("Hessian", [&] { Evaluation(limited, full, 2); });
     limited.support = {2, true, false, true};
-    reject("virial", [&] { LocalEvaluator(limited, full, 2); });
+    reject("virial", [&] { Evaluation(limited, full, 2); });
     limited.support = {2, true, true, false};
-    reject("cell_derivative", [&] { LocalEvaluator(limited, full, 2); });
+    reject("cell_derivative", [&] { Evaluation(limited, full, 2); });
     limited.support = {2, true, true, true, false};
-    LocalEvaluator(limited, full, 2);
-    reject("ranks", [&] { LocalEvaluator(limited, full, 2, true); });
+    Evaluation(limited, full, 2);
+    reject("ranks", [&] { Evaluation(limited, full, 2, true); });
     const auto maximum = std::numeric_limits<std::size_t>::max();
-    reject<std::overflow_error>("shape", [&] { LocalEvaluator(energy, isolated, maximum); });
+    reject<std::overflow_error>("shape", [&] { Evaluation(energy, isolated, maximum); });
     reject<std::overflow_error>("shape", [&] { EvaluationBuffers(full, maximum / 8); });
 }
 
+void check_fixed_storage() {
+    Tagger            model;
+    Evaluation        evaluation(model, full);
+    EvaluationBuffers first(full, 1);
+    EvaluationBuffers second(full, 1);
+    Array             x{1, 2, 3, 4};
+    reject("position", [&] { evaluation.bind({}, cell, first.view()); });
+    evaluation.bind(x, cell, first.view());
+    evaluation.evaluate();
+    check(first.energy[0] == 101, "initial binding");
+    x[0] = 7;
+    evaluation.evaluate(x, cell, second.view());
+    evaluation.evaluate();
+    check(first.energy[0] == 307 && second.energy[0] == 207, "one-shot replaced binding");
+    evaluation.unbind();
+    evaluation.bind(x, cell, second.view());
+    model.inject_nan = true;
+    evaluation.evaluate();
+    check(std::isnan(second.gradient[0]) && std::isfinite(first.gradient[0]),
+          "bound MD result must reach scheduled checks");
+    reject<std::domain_error>("gradient", [&] { evaluation.evaluate(x, cell, second.view()); });
+}
+
 void check_requests() {
-    Tagger               model;
-    const LocalEvaluator local(model, full, 2);
-    EvaluationBuffers    buffers(full, 2);
-    auto                 out = buffers.view();
+    Tagger            model;
+    const Evaluation  local(model, full, 2);
+    EvaluationBuffers buffers(full, 2);
+    auto              out = buffers.view();
     reject("position", [&] { local.evaluate(cell, cell, out); });
     reject("cell", [&] { local.evaluate(positions, {}, out); });
     reject("null", [&] { local.evaluate(ConstView(nullptr, positions.size()), cell, out); });
@@ -147,7 +172,7 @@ void check_requests() {
     out.hessian = {};
     reject("hessian", [&] { local.evaluate(positions, cell, out); });
     out = buffers.view();
-    reject("gradient", [&] { LocalEvaluator(model, isolated, 2).evaluate(positions, {}, out); });
+    reject("gradient", [&] { Evaluation(model, isolated, 2).evaluate(positions, {}, out); });
     auto invalid   = positions;
     invalid.back() = std::numeric_limits<Real>::infinity();
     reject<std::domain_error>("position", [&] { local.evaluate(invalid, cell, out); });
@@ -159,10 +184,9 @@ void check_requests() {
 
     Tagger broken;
     broken.inject_nan = true;
-    reject<std::domain_error>("gradient", [&] { LocalEvaluator(broken, full, 2).evaluate(positions, cell, out); });
+    reject<std::domain_error>("gradient", [&] { Evaluation(broken, full, 2).evaluate(positions, cell, out); });
     broken.inject_failure = true;
-    reject<std::runtime_error>("backend failure",
-                               [&] { LocalEvaluator(broken, full, 2).evaluate(positions, cell, out); });
+    reject<std::runtime_error>("backend failure", [&] { Evaluation(broken, full, 2).evaluate(positions, cell, out); });
 }
 
 }  // namespace
@@ -171,6 +195,7 @@ int main() {
     try {
         check_bindings();
         check_setup();
+        check_fixed_storage();
         check_requests();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

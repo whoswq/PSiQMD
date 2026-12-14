@@ -41,21 +41,19 @@ EvaluationLayout md_layout(const System& system, const AbstractModel& model, con
 }
 }  // namespace
 
-MdSolver::MdSolver(const input::Json& root, const System& system, AbstractModel& model, GroupEvaluator& evaluator,
-                   const std::string& directory, std::uint64_t seed)
-    : MdSolver(MdInput(root, system, model), system, model, evaluator, directory, seed) {}
+MdSolver::MdSolver(const input::Json& root, const System& system, AbstractModel& model, const std::string& directory,
+                   std::uint64_t seed)
+    : MdSolver(MdInput(root, system, model), system, model, directory, seed) {}
 
-MdSolver::MdSolver(MdInput input, const System& system, AbstractModel& model, GroupEvaluator& evaluator,
-                   const std::string& directory, std::uint64_t seed)
+MdSolver::MdSolver(MdInput input, const System& system, AbstractModel& model, const std::string& directory,
+                   std::uint64_t seed)
     : AbstractSolver(input.schedule),
-      evaluator_(evaluator),
-      model_(model),
       seed_(seed),
       parameters_(std::move(input.parameters)),
-      primary_(
-          evaluator.add_model("primary", model, md_layout(system, model, parameters_, !input.reference_cell.empty()))),
       start_(std::move(input.start)),
-      files_(std::move(input.output), directory) {
+      files_(std::move(input.output), directory),
+      evaluation_(model, md_layout(system, model, parameters_, !input.reference_cell.empty())) {
+    register_evaluation("primary", evaluation_);
     if (start_.initial) {
         auto&       cell      = start_.initial->cell;
         const auto& reference = input.reference_cell;
@@ -88,17 +86,15 @@ RunState& MdSolver::initialize_trajectory(Step id) {
         sample_momenta(parameters_.mass, *start_.thermal_energy, particles.momentum, trajectory.run.rng);
     }
     validate_md_state(parameters_.mass.size(), state);
-    if (!state.cell.cell.empty()) { model_.validate_cell(state.cell.cell); }
-    model_.reset_evaluation_cache();
 
     // Bind only after loading the initial arrays. Every run starts with a new force evaluation.
     const View virial = state.npt ? View(state.npt->virial) : View{};
-    refresh_force_    = evaluator_.bind(primary_, particles.position, state.cell.cell,
-                                        {state.force.energy, state.force.gradient, {}, virial, {}});
+    evaluation_.bind(particles.position, state.cell.cell, {state.force.energy, state.force.gradient, {}, virial, {}});
+    if (!state.cell.cell.empty()) { evaluation_.validate_cell(); }
     if (state.npt) {
-        initialize_npt(parameters_, state, refresh_force_);
+        initialize_npt(parameters_, state, evaluation_);
     } else {
-        refresh_force_();
+        evaluation_.evaluate();
     }
     files_.open(trajectory, start_.restore_rng);
     return trajectory.run;
@@ -106,11 +102,11 @@ RunState& MdSolver::initialize_trajectory(Step id) {
 
 void MdSolver::advance_step(Step) {
     if (parameters_.npt_split) {
-        integrate_npt_step(parameters_, *trajectory_, refresh_force_, [this](ConstView h) { model_.validate_cell(h); });
+        integrate_npt_step(parameters_, *trajectory_, evaluation_);
     } else if (parameters_.nvt_split) {
-        integrate_nvt_step(parameters_, *trajectory_, refresh_force_);
+        integrate_nvt_step(parameters_, *trajectory_, evaluation_);
     } else {
-        integrate_nve_step(parameters_, trajectory_->state, refresh_force_);
+        integrate_nve_step(parameters_, trajectory_->state, evaluation_);
     }
 }
 
@@ -120,7 +116,6 @@ void MdSolver::check_state() {
 }
 
 void MdSolver::sample_observables(SamplePosition sample) {
-    check_state();
     const auto& state     = trajectory_->state;
     const Real  kinetic   = kinetic_energy(parameters_, state);
     const Real  potential = state.force.energy[0];
@@ -128,13 +123,10 @@ void MdSolver::sample_observables(SamplePosition sample) {
     files_.record(sample, state, {potential, kinetic, potential + kinetic});
 }
 
-void MdSolver::write_checkpoint() {
-    check_state();
-    files_.write_checkpoint(*trajectory_);
-}
+void MdSolver::write_checkpoint() { files_.write_checkpoint(*trajectory_); }
 
 void MdSolver::finalize_trajectory() {
-    refresh_force_ = {};
+    evaluation_.unbind();
     files_.close();
 }
 }  // namespace psiqmd::pimd

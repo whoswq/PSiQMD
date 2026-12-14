@@ -35,9 +35,9 @@
 
 | 目标 | 职责 | 主要依赖 |
 | --- | --- | --- |
-| `psipimd` | Simulation 构造模型和求解器 | `pimd_models`、`pimd_solvers`、gflags、glog 和仓库版本信息 |
+| `psipimd` | Simulation 构造模型和求解器 | `pimd_evaluation`、`pimd_models`、`pimd_solvers`、gflags、glog 和仓库版本信息 |
 | `pimd_solvers`、`pimd_models` | 分别按方法名和模型名登记工厂 | 各自目录中的实现目标 |
-| `pimd_md` | 组装经典 MD 轨迹 | `pimd_evaluation`、`pimd_md_io` |
+| `pimd_md` | 组装经典 MD 轨迹 | `pimd_md_io` |
 | `pimd_md_io` | 解析 MD 参数，管理 MD 文件格式、轨迹和检查点 | `pimd_md_dynamics`、`pimd_initialization`，私有依赖 `pimd_io` |
 | `pimd_md_dynamics` | [MD 参数与轨迹状态](../../../src/pimd/solver/md/MdSolverState.h)的准备和检查，velocity Verlet、BAOAB、OBABO 和[经典 NPT](../../modules/pimd/doc_design/solvers/npt.md) 整步更新 | `pimd_barostat` |
 | `pimd_barostat` | 压力估计、活塞、晶胞与粒子的耦合传播 | `pimd_thermostat` |
@@ -50,7 +50,7 @@
 | `pimd_io` | 串行文件、属性、数据集和序列读写 | `pimd_core`、HighFive 和串行 HDF5 |
 | `pimd_parallel` | `core/parallel/MpiRuntime.cpp` 管理 MPI 会话、通信域和珠子分片 | MPI |
 | `pimd_core` | 通用输入和布局解析、快照、体系、本地求值和轨迹控制 | 输入接口使用[仓库内的 nlohmann JSON 3.11.3](../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp)，可独立于 MPI、HDF5 和具体实现编译 |
-| `pimd_evaluation` | `TrajectoryExecutor` 按批分配轨迹，`GroupEvaluator` 协调组内求值 | `pimd_core`、`pimd_parallel` |
+| `pimd_evaluation` | [Simulation](../../../src/pimd/cpprun/Trajectories.cpp) 按批分配轨迹，协调组内求值 | `pimd_core`、`pimd_parallel` |
 
 ## 验证入口
 

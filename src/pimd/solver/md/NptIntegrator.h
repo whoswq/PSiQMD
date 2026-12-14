@@ -5,23 +5,23 @@
  * @brief Classical NPT splittings and the force and pressure stages they retain.
  */
 
-#include <functional>
 #include <optional>
 #include <string>
 
+#include "core/evaluation/Evaluation.h"
 #include "core/math/Matrix3.h"
 #include "solver/barostat/Barostat.h"
 #include "solver/md/MdSolverState.h"
 
 namespace psiqmd::pimd {
 
-/// Substeps for one NPT step. The caller keeps the parameters, trajectory and
-/// callbacks alive until the split finishes. Kicks, cell and scale operations
+/// Substeps for one NPT step. The caller keeps the parameters, trajectory,
+/// evaluation and observer alive until the split finishes. Kicks, cell and scale operations
 /// use half a step. Each bath uses the duration prepared for this splitting.
 class NptOperations {
    public:
-    NptOperations(const MdParameters& params, MdTrajectory& trajectory, const std::function<void()>& refresh,
-                  const CellValidator& validate_cell, const NptObserver& observe);
+    NptOperations(const MdParameters& params, MdTrajectory& trajectory, Evaluation& evaluation,
+                  const NptObserver& observe);
 
     Real dt() const { return params_.dt; }
     Real half_dt() const { return params_.half_dt; }
@@ -54,9 +54,8 @@ class NptOperations {
     NptState&                 npt_;       ///< Live piston, propagation snapshot and stage records
     RunState&                 run_;       ///< Local step and random stream shared by both baths
 
-    const std::function<void()>& refresh_;   ///< Overwrites energy, gradient and virial
-    const CellValidator&         validate_;  ///< Checks the changed cell without evaluating the force
-    const NptObserver&           observe_;   ///< Optional substep observer
+    Evaluation&        evaluation_;  ///< Overwrites energy, gradient and virial in the bound state
+    const NptObserver& observe_;     ///< Optional substep observer
 
     // A flexible piston bath leaves the snapshot unchanged. A piston kick replaces it.
     std::optional<MatrixEvolution> position_map_;      ///< [3,3] exponential and phi1 of the scaled strain rate
@@ -68,9 +67,9 @@ class NptOperations {
 /// Resolve a canonical name once. The returned descriptor has static lifetime.
 const MdParameters::NptSplit& select_npt_split(const std::string& name);
 
-/// The caller sets run.next_step, starting at one. refresh overwrites U, positive gradient and D in
+/// The caller sets run.next_step, starting at one. Evaluation overwrites U, positive gradient and D in
 /// place. validate_cell checks model geometry after each cell change without a force call.
-void integrate_npt_step(const MdParameters& params, MdTrajectory& trajectory, const std::function<void()>& refresh,
-                        const CellValidator& validate_cell, const NptObserver& observe = {});
+void integrate_npt_step(const MdParameters& params, MdTrajectory& trajectory, Evaluation& evaluation,
+                        const NptObserver& observe = {});
 
 }  // namespace psiqmd::pimd

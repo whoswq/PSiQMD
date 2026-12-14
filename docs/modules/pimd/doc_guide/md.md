@@ -140,6 +140,8 @@ Choose any subset of `position`, `momentum` and `gradient`. For example, to save
 
 All selected fields share one interval. It defaults to `control.sample_interval` and must be a positive multiple of that positive interval. Duplicate names, unknown fields and non-string entries fail during setup. The [water input](examples/water-md.json) explicitly enables all three fields.
 
+Set `control.check_interval` to a positive number of full steps to check the complete state periodically. Zero disables these periodic checks. The solver still checks before each sample and checkpoint. A transient nonfinite result can disappear before the next check, even within a step with two force calls. Model errors, invalid cell changes and MPI partition failures stop the run immediately. See the [validation limits](../doc_design/solvers/md.md#validation-and-storage).
+
 Every successful trajectory writes a final checkpoint, even when frames are disabled. A positive `output.checkpoint_interval` adds checkpoints at multiples of that interval. The default is zero. Each checkpoint replaces the previous one for the same global ID.
 
 ## Start from saved data

@@ -9,15 +9,14 @@
 
 namespace psiqmd::pimd {
 
-NptOperations::NptOperations(const MdParameters& params, MdTrajectory& trajectory, const std::function<void()>& refresh,
-                             const CellValidator& validate_cell, const NptObserver& observe)
+NptOperations::NptOperations(const MdParameters& params, MdTrajectory& trajectory, Evaluation& evaluation,
+                             const NptObserver& observe)
     : params_(params),
       barostat_(params.barostat.value()),
       state_(trajectory.state),
       npt_(state_.npt.value()),
       run_(trajectory.run),
-      refresh_(refresh),
-      validate_(validate_cell),
+      evaluation_(evaluation),
       observe_(observe) {}
 
 void NptOperations::kick() {
@@ -53,7 +52,7 @@ void NptOperations::cell() {
         std::copy(changed.begin(), changed.end(), h.begin());
     }
     npt_.volume = validated_volume(barostat_.mode, h);
-    validate_(h);
+    evaluation_.validate_cell();
     emit(NptEvent::Cell);
 }
 
@@ -77,7 +76,7 @@ void NptOperations::piston_bath() {
 }
 
 void NptOperations::force() {
-    refresh_();
+    evaluation_.evaluate();
     npt_.force_cell  = matrix3(state_.cell.cell);
     npt_.force_stage = ++force_count_;
     emit(NptEvent::Force);
@@ -285,26 +284,20 @@ void gromacs_vv_avek(NptOperations& op) {
     op.piston_bath();
 }
 
-template <void (*split)(NptOperations&)>
-void advance(const MdParameters& params, MdTrajectory& trajectory, const std::function<void()>& refresh,
-             const CellValidator& validate_cell, const NptObserver& observe) {
-    NptOperations op(params, trajectory, refresh, validate_cell, observe);
-    split(op);
-}
 }  // namespace
 
 const MdParameters::NptSplit& select_npt_split(const std::string& name) {
     // Name, bath fractions, step, force count, cell after force, pressure at final volume.
     static constexpr MdParameters::NptSplit methods[] = {
-        {"OABCD",           1,  1,  advance<oabcd>,           1, false, true },
-        {"OACDB",           1,  1,  advance<oacdb>,           1, false, true },
-        {"OCDAB",           1,  1,  advance<ocdab>,           2, false, true },
-        {"ODABC",           1,  1,  advance<odabc>,           2, true,  false},
-        {"OADBC",           1,  1,  advance<oadbc>,           1, true,  false},
-        {"OABDC",           1,  1,  advance<oabdc>,           1, true,  false},
-        {"U_Middle",        1,  .5, advance<u_middle>,        1, false, true },
-        {"GROMACS_vv",      .5, .5, advance<gromacs_vv>,      1, true,  true },
-        {"GROMACS_vv_avek", .5, .5, advance<gromacs_vv_avek>, 1, false, true }
+        {"OABCD",           1,  1,  oabcd,           1, false, true },
+        {"OACDB",           1,  1,  oacdb,           1, false, true },
+        {"OCDAB",           1,  1,  ocdab,           2, false, true },
+        {"ODABC",           1,  1,  odabc,           2, true,  false},
+        {"OADBC",           1,  1,  oadbc,           1, true,  false},
+        {"OABDC",           1,  1,  oabdc,           1, true,  false},
+        {"U_Middle",        1,  .5, u_middle,        1, false, true },
+        {"GROMACS_vv",      .5, .5, gromacs_vv,      1, true,  true },
+        {"GROMACS_vv_avek", .5, .5, gromacs_vv_avek, 1, false, true }
     };
     for (const auto& method : methods) {
         if (name == method.name) { return method; }
@@ -312,10 +305,11 @@ const MdParameters::NptSplit& select_npt_split(const std::string& name) {
     throw std::invalid_argument("unsupported NPT solver.integrator " + name);
 }
 
-void integrate_npt_step(const MdParameters& params, MdTrajectory& trajectory, const std::function<void()>& refresh,
-                        const CellValidator& validate_cell, const NptObserver& observe) {
+void integrate_npt_step(const MdParameters& params, MdTrajectory& trajectory, Evaluation& evaluation,
+                        const NptObserver& observe) {
     if (!params.npt_split) { throw std::invalid_argument("NPT requires a barostat and two baths"); }
-    params.npt_split->advance(params, trajectory, refresh, validate_cell, observe);
+    NptOperations operations(params, trajectory, evaluation, observe);
+    params.npt_split->advance(operations);
 }
 
 }  // namespace psiqmd::pimd

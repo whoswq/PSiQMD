@@ -26,8 +26,7 @@ int main() {
     };
     const auto explicit_system = read_model_system(explicit_input, *model);
     check(explicit_system.atom_types == system.atom_types, "omitted labels lost molecular identity");
-    GroupEvaluator evaluator;
-    auto           solver = create_solver(root, system, *model, evaluator, "", 2026);
+    auto solver = create_solver(root, system, *model, "", 2026);
     check(std::string_view(solver->completion_message()) == "Classical MD completed.", "registered MD solver");
     reject("model.type", [&] {
         create_model({
@@ -41,10 +40,5 @@ int main() {
         });
     });
     root["solver"]["method"] = "unknown";
-    reject("solver.method", [&] { create_solver(root, system, *model, evaluator, "", 2026); });
-
-    check(evaluator.model_index("primary") == 0, "missing primary MD model");
-    const EvaluationLayout layout{9, 3, false, {true}};
-    reject("duplicate", [&] { evaluator.add_model("primary", *model, layout); });
-    reject("unknown model name", [&] { evaluator.model_index("secondary"); });
+    reject("solver.method", [&] { create_solver(root, system, *model, "", 2026); });
 }

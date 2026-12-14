@@ -4,6 +4,7 @@
 #include <string>
 
 #include "../check.h"
+#include "TestEvaluation.h"
 #include "solver/barostat/Flexible.h"
 #include "solver/md/NptIntegrator.h"
 
@@ -81,23 +82,23 @@ void shear_step(const std::string& method) {
             }
         }
     }
-    state.cell.cell  = {1, u, 0, 0, 1, 0, 0, 0, 1};
-    const auto force = [&] {
+    state.cell.cell = {1, u, 0, 0, 1, 0, 0, 0, 1};
+    TestEvaluation model(state, [&] {
         // U = 2 log V + (h_xy/h_xx)^2/2 along the unit-diagonal shear.
         // The diagonal derivative cancels (N+1) kT. No other mode moves
         // before the last force, even though all nine bath draws are made.
         const Real x          = state.cell.cell[1];
         state.force.energy[0] = .5 * x * x;
         npt.virial            = {2, x, 0, 0, 2, 0, 0, 0, 2};
-    };
-    initialize_npt(params, state, force);
+    });
+    initialize_npt(params, state, model.evaluation);
     const bool late_cell = method == "OADBC" || method == "OABDC" || method == "ODABC";
     // Start immediately after the half shear following the previous force.
     if (late_cell) { state.cell.cell[1] += .5 * dt * v; }
     const Real first_source = method == "ODABC" ? u + dt * v : u;
     const Real half         = v - .5 * dt * first_source;
     const Real next         = u + dt * (late_cell ? v : half);
-    integrate_npt_step(params, trajectory, force, [](ConstView) {});
+    integrate_npt_step(params, trajectory, model.evaluation);
     if (vv) {
         const Real source   = method == "GROMACS_vv" ? (u + next) / 2 : next;
         const Real snapshot = half - .5 * dt * source;

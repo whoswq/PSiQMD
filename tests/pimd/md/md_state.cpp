@@ -1,7 +1,8 @@
-// Prepare and validate classical trajectories without a solver, evaluator or file.
+// Prepare and validate classical trajectories without a solver or file.
 #include <limits>
 
 #include "../check.h"
+#include "TestEvaluation.h"
 #include "solver/md/MdSolverState.h"
 
 namespace {
@@ -48,10 +49,11 @@ void pressure_state_checks() {
     check(params.npt_split->name == params.integrator, "unexpected NPT split");
 
     MdState state(3);
-    auto&   npt     = state.npt.emplace(baro.mode);
-    state.cell.cell = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    int calls       = 0;
-    initialize_npt(params, state, [&] { ++calls; });
+    auto&   npt          = state.npt.emplace(baro.mode);
+    state.cell.cell      = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    int            calls = 0;
+    TestEvaluation model(state, [&] { ++calls; });
+    initialize_npt(params, state, model.evaluation);
     // One atom at k_B T = 1 in a unit cell with zero affine derivative.
     check(calls == 1 && npt.int_pressure == 1 && npt.volume == 1 && npt.pressure_volume == 1,
           "incorrect initial pressure record");
@@ -61,7 +63,7 @@ void pressure_state_checks() {
 
     // Every initialization builds the propagation snapshot from the supplied live piston.
     npt.piston_momentum[1] = .25;
-    initialize_npt(params, state, [&] { ++calls; });
+    initialize_npt(params, state, model.evaluation);
     check(calls == 2 && npt.piston_momentum[1] == .25 && npt.propagation_piston == npt.piston_momentum,
           "force initialization lost the piston");
 

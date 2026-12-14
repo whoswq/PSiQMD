@@ -4,7 +4,7 @@
 
 #include "../check.h"
 #include "core/control/AbstractSolver.h"
-#include "core/evaluation/LocalEvaluator.h"
+#include "core/evaluation/Evaluation.h"
 #include "solver/ring_polymer/RingPolymerInput.h"
 #include "solver/ring_polymer/RingPolymerState.h"
 
@@ -201,7 +201,7 @@ class TagModel final : public AbstractModel {
 
 class TraceSolver final : public AbstractSolver {
    public:
-    TraceSolver(const RunInput& parsed, const LocalEvaluator& evaluator)
+    TraceSolver(const RunInput& parsed, const Evaluation& evaluator)
         : AbstractSolver(parsed.definition.schedule, true),
           run(parsed.definition.seed, 0),
           initial_position_(parsed.initial->position[0]),
@@ -240,7 +240,7 @@ class TraceSolver final : public AbstractSolver {
         refresh();
     }
     void check_state() override {
-        check(run.next_step % 2 == 0 && frame_.integration_gradient()[0] == 3, "check before commit");
+        check(run.phase == Phase::updating && frame_.integration_gradient()[0] == 3, "check before commit");
         trace += 'C';
     }
     void sample_observables(SamplePosition sample) override {
@@ -257,18 +257,18 @@ class TraceSolver final : public AbstractSolver {
     }
     void finalize_trajectory() override { trace += 'F'; }
 
-    const Real            initial_position_;
-    const bool            first_;
-    const LocalEvaluator& evaluator_;
-    RingPolymerState      polymer_{2, 1};
-    ForceFrame            frame_{2, 1};
+    const Real        initial_position_;
+    const bool        first_;
+    const Evaluation& evaluator_;
+    RingPolymerState  polymer_{2, 1};
+    ForceFrame        frame_{2, 1};
 };
 
 void components(const RunInput& parsed, const char* expected) {
-    const auto&          definition = parsed.definition;
-    TagModel             model;
-    EvaluationLayout     layout{definition.system.ndof(), definition.system.dimension, false, {true}};
-    const LocalEvaluator evaluator(model, layout, definition.solver.nbead);
+    const auto&      definition = parsed.definition;
+    TagModel         model;
+    EvaluationLayout layout{definition.system.ndof(), definition.system.dimension, false, {true}};
+    const Evaluation evaluator(model, layout, definition.solver.nbead);
     layout.request.hessian = true;
     reject("Hessian", [&] { validate_potential(model, layout); });
 
@@ -284,8 +284,8 @@ int main() {
         layouts();
         parse();
         physical_inputs();
-        components(parse_run_input(input_text), "PRSARARCSXKARARCSXKARKF");
-        components(parse_run_input(replace("first", "second")), "PRSBRBRCSXKBRBRCSXKBRKF");
+        components(parse_run_input(input_text), "PRCSARARCSXCKARARCSXCKARCKF");
+        components(parse_run_input(replace("first", "second")), "PRCSBRBRCSXCKBRBRCSXCKBRCKF");
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -183,7 +183,14 @@ int main(int argc, char* argv[]) {
                 check(false, "unexpected case or MPI process count");
             } else {
                 check_layout(*test, borrowed);
-                if (borrowed.size() == 8) { check_failures(borrowed); }
+                if (borrowed.size() == 8) {
+                    // Both models use all four ranks per trajectory, two beads each.
+                    const Case even{
+                        "hybrid_even", 8, 2, 8, 2, 1, 2, {2, 2, 2, 2}
+                    };
+                    check_layout(even, borrowed);
+                    check_failures(borrowed);
+                }
             }
         }
         // The outer session must still be able to communicate on WORLD.

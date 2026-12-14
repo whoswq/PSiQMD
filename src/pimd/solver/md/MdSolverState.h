@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 
+#include "core/evaluation/Evaluation.h"
 #include "core/state/PhaseSpace.h"
 #include "core/state/Trajectory.h"
 #include "core/types/array.h"
@@ -52,8 +53,9 @@ enum class NptEvent {
     FixedKick,
     FixedDrift
 };
-using NptObserver   = std::function<void(NptEvent)>;
-using CellValidator = std::function<void(ConstView)>;
+using NptObserver = std::function<void(NptEvent)>;
+
+class NptOperations;
 
 /// Immutable settings for one run. The system must keep the borrowed masses alive.
 struct MdParameters {
@@ -63,7 +65,7 @@ struct MdParameters {
         Real        particle_fraction;  ///< Duration of each particle bath call divided by dt
 
         /// Advance one step using the prepared bath and the trajectory's random stream.
-        void (*advance)(const MdParameters& params, MdTrajectory& trajectory, const std::function<void()>& refresh);
+        void (*advance)(const MdParameters& params, MdTrajectory& trajectory, Evaluation& evaluation);
     };
 
     /// One NPT step, its bath durations and the stages described in version 4 output.
@@ -73,8 +75,7 @@ struct MdParameters {
         Real        piston_fraction;    ///< Duration of each piston bath call divided by dt
 
         /// Advance the step with one set of cell operations and a shared random stream.
-        void (*advance)(const MdParameters& params, MdTrajectory& trajectory, const std::function<void()>& refresh,
-                        const CellValidator& validate_cell, const NptObserver& observe);
+        void (*advance)(NptOperations& operations);
 
         Step force_calls;             ///< Number of force evaluations in one full step
         bool final_cell_change;       ///< The cell changes after the last force evaluation
@@ -110,7 +111,7 @@ void validate_md_values(const MdState& state);
 
 /// Evaluate the current particles and cell once, then initialize pressure and the
 /// propagation snapshot from the live piston without advancing either bath.
-void initialize_npt(const MdParameters& params, MdState& state, const std::function<void()>& refresh);
+void initialize_npt(const MdParameters& params, MdState& state, Evaluation& evaluation);
 
 /// Check cell geometry, both piston arrays and the last pressure record.
 void validate_npt_state(const BarostatParameters& params, const MdState& state);
