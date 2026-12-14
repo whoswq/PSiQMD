@@ -9,8 +9,11 @@ These rules apply to project-owned code and scientific work in both modules. Cho
 | Reject an input or handle a failed step | [Scientific fail-fast rules](design-principles.md#scientific-failures) | [Error handling](coding-style.md#error-handling) |
 | Change a force or an integrator | [Responsibility boundaries](design-principles.md#responsibility-boundaries) | [Checks by change](scientific-computing.md#checks-by-change) |
 | Optimize a calculation | [High-performance design](high-performance.md) · [Setup and hot loops](coding-style.md#setup-and-hot-loops) | [Performance comparisons](scientific-computing.md#performance-comparisons) |
-| Declare data or an interface | [Arrays and views](coding-style.md#arrays-and-views) | [Headers and classes](coding-style.md#headers-and-classes) |
-| Refactor a function or review a patch | [Control flow](coding-style.md#control-flow) | [Comments](coding-style.md#comments) and [review criteria](coding-style.md#review) |
+| Declare arrays or views | [Arrays and views](coding-style.md#arrays-and-views) | [Bead distribution and work arrays](code-examples.md#bead-distribution-and-work-arrays) |
+| Write a header or class | [Headers and classes](coding-style.md#headers-and-classes) | [Bias definition](code-examples.md#physical-class-definition) · [Output view and writer](code-examples.md#output-views-and-writers) |
+| Refactor a numerical function | [Statements and stages](coding-style.md#statements-and-stages) | [Force evaluation](code-examples.md#force-evaluation-stages) |
+| Review a callback or repeated operation | [Control flow](coding-style.md#callbacks-and-repeated-operations) | [Sampling and publication](code-examples.md#sampling-and-publication) · [Repeated substeps](code-examples.md#substeps-and-callbacks) |
+| Review a patch | [Coding conventions](coding-style.md) · [Comments](coding-style.md#comments) | [Review criteria](coding-style.md#review) |
 | Write theory or an estimator | [Symbols and units](symbols.md) | [Scientific computing](scientific-computing.md) |
 | Change MPI, random streams, output or restart | [State ownership](design-principles.md#state-ownership) | [Restart and parallel execution](scientific-computing.md#restart-and-parallel-execution) |
 | Run or analyze trajectories | [Run evidence](scientific-computing.md#run-evidence) | [Analysis and uncertainty](scientific-computing.md#analysis-and-uncertainty) |
