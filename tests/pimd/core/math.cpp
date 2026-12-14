@@ -11,16 +11,16 @@ using namespace psiqmd::pimd;
 using namespace units;
 
 void conversions() {
-    // Independent decimal arithmetic with the original SI inputs, using
-    // a0 = hbar^2/(m_e k_e e^2), E_h = k_e e^2/a0 and the PSiQMD fs convention.
+    // Independent decimal arithmetic from the NIST 2022 table, using the
+    // published atomic units of length, time and energy at their listed precision.
     const auto verify = [](Quantity kind, const char* symbol, Real per_atomic) {
         const Unit unit(kind, symbol);
         check(std::abs(from_atomic(1, unit) / per_atomic - 1) < 2e-14, symbol);
         check(std::abs(to_atomic(per_atomic, unit) - 1) < 2e-14, symbol);
         check(std::abs(from_atomic(to_atomic(2.5, unit), unit) - 2.5) < 5e-14, symbol);
     };
-    constexpr Real ang  = 0.52917721042605892;
-    constexpr Real time = 41.34137333518211;
+    constexpr Real ang  = 0.529177210544;
+    constexpr Real time = 41.341373335170154;
     verify(Quantity::length, "Å", ang);
     verify(Quantity::length, "angstrom", ang);
     verify(Quantity::length, "nm", ang / 10);
@@ -34,25 +34,25 @@ void conversions() {
     verify(Quantity::frequency, "Hz", time * 1e15);
     verify(Quantity::angular_frequency, "rad/s", time * 1e15);
     verify(Quantity::friction, "ps^-1", time * 1000);
-    verify(Quantity::mass, "amu", 0.00054857996886022891);
-    verify(Quantity::mass, "kg", 9.1093835611e-31);
-    verify(Quantity::energy, "J", 4.359744652448997e-18);
-    verify(Quantity::energy, "eV", 27.211386033116707);
-    verify(Quantity::energy, "kJ/mol", 2625.499640082658);
-    verify(Quantity::energy, "kcal/mol", 627.5094742071363);
-    verify(Quantity::temperature, "K", 315775.01172361463);
-    verify(Quantity::temperature, "cm^-1", 219474.63146818128);
-    verify(Quantity::velocity, "m/s", 2187691.2616693934);
-    verify(Quantity::velocity, "Å/ps", 21876.912616693934);
-    verify(Quantity::force, "N", 8.238723373855831e-8);
-    verify(Quantity::force, "eV/Å", 27.211386033116707 / ang);
-    verify(Quantity::force, "kcal/mol/Å", 627.5094742071363 / ang);
-    verify(Quantity::pressure, "Pa", 29421015305321.51);
-    verify(Quantity::pressure, "bar", 294210153.0532151);
-    verify(Quantity::pressure, "atm", 29421015305321.51 / 101325);
-    verify(Quantity::pressure, "GPa", 29421.01530532151);
-    verify(Quantity::density, "kg/m^3", 6.1473167476131803);
-    verify(Quantity::density, "g/cm^3", 0.00614731674761318);
+    verify(Quantity::mass, "amu", 0.0005485799090441);
+    verify(Quantity::mass, "kg", 9.1093837139e-31);
+    verify(Quantity::energy, "J", 4.3597447222060e-18);
+    verify(Quantity::energy, "eV", 27.211386245981166);
+    verify(Quantity::energy, "kJ/mol", 2625.499639479163);
+    verify(Quantity::energy, "kcal/mol", 627.50947406289746);
+    verify(Quantity::temperature, "K", 315775.0248039871);
+    verify(Quantity::temperature, "cm^-1", 219474.6313631411);
+    verify(Quantity::velocity, "m/s", 2187691.262156344);
+    verify(Quantity::velocity, "Å/ps", 21876.91262156344);
+    verify(Quantity::force, "N", 8.238723503841245e-8);
+    verify(Quantity::force, "eV/Å", 27.211386245981166 / ang);
+    verify(Quantity::force, "kcal/mol/Å", 627.50947406289746 / ang);
+    verify(Quantity::pressure, "Pa", 29421015756393.353);
+    verify(Quantity::pressure, "bar", 294210157.56393353);
+    verify(Quantity::pressure, "atm", 29421015756393.353 / 101325);
+    verify(Quantity::pressure, "GPa", 29421.015756393353);
+    verify(Quantity::density, "kg/m^3", 6.147316846617457);
+    verify(Quantity::density, "g/cm^3", 0.006147316846617457);
     check(to_atomic(0.00002, {Quantity::time, "ps"}) == 0.02 * time, "ps rounding");
     check(to_atomic(10, {Quantity::friction, "ps^-1"}) == 0.01 * (1 / time), "rate rounding");
     reject("Hz", [] { Unit(Quantity::angular_frequency, "Hz"); });
@@ -67,10 +67,19 @@ int main() {
     conversions();
     using namespace psiqmd::pimd;
     using namespace units;
-    check(fs == 41.34137333518211 && au_2_ang == 0.52917721042605914 && au_2_ev == 27.211386033116707 &&
-              au_2_K == 315775.01172361453,
-          "unit conversion");
-    check(mass_h == 1.00782503207 / 0.00054857996886022891 && mass_c == 12. / au_2_amu &&
+    check(planck == 6.62607015e-34 && boltzmann == 1.380649e-23 && elementary_charge == 1.602176634e-19 &&
+              avogadro == 6.02214076e23 && speed_of_light == 299792458.,
+          "SI defining constants");
+    check(proton_mass == 1.67262192595e-27 && neutron_mass == 1.67492750056e-27 && amu_mass == 1.66053906892e-27 &&
+              vacuum_permittivity == 8.8541878188e-12,
+          "CODATA 2022 masses and vacuum permittivity");
+    check(std::abs(hbar / 1.0545718176461565e-34 - 1) < 2e-15 &&
+              std::abs(coulomb_constant / 8.987551786170797e9 - 1) < 2e-15,
+          "reduced Planck and Coulomb constants");
+    // One u times Avogadro's constant differs slightly from one gram per mole.
+    const Real acceleration = au_2_amu * std::pow(au_2_ang / 10 / au_2_ps, 2) / (au_2_j_per_mol / 1000);
+    check(std::abs(acceleration - 0.9999999989513651) < 2e-14, "force per u to nm/ps^2");
+    check(mass_h == 1.00782503207 / 0.0005485799090441 && mass_c == 12. / au_2_amu &&
               mass_n == 14.00307400478 / au_2_amu && mass_o == 15.99491461956 / au_2_amu,
           "isotope masses");
     RandomEngine engine(421), reference(421);

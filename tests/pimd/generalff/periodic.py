@@ -11,9 +11,9 @@ import tempfile
 import h5py
 import numpy as np
 
+from codata2022 import ATOMIC_TIME_FS, BOHR_NM, ELECTRON_MASS_U, HARTREE_KJ_MOL
 
-BOHR_NM = 0.052917721042605914
-HARTREE_KJ_MOL = 2625.499640082658
+
 EXE = sys.argv[1]
 ROOT = Path(sys.argv[2])
 PME = sys.argv[3] == "1"
@@ -56,19 +56,30 @@ def run(case, output, mode="no_para", error=None, box_nm=(2, 2, 2), **env):
                 assert saved.attrs["step"] == steps[-1]
 
 
-def compare_openmm(output):
+def compare_openmm(output, potential_tol, total_tol):
     with np.load(DATA / "periodic_chain5.nve.npz") as ref, h5py.File(output / "trajectory_000000.h5") as f:
         assert ref["nsteps"] == 100 and ref["dt_fs"] == 0.25
-        # The reference uses a velocity-Verlet CustomIntegrator and starts at rest.
+        definition = json.loads(f.attrs["definition"])
+        model = definition["model"]
+        assert model["ewald_kmax"] == 14 and not model["dispersion_correction"]
+        np.testing.assert_allclose(model["ewald_alpha_per_bohr"], ref["alpha_per_ang"] * 10 * BOHR_NM,
+                                   atol=1e-15, rtol=0)
+        np.testing.assert_allclose(model["r_cutoff"] * BOHR_NM * 10, ref["cutoff_ang"], atol=1e-14, rtol=0)
+        assert definition["solver"]["integrator"] == "velocity_verlet"
+        np.testing.assert_allclose(f["time"][:] * ATOMIC_TIME_FS, np.arange(101) * ref["dt_fs"],
+                                   atol=1e-12, rtol=0)
+        np.testing.assert_array_equal(f["momentum"][0], 0)
+        mass = np.asarray(definition["system"]["physical_mass"]) * ELECTRON_MASS_U
+        np.testing.assert_allclose(mass, np.repeat(ref["mass_amu"], 3), atol=1e-12, rtol=0)
         np.testing.assert_allclose(f["position"][:].reshape(-1, 40, 3) * BOHR_NM,
-                                   ref["positions_nm"], atol=1e-5, rtol=0)
-        for name, key in [("potential_energy", "pe_kj"), ("total_energy", "etot_kj")]:
-            np.testing.assert_allclose(f[name][:] * HARTREE_KJ_MOL, ref[key], atol=1e-3, rtol=0)
+                                   ref["positions_nm"], atol=1e-8, rtol=0)
+        np.testing.assert_allclose(f["potential_energy"][:] * HARTREE_KJ_MOL, ref["pe_kj"], atol=potential_tol, rtol=0)
+        np.testing.assert_allclose(f["total_energy"][:] * HARTREE_KJ_MOL, ref["etot_kj"], atol=total_tol, rtol=0)
 
 
 def check_nve(case, root):
     run(case, root / "nve")
-    compare_openmm(root / "nve")
+    compare_openmm(root / "nve", potential_tol=2e-7, total_tol=1e-7)
 
     # An explicit cell may repeat the imported geometry but cannot change it.
     explicit = deepcopy(case)
@@ -104,10 +115,12 @@ def check_nve(case, root):
     mesh["model"]["electrostatics_backend"] = "pme"
     run(mesh, root / "mesh", error=None if PME else "PSIPIMD_ENABLE_HELPME")
     if PME:
-        # Check a converged mesh at the same absolute tolerances as direct Ewald.
-        mesh["model"].update(helpme_grid_a=48, helpme_grid_b=48, helpme_grid_c=48, helpme_spline_order=7)
-        run(mesh, root / "fine")
-        compare_openmm(root / "fine")
+        for grid, order, pe_tol, total_tol in [(48, 7, 1e-4, 1e-4), (64, 8, 1e-5, 1e-6)]:
+            mesh["model"].update(helpme_grid_a=grid, helpme_grid_b=grid, helpme_grid_c=grid,
+                                 helpme_spline_order=order)
+            output = root / f"mesh_{grid}"
+            run(mesh, output)
+            compare_openmm(output, potential_tol=pe_tol, total_tol=total_tol)
         mesh["model"]["helpme_threads"] = 2
         run(mesh, root / "threads", error="helpme_threads", OMP_THREAD_LIMIT="1")
 
@@ -162,6 +175,7 @@ MOL 512
 
 
 def check_nvt(case, root, mpi):
+    assert case["model"] == json.loads((EXAMPLES / "generalff-nve.json").read_text())["model"]
     case["control"]["ntraj"] = 3 if mpi else 1
     assert case["control"]["nstep"] == 100
     half = case["control"]["nstep"] // 2
@@ -197,7 +211,10 @@ def check_nvt(case, root, mpi):
         with h5py.File(damaged, "r+") as f:
             definition = json.loads(f.attrs["definition"])
             if field == "cell":
-                definition["cell"][0] += 1
+                # The same 20 angstrom cell under the pre-CODATA conversion
+                # is outside the fixed-cell tolerance for an atomic-unit import.
+                del f.attrs["physical_constants"]
+                definition["cell"] = (np.eye(3) * (20 / 0.52917721042605914)).ravel().tolist()
             else:
                 definition["system"]["bonds"].pop()
             f.attrs.modify("definition", json.dumps(definition))

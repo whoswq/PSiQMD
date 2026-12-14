@@ -46,25 +46,28 @@ Result evaluate(AbstractModel& model, ConstView position, ConstView cell, bool g
 }
 
 void check_frozen(Json section, const Json& reference) {
-    // Match the archived cutoff and deterministic perturbation exactly.
-    section["r_cutoff"] = 15.117809;
+    // Keep the physical cutoff and perturbation fixed when converting the
+    // archived opendf atomic units to CODATA 2022.
+    constexpr Real length = 0.52917721042605914 / 0.529177210544;
+    constexpr Real energy = 2625.499640082658 / 2625.499639479163;
+    section["r_cutoff"] = 15.117809 * length;
     auto model          = create_model(section);
     auto position       = model->reference_position();
-    for (std::size_t i = 0; i < position.size(); ++i) { position[i] += 0.012 * std::sin(0.71 * (i + 1)); }
+    for (std::size_t i = 0; i < position.size(); ++i) { position[i] += length * 0.012 * std::sin(0.71 * (i + 1)); }
     const auto cell   = model->reference_cell();
     const auto result = evaluate(*model, position, cell);
-    const auto frozen = [&](const char* key, ConstView actual) {
+    const auto frozen = [&](const char* key, ConstView actual, Real scale) {
         const auto expected = reference.at(key).get<Array>();
         check(expected.size() == actual.size(), "frozen shape");
         for (std::size_t i = 0; i < actual.size(); ++i) {
-            close_value(actual[i], expected[i], 1e-12 * (1 + std::abs(expected[i])), key);
+            close_value(actual[i], expected[i] * scale, 1e-12 * (1 + std::abs(expected[i])), key);
         }
     };
-    frozen("position", position);
-    frozen("box", cell);
-    frozen("gradient", result.gradient);
-    frozen("virial", result.virial);
-    close_value(result.energy, reference.at("energy"), 1e-12, "frozen energy");
+    frozen("position", position, length);
+    frozen("box", cell, length);
+    frozen("gradient", result.gradient, energy / length);
+    frozen("virial", result.virial, energy);
+    close_value(result.energy, reference.at("energy").get<Real>() * energy, 1e-12, "frozen energy");
 }
 
 void check_outputs(AbstractModel& model) {
@@ -124,10 +127,10 @@ void check_outputs(AbstractModel& model) {
 
 void check_openmm(Json section, const Json& reference) {
     section["ewald_alpha"] = reference.at("ewald_alpha_per_angstrom");
-    section["ewald_kmax"]  = 20;
+    section["ewald_kmax"]  = 14;
     // Independent units of the archived OpenMM energies and physical forces.
-    constexpr Real hartree_kj = 2625.4996394799;
-    constexpr Real bohr_nm    = 0.0529177210903;
+    constexpr Real hartree_kj = 2625.499639479163;
+    constexpr Real bohr_nm    = 0.0529177210544;
     for (bool tail : {false, true}) {
         section["dispersion_correction"] = tail;
         auto       model                 = create_model(section);

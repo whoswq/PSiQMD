@@ -42,10 +42,11 @@ def verify(directory, ndof, index=0):
         attrs = file.attrs
         assert attrs["trajectory_id"] == index and attrs["format_version"] == 3
         assert attrs["kind"] == "trajectory" and "positive gradient" in attrs["units"]
+        assert attrs["physical_constants"] == "CODATA 2022"
         d = json.loads(attrs["definition"])
-        assert d["solver"]["dt"] == 4.134137333518211
-        assert d["thermostat"]["temperature"] == 300 / 315775.01172361453
-        np.testing.assert_allclose(d["thermostat"]["gamma"], 0.01 / 41.34137333518211, rtol=1e-15)
+        np.testing.assert_allclose(d["solver"]["dt"], 0.1 / 0.024188843265864, rtol=1e-15)
+        np.testing.assert_allclose(d["thermostat"]["temperature"], 300 / 315775.0248039871, rtol=1e-15)
+        np.testing.assert_allclose(d["thermostat"]["gamma"], 0.01 * 0.024188843265864, rtol=1e-15)
         assert (attrs["valid_sample_count"], attrs["last_sample_step"]) == (7, 12)
         assert (attrs["valid_frame_count"], attrs["last_frame_step"]) == (4, 12)
         for name in file:
@@ -67,6 +68,7 @@ def verify(directory, ndof, index=0):
             assert saved.attrs["step"] == 12 and saved.attrs["definition"] == attrs["definition"]
             assert saved["rng_state"].shape == (625,) and saved["rng_state"].dtype == "uint32"
             assert saved.attrs["format_version"] == 3
+            assert saved.attrs["physical_constants"] == "CODATA 2022"
             for key in ("position", "momentum"):
                 np.testing.assert_array_equal(saved[key][:], file[key][-1])
             assert set(saved) == {"position", "momentum", "rng_state"}
@@ -138,7 +140,7 @@ def isotope_cases(case, root):
         with h5py.File(root / name / "trajectory_000000.h5") as f:
             system = json.loads(f.attrs["definition"])["system"]
             assert system["atom_types"] == symbols and "isotopes" not in system
-            assert system["physical_mass"] == [m / 0.00054857996886022891 for m in values]
+            assert system["physical_mass"] == [m / 0.0005485799090441 for m in values]
         data["system"] = {"dimension": 3, "atom_types": symbols, "physical_mass": {"unit": "amu", "values": values}}
         run(data, root / (name + "_mass"))
         compare(root / name, root / (name + "_mass"))
@@ -159,7 +161,7 @@ def cli(case, root):
         defaults = {"H": 1.00782503207, "C": 12., "N": 14.00307400478, "O": 15.99491461956}
         with h5py.File(root / name / "trajectory_000000.h5") as file:
             system = json.loads(file.attrs["definition"])["system"]
-            expected = [defaults[atom] / 0.00054857996886022891 for atom in system["atom_types"] for _ in range(3)]
+            expected = [defaults[atom] / 0.0005485799090441 for atom in system["atom_types"] for _ in range(3)]
             assert system["physical_mass"] == expected
     case["model"]["species"] = "#h2o"
     isotope_cases(case, root)
@@ -168,7 +170,7 @@ def cli(case, root):
     angstrom = [0.9572, 0, 0, 0, 0, 0, -0.239987, 0.927297, 0]
     coordinates["initialization"]["position"] = {"unit": "angstrom", "values": angstrom}
     run(coordinates, root / "angstrom")
-    coordinates["initialization"]["position"] = [x / 0.52917721042605914 for x in angstrom]
+    coordinates["initialization"]["position"] = [x / 0.529177210544 for x in angstrom]
     run(coordinates, root / "bohr")
     compare(root / "angstrom", root / "bohr")
     nve = deepcopy(case)
@@ -270,6 +272,12 @@ def restart(case, root):
             np.testing.assert_array_equal(segment[field][0], saved[field][:])
         assert json.loads(segment.attrs["definition"])["random"] == {"seed": 2026, "restore_rng": True}
     assert standalone.read_bytes() == original
+
+    # Earlier v3 files carry atomic coordinates and momenta without the provenance attribute.
+    with h5py.File(standalone, "r+") as legacy:
+        del legacy.attrs["physical_constants"]
+    run(new, root / "untagged")
+    compare_endpoint(root / "full", root / "untagged")
 
     # A trajectory supplies its last valid frame (step 4), not the final checkpoint (step 5).
     frame = restart_case(case, trajectory)

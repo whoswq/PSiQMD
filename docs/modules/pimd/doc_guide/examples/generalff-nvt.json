@@ -11,7 +11,7 @@
         "neighbor_skin": "2 angstrom",
         "electrostatics_backend": "ewald",
         "ewald_alpha": 0.5263009708598366,
-        "ewald_kmax": 10,
+        "ewald_kmax": 14,
         "dispersion_correction": false
     },
     "initialization": {

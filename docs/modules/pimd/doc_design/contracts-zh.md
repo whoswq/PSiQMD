@@ -31,7 +31,7 @@
 | `system` | `dimension` 为正整数，显式体系用 `physical_mass` 按分量给出正的有限质量，或用 `isotopes` 按原子给出标签。内置小分子可用 `reader=smallmol` 并指定 `isotopes`。质量与坐标的[单位和同位素规则](units.md)在初始化时生效。可给出每个原子的 `atom_types` 和从零编号的 `bonds` 索引对 |
 | `model` | 可执行程序读取一个模型。`type=smallmol` 配合 `species` 选择分子。`type=generalff` 配合 `system.reader=generalff` 读取拓扑、质量和参考构型。环聚合物的输入测试还允许用 `parameters` 声明有限标量参数 |
 | `initialization` | 单个实空间构型的 `position`，可附 `momentum` 和 `cell`，均为按行展开的数组。仅导入位置时可单独初始化动量。两类模型均支持参考构型、零动量和热抽样。周期 MD 使用参考晶胞，若显式给出 `cell`，须与参考晶胞一致 |
-| `solver` | `method=md` 要求 `nbead=1` 和 `representation=cartesian`。对于 `method=pimd`，可声明 `primitive`、`staging` 或 `normal_mode`。还需给出 `action`、`integrator` 和正的 `dt`。数值时间步按原子单位解释，字符串接受 `au`、`fs`、`ps` 或 `ns`。沿用 PSiQMD 输入约定，1 fs 对应 41.34137333518211 原子时间单位 |
+| `solver` | `method=md` 要求 `nbead=1` 和 `representation=cartesian`。对于 `method=pimd`，可声明 `primitive`、`staging` 或 `normal_mode`。还需给出 `action`、`integrator` 和正的 `dt`。数值时间步按原子单位解释，字符串接受 `au`、`fs`、`ps` 或 `ns`。按 [CODATA 2022](units.md#codata-2022) 换算，1 fs 约为 41.34137333517015 个原子时间单位 |
 | `thermostat` | Langevin 的 `gamma` 接受逆原子时间、`fs^-1` 或 `ps^-1`。热浴与初始化的 `temperature` 可用 K 或[热能单位](../doc_guide/md.md#units-and-isotopes) |
 | `control` | 选择 `type=time_evolution` 或 `md_mc`，给出正的 `ntraj` 与终止步 `nstep`。后者须为下一步留出整数范围。`md_mc` 需要正的 `block_length`，普通推进时该值为零 |
 | `estimators`、`output` | `control.initial_sample` 默认为假，`control.check_interval`、`control.sample_interval`、`output.checkpoint_interval` 默认为零，关闭周期操作，末态仍保存。采样时需给出有序的估计量名称。经典 MD 的 `output.frame_fields` 缺省或为空时关闭轨迹帧。选定字段后 `output.frame_interval` 默认等于采样间隔，可指定为采样间隔的正整数倍 |

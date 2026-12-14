@@ -24,7 +24,7 @@ See the [module layout and build targets (Chinese)](../../shared/doc_design/modu
 
 The [single-configuration binding](../../../src/pimd/core/evaluation/AbstractModel.h) supplies energy and requested derivatives. The [evaluator](../../../src/pimd/core/evaluation/LocalEvaluator.h) schedules configurations. A model must specify units, sign, supported geometries and output capabilities. The [small-molecule contract](doc_design/model/smallmol.md) gives atom order, derivative conventions and comparison limits.
 
-The [GeneralFF contract](doc_design/model/generalff.md) covers AMBER and GROMACS input, direct Ewald, optional helPME and cell derivatives. Try the [periodic NVE](doc_guide/examples/generalff-nve.json) and [periodic NVT](doc_guide/examples/generalff-nvt.json) examples from the [MD guide](doc_guide/md.md#run-a-periodic-system).
+The [GeneralFF contract](doc_design/model/generalff.md) covers AMBER and GROMACS input, direct Ewald, optional helPME and the affine virial. The [OpenMM comparison](doc_design/model/generalff-openmm.md) separates force-field and trajectory errors in five periodic systems. Try the [periodic NVE](doc_guide/examples/generalff-nve.json) and [periodic NVT](doc_guide/examples/generalff-nvt.json) examples from the [MD guide](doc_guide/md.md#run-a-periodic-system).
 
 ### Solvers
 

@@ -31,9 +31,11 @@ From the repository root, run the [NVE input](examples/generalff-nve.json) or [N
 ./build/psipimd -p docs/modules/pimd/doc_guide/examples/generalff-nvt.json -d chain-nvt
 ```
 
-Both inputs run 100 steps of 0.25 fs in a 20 Å cubic box with an 8 Å cutoff. Each trajectory has 101 frames including step zero. NVE starts at rest. NVT draws thermal momenta at 300 K. Use `model.type` and `system.reader` set to `generalff` to read the topology, atom order and masses. The coordinates and fixed cell come from the coordinate file. Keep the topology and coordinate files accessible to every rank, including on restart. See [GeneralFF inputs](../doc_design/model/generalff.md#input-files) for file formats, units and electrostatics.
+Both inputs run 100 steps of 0.25 fs in a 20 Å cubic box with an 8 Å cutoff. Both use direct Ewald with `ewald_kmax=14` and `ewald_alpha=0.5263009708598366` in inverse Å to [match the OpenMM reference](../doc_design/model/generalff-openmm.md). Each trajectory has 101 frames including step zero. NVE starts at rest. NVT draws thermal momenta at 300 K. Use `model.type` and `system.reader` set to `generalff` to read the topology, atom order and masses. The coordinates and fixed cell come from the coordinate file. Keep the topology and coordinate files accessible to every rank, including on restart. See [GeneralFF inputs](../doc_design/model/generalff.md#input-files) for file formats, units and electrostatics.
 
 ## Units and isotopes
+
+PIMD uses [CODATA 2022](../doc_design/units.md#codata-2022) for all external unit conversions. Trajectories and checkpoints record this choice in the HDF5 attribute `physical_constants`.
 
 To run heavy water, replace the `system` section of the [water example](examples/water-md.json) with the following object. Keep `model.species` set to `#h2o`.
 
@@ -111,5 +113,7 @@ Run `./build/psipimd -p restart.json -d water-next`. The new run starts at step 
 - `restart.momentum` defaults to true. To keep only coordinates, set it to false. Momentum then defaults to zero. To draw new momenta, also supply `"initialization": {"momentum": "thermal"}` with a temperature if there is no bath.
 - `restart.restore_rng` defaults to false. With this default, a supplied seed restarts its stream from the beginning. Omit the seed for a newly generated one. Setting the flag to true restores the checkpoint engine for the same global ID and overrides `random.seed`. A trajectory file has no engine state.
 - Keep the same Cartesian layout and atom order. You may change masses, integrator, thermostat, recording intervals and MPI layout. Changing masses while retaining momentum changes the kinetic energy.
+
+An older file without `physical_constants` supplies its stored atomic coordinates and momenta unchanged. A periodic cell converted with an older bohr radius can fail the fixed-cell check. For those runs, start from the original topology and coordinate files with the new conversions.
 
 Use [version 3 files](../doc_design/md-files.md#recovery). Remove the old `restart.mode` field. Earlier formats and appending a previous history are unsupported.

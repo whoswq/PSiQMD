@@ -105,7 +105,7 @@ void parse() {
               def.seed == std::numeric_limits<std::uint64_t>::max(),
           "raw numeric tokens or unsigned seed changed");
     check(parsed.ntraj == 3 && parsed.ranks_per_trajectory == 2 && def.solver.nbead == 2 &&
-              def.solver.dt == 41.34137333518211,
+              def.solver.dt == 41.341373335170154,
           "layout or time units");
     check(parse_run_input(replace("\"1 fs\"", "3.5e-1")).definition.solver.dt == 0.35, "atomic time");
     const auto saved = parse_run_input(replace(initial, R"("restart":{"file":"saved"})"));
@@ -139,9 +139,9 @@ void physical_inputs() {
     };
     root["solver"]["dt"]   = "0.001 ps";
     root["initialization"] = {
-        {"position",    {{"unit", "Å"}, {"values", {-0.52917721042605914}}}},
-        {"momentum",    "thermal"                                          },
-        {"temperature", "27.211386033116707 eV"                            }
+        {"position",    {{"unit", "Å"}, {"values", {-0.529177210544}}}},
+        {"momentum",    "thermal"                                     },
+        {"temperature", "27.211386245981167 eV"                       }
     };
     root["thermostat"] = {
         {"type",        "langevin"},
@@ -151,10 +151,10 @@ void physical_inputs() {
     const auto  run = parse_run_input(root.dump());
     const auto& d   = run.definition;
     check(d.system.atom_types == std::vector<std::string>{"H"} &&
-              d.system.physical_mass == Array{2.01410177812 / 0.00054857996886022891},
+              d.system.physical_mass == Array{2.01410177812 / 0.0005485799090441},
           "resolved deuterium");
     check(run.initial->position == Array{-1} && run.thermal_energy == 1, "coordinate and thermal units");
-    check(d.solver.dt == 41.34137333518211 && d.thermostat->gamma == .01 * (1 / 41.34137333518211),
+    check(d.solver.dt == 41.341373335170154 && d.thermostat->gamma == .01 * (1 / 41.341373335170154),
           "ring time and friction");
     root["system"] = {
         {"dimension",     1                                             },

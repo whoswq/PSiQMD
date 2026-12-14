@@ -1,4 +1,4 @@
-// PIMD conversion scales and historical SI constants from opendf d26e2b6e utils/phys.h.
+// CODATA 2022 physical constants and atomic unit conversions for PIMD.
 #pragma once
 
 #include "core/types/scalar.h"
@@ -10,31 +10,38 @@ inline constexpr Real two_pi   = 2 * pi;
 inline constexpr Real half_pi  = pi / 2;
 inline constexpr Real sqrt_two = 1.414213562373095048801689;
 
-// SI values belong to the original parameter set, including its rounding of h and hbar.
-inline constexpr Real speed_of_light    = 299792458.;            // m/s
-inline constexpr Real planck            = 6.62607004081e-34;     // J s
-inline constexpr Real hbar              = 1.05457180013e-34;     // J s
-inline constexpr Real boltzmann         = 1.3806490351e-23;      // J/K
-inline constexpr Real avogadro          = 6.02214085774e23;      // mol^-1
-inline constexpr Real elementary_charge = 1.602176620898e-19;    // C
-inline constexpr Real electron_mass     = 9.1093835611e-31;      // kg
-inline constexpr Real proton_mass       = 1.67262189821e-27;     // kg
-inline constexpr Real neutron_mass      = 1.67492749804e-27;     // kg
-inline constexpr Real amu_mass          = 1.66053886e-27;        // kg
-inline constexpr Real coulomb_constant  = 8.9875517873681764e9;  // N m^2/C^2
+// NIST 2022 adjustment, archived in codata/allascii-2022.txt.
+inline constexpr char constants_version[] = "CODATA 2022";
 
-// Retain the exact PSiQMD input/restart scales. In particular fs is atomic time per fs.
-inline constexpr Real fs       = 41.34137333518211;
-inline constexpr Real au_2_amu = 0.00054857996886022891;
-inline constexpr Real au_2_ang = 0.52917721042605914;
-inline constexpr Real au_2_K   = 315775.01172361453;
-inline constexpr Real au_2_ev  = 27.211386033116707;
+// Exact SI definitions and the reduced Planck constant.
+inline constexpr Real speed_of_light    = 299792458.;       // m/s
+inline constexpr Real planck            = 6.62607015e-34;   // J s
+inline constexpr Real hbar              = planck / two_pi;  // J s
+inline constexpr Real boltzmann         = 1.380649e-23;     // J/K
+inline constexpr Real avogadro          = 6.02214076e23;    // mol^-1
+inline constexpr Real elementary_charge = 1.602176634e-19;  // C
 
+// Adjusted values. The tabulated electron mass in u is more precise than the
+// ratio of the two separately rounded masses in kg.
+inline constexpr Real electron_mass       = 9.1093837139e-31;                    // kg
+inline constexpr Real proton_mass         = 1.67262192595e-27;                   // kg
+inline constexpr Real neutron_mass        = 1.67492750056e-27;                   // kg
+inline constexpr Real amu_mass            = 1.66053906892e-27;                   // kg
+inline constexpr Real vacuum_permittivity = 8.8541878188e-12;                    // F/m
+inline constexpr Real coulomb_constant    = 1 / (4 * pi * vacuum_permittivity);  // N m^2/C^2
+
+inline constexpr Real au_2_amu   = 5.485799090441e-4;    // u
+inline constexpr Real au_2_m     = 5.29177210544e-11;    // m
+inline constexpr Real au_2_joule = 4.3597447222060e-18;  // J
+inline constexpr Real au_2_s     = 2.4188843265864e-17;  // s
+
+inline constexpr Real fs                = 1e-15 / au_2_s;  // atomic time units per fs
+inline constexpr Real au_2_ang          = au_2_m * 1e10;
+inline constexpr Real au_2_K            = au_2_joule / boltzmann;
+inline constexpr Real au_2_ev           = au_2_joule / elementary_charge;
 inline constexpr Real au_2_fs           = 1 / fs;
 inline constexpr Real au_2_ps           = au_2_fs / 1000;
 inline constexpr Real au_2_ang_per_ps   = au_2_ang / au_2_ps;
-inline constexpr Real au_2_m            = au_2_ang * 1e-10;
-inline constexpr Real au_2_joule        = au_2_ev * elementary_charge;
 inline constexpr Real au_2_j_per_mol    = au_2_joule * avogadro;
 inline constexpr Real au_2_kcal_per_mol = au_2_j_per_mol / 4184;
 inline constexpr Real au_2_wn           = au_2_joule / (100 * planck * speed_of_light);  // cm^-1

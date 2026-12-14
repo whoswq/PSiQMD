@@ -1,6 +1,7 @@
 // Adapted from opendf d26e2b6e unitests/test_models/test_h5o2_numerical_stability.cpp
 #include <Eigen/Dense>
 
+#include "core/math/constants.h"
 #include "reference.h"
 #include "solver/md/MdIntegrator.h"
 
@@ -11,10 +12,9 @@ void h5o2_pot_cart_ccall(double* x, double* v, double* dv, double* ddv, int* fla
 
 namespace {
 
-constexpr int    kAtoms                    = 7;
-constexpr int    kAxes                     = 3;
-constexpr int    kDof                      = kAtoms * kAxes;
-constexpr double kAtomicTimePerFemtosecond = 41.34137333518211;
+constexpr int kAtoms = 7;
+constexpr int kAxes  = 3;
+constexpr int kDof   = kAtoms * kAxes;
 
 using Geometry      = std::array<double, kDof>;
 using HessianMatrix = Eigen::Matrix<double, kDof, kDof>;
@@ -168,7 +168,7 @@ NveStatistics run_nve(SmallMoleculeModel& forcefield, const Geometry& initial_po
                       const int seed, const double timestep_fs, const double duration_fs, const ForcePath path) {
     const auto         momentum = initial_momentum(mass, seed);
     const int          steps    = static_cast<int>(std::llround(duration_fs / timestep_fs));
-    const MdParameters params(mass, timestep_fs * kAtomicTimePerFemtosecond, "velocity_verlet");
+    const MdParameters params(mass, timestep_fs * units::fs, "velocity_verlet");
     MdTrajectory       trajectory{RunState(seed, 0), MdState(kDof)};
     auto&              state = trajectory.state;
     state.particles.position.assign(initial_position.begin(), initial_position.end());

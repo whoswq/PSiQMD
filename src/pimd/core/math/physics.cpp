@@ -19,7 +19,7 @@ constexpr Real atomic_volume = au_2_m * au_2_m * au_2_m;
 constexpr Real angstrom_area = au_2_ang * au_2_ang;
 
 // External units per atomic unit, except for time and rates. These pass through
-// fs and fs^-1 first to preserve the historical order of operations on restart.
+// fs and fs^-1 first so all time scales use the same atomic time unit.
 constexpr Scale scales[] = {
     {Quantity::length,            "bohr",         1                                   },
     {Quantity::length,            "angstrom",     au_2_ang                            },

@@ -143,8 +143,11 @@ void check_model(Model model, const Json& old, const Json& frozen) {
     const auto equilibrium = reference_position(model.species);
     check(n == system.ndof() && n == equilibrium.size(), "system size");
     check(pes.capabilities().max_derivative_order == 2, "missing second derivatives");
+    // Only the H2O2 reference geometry comes from angstrom coordinates.
+    // Compare it in the archive's bohr before adding the archived displacement.
+    const Real to_archive = model.species == MolecularSpecies::h2o2 ? 0.529177210544 / 0.52917721042605914 : 1;
     for (std::size_t i = 0; i < n; ++i) {
-        near(equilibrium[i] + 0.012 * std::sin(0.71 * (i + 1)), x[i], tolerance(x[i]), "position");
+        near(equilibrium[i] * to_archive + 0.012 * std::sin(0.71 * (i + 1)), x[i], tolerance(x[i]), "position");
     }
     for (int order : {0, 1, 2}) {
         check_raw(model, x, order);

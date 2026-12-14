@@ -13,3 +13,9 @@ if(MPIEXEC_EXECUTABLE)
         "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" ${MPIEXEC_PREFLAGS} -- ${MPIEXEC_POSTFLAGS})
     set_tests_properties(pimd_generalff_mpi PROPERTIES TIMEOUT 120 PROCESSORS 4)
 endif()
+
+add_executable(test_pimd_single_point single_point.cpp)
+target_link_libraries(test_pimd_single_point PRIVATE pimd_models)
+add_dependencies(pimd_tests test_pimd_single_point)
+add_test(NAME pimd_generalff_points COMMAND "${PYTHON_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/compare.py" "$<TARGET_FILE:test_pimd_single_point>")

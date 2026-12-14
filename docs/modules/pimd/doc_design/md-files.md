@@ -1,6 +1,6 @@
 # Classical trajectory files
 
-Each group leader writes one trajectory and one independent checkpoint per global ID. Both use the [version 3 header](../../../../src/pimd/solver/md/io/MdIO.cpp) with attributes `format_version`, `kind`, `trajectory_id`, `units` and `definition`. The JSON definition records effective masses and atom order, model parameters, integrator, optional thermostat, schedule, estimators, frame selection and random stream provenance. Scientific values use atomic units. The original spelling of units and [isotope labels](units.md#mass-selection) stays in the input snapshot.
+Each group leader writes one trajectory and one independent checkpoint per global ID. Both use the [version 3 header](../../../../src/pimd/solver/md/io/MdIO.cpp) with attributes `format_version`, `kind`, `trajectory_id`, `units`, `physical_constants` and `definition`. The JSON definition records effective masses and atom order, model parameters, integrator, optional thermostat, schedule, estimators, frame selection and random stream provenance. Scientific values use atomic units. The original spelling of units and [isotope labels](units.md#mass-selection) stays in the input snapshot.
 
 For [periodic GeneralFF](model/generalff.md), `definition.cell` stores the fixed 3 × 3 matrix once per file in row-major order and bohr. Positions remain unwrapped. Isolated files omit this field. Model parameters record the input paths and effective numerical settings. The topology and coordinates themselves remain external inputs.
 
@@ -22,6 +22,8 @@ A checkpoint holds a committed `step` attribute, two vectors of length D named `
 ## Recovery
 
 [Starting from saved data](../doc_guide/md.md#start-from-saved-data) creates a new segment at step zero. The source remains read-only. The solver evaluates the current model again and starts fresh sample and frame counts. No history is copied. Version 2 and earlier files, legacy opendf files and the old `restart.mode` syntax are unsupported.
+
+New version 3 files record `physical_constants = "CODATA 2022"` for [conversion provenance](units.md#codata-2022). The reader accepts earlier version 3 files without this attribute under the same compatibility checks. It imports atomic coordinates and momenta as stored. It neither rescales them nor selects old conversion factors. Repeating an input with external units can therefore give different atomic masses, time steps or cell lengths. For example, a 20 Å edge converted with the former bohr differs from the current result by about 2.23e−10 in relative terms. The fixed-cell check rejects this import.
 
 The reader checks version, units, file kind, Cartesian layout, dimension, atom order, source step bounds and the requested datasets' types, sizes and finite values. The source and destination must agree on periodicity. Periodic imports also require matching ordered bond pairs and a matching fixed cell within eight machine epsilons relative to each reference component. Zero entries must match exactly. A mismatch stops import before propagation. The masses, model parameters, integrator, time step, output selection and MPI layout can change. Keeping canonical momentum while changing masses generally changes kinetic energy.
 

@@ -58,7 +58,7 @@ cmake --build build --target pimd_tests --parallel 4
 ctest --test-dir build -R '^pimd_' --output-on-failure --no-tests=error
 ```
 
-With an MPI launcher, the [PIMD suite](../../../../tests/pimd/CMakeLists.txt) registers 30 cases. Without the multi-process cases, MPI behavior remains unverified.
+With an MPI launcher, the [PIMD suite](../../../../tests/pimd/CMakeLists.txt) registers 31 cases. Without the multi-process cases, MPI behavior remains unverified.
 
 - [Startup](../../../../tests/pimd/runtime/startup.py) checks command-line flags, snapshots, logs, duplicate keys, filesystem errors and invalid group sizes. The [registry check](../../../../tests/pimd/runtime/registry.cpp) constructs the production model and solver through their factories.
 - [Partitioning](../../../../tests/pimd/parallel/partition.cpp) uses hand-computed scalar and vector offsets. The [parallel cases](../../../../tests/pimd/parallel/parallel.cpp) check communicator membership, coverage, transfers and MPI session ownership. The [group service](../../../../tests/pimd/parallel/group_evaluation.cpp) exercises empty partitions, idle groups, overlapping views and worker failures. On a worker failure the group skips the gather. A one-rank group evaluates directly into the caller’s buffers and can leave partial results. Discard every output of a failed request.

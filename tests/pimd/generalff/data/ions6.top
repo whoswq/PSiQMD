@@ -1,0 +1,23 @@
+[ defaults ]
+1 2 yes 0.5 0.8333333333333333
+
+[ atomtypes ]
+P 11 22.99 0.0 A 0.3 0
+M 17 35.45 0.0 A 0.3 0
+
+[ moleculetype ]
+MOL 3
+
+[ atoms ]
+1 P 1 MOL P 1 0.5 22.99
+2 M 1 MOL M 2 -0.5 35.45
+3 P 1 MOL P 3 0.5 22.99
+4 M 1 MOL M 4 -0.5 35.45
+5 P 1 MOL P 5 0.5 22.99
+6 M 1 MOL M 6 -0.5 35.45
+
+[ system ]
+ions6
+
+[ molecules ]
+MOL 1

@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "core/io/hdf5_io.h"
+#include "core/math/constants.h"
 #include "solver/md/MdSolver.h"
 
 namespace psiqmd::pimd {
@@ -32,6 +33,7 @@ void write_header(h5::File& file, const char* kind, Step id, const std::string& 
     h5::write_attribute(file, "kind", std::string(kind));
     h5::write_attribute(file, "trajectory_id", id);
     h5::write_attribute(file, "units", std::string(units_label));
+    h5::write_attribute(file, "physical_constants", std::string(units::constants_version));
     h5::write_attribute(file, "definition", definition);
 }
 
