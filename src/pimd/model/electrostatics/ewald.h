@@ -1,10 +1,10 @@
 // Direct reciprocal Ewald evaluation with a per-context wave vector cache.
 #pragma once
 
-#include <array>
 #include <complex>
 #include <vector>
 
+#include "core/math/Vector3.h"
 #include "types.h"
 
 namespace psiqmd::pimd::electrostatics {
@@ -24,9 +24,9 @@ class DirectEwald {
    private:
     // One representative of a conjugate pair of reciprocal modes.
     struct Mode {
-        std::array<Real, 3> k;       // Cartesian wave vector in bohr^-1
-        Real                factor;  // energy weight including both signs of k, in Hartree/e^2
-        Real                outer;   // coefficient of k_a k_b in the virial, in bohr^2
+        Vector3 k;       // Cartesian wave vector in bohr^-1
+        Real    factor;  // energy weight including both signs of k, in Hartree/e^2
+        Real    outer;   // coefficient of k_a k_b in the virial, in bohr^2
     };
 
     void configure(const Cell& cell, const EwaldConfig& config);

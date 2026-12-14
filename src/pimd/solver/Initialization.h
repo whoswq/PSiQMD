@@ -1,23 +1,36 @@
-// Cartesian starting data and optional per-trajectory file source, shared across methods.
 #pragma once
+
+/**
+ * @file Initialization.h
+ * @brief Read Cartesian initial data or a file source for each trajectory.
+ *
+ * The solver loads the selected state before evaluating the initial force.
+ */
+
+#include <optional>
+#include <string>
 
 #include "core/control/Schedule.h"
 #include "core/evaluation/AbstractModel.h"
+#include "core/io/input.h"
+#include "core/state/System.h"
 
 namespace psiqmd::pimd {
 
-// Use either an explicit Cartesian configuration or a source file, with optional momentum replacement.
+/// Select one source of the initial positions and momenta.
 struct Initialization {
-    std::optional<InitialConfiguration> initial;
-    std::string                         restart_file;
-    bool                                read_momentum = true;
-    bool                                restore_rng   = false;
-    std::optional<Real>                 thermal_energy;   // k_B T in hartree for Maxwell sampling
-    Array                               import_momentum;  // [D] explicit replacement in atomic units
+    std::optional<InitialConfiguration> initial;         ///< Explicit Cartesian state in atomic units
+    std::optional<Real>                 thermal_energy;  ///< k_B T in hartree for Maxwell sampling
+
+    std::string restart_file;         ///< Checkpoint directory, checkpoint file or trajectory file
+    bool        restore_rng = false;  ///< Read the checkpoint engine before the first step
 };
 
-// Fill fresh options. The optional model supplies reference coordinates only during parsing.
-void     read_start(const input::Json& root, Initialization& options, const System& system, const AbstractModel* model,
-                    std::optional<Real> bath_temperature);
+/// The optional model supplies reference coordinates only during parsing.
+void read_start(const input::Json& root, Initialization& options, const System& system, const AbstractModel* model,
+                std::optional<Real> bath_temperature);
+
+/// Read the time evolution and output intervals in full steps.
 Schedule read_schedule(const input::Json& control, const input::Json& output);
+
 }  // namespace psiqmd::pimd

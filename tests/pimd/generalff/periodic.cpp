@@ -50,9 +50,9 @@ void check_frozen(Json section, const Json& reference) {
     // archived opendf atomic units to CODATA 2022.
     constexpr Real length = 0.52917721042605914 / 0.529177210544;
     constexpr Real energy = 2625.499640082658 / 2625.499639479163;
-    section["r_cutoff"] = 15.117809 * length;
-    auto model          = create_model(section);
-    auto position       = model->reference_position();
+    section["r_cutoff"]   = 15.117809 * length;
+    auto model            = create_model(section);
+    auto position         = model->reference_position();
     for (std::size_t i = 0; i < position.size(); ++i) { position[i] += length * 0.012 * std::sin(0.71 * (i + 1)); }
     const auto cell   = model->reference_cell();
     const auto result = evaluate(*model, position, cell);
@@ -68,6 +68,43 @@ void check_frozen(Json section, const Json& reference) {
     frozen("gradient", result.gradient, energy / length);
     frozen("virial", result.virial, energy);
     close_value(result.energy, reference.at("energy").get<Real>() * energy, 1e-12, "frozen energy");
+}
+
+void check_derivatives(AbstractModel& model, const Array& x, const Array& cell, const Result& full, bool all_strains) {
+    Real gradient_error = 0;
+    Real virial_error   = 0;
+    // Differentiate with fixed absolute cutoff. Scale both R and h for the virial.
+    for (Real h : {1e-5, 5e-6}) {
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            auto y = x;
+            y[i] += h;
+            const Real plus      = evaluate(model, y, cell, false, false).energy;
+            y[i]                 = x[i] - h;
+            const Real minus     = evaluate(model, y, cell, false, false).energy;
+            const Real numerical = (plus - minus) / (2 * h);
+            close_value(numerical, full.gradient[i], 1e-7, "Cartesian derivative");
+            gradient_error = std::max(gradient_error, std::abs(numerical - full.gradient[i]));
+        }
+        for (int component = 0; component < 9; component += all_strains ? 1 : 4) {
+            const int  i        = component / 3;
+            const int  j        = component % 3;
+            const auto strained = [&](Real strain) {
+                // Apply I + strain e_i e_j^T to both coordinates and lattice columns.
+                auto y   = x;
+                auto box = cell;
+                for (int a = 0; a < 3; ++a) { box[3 * i + a] += strain * cell[3 * j + a]; }
+                for (std::size_t a = 0; a < x.size(); a += 3) { y[a + i] += strain * x[a + j]; }
+                return evaluate(model, y, box, false, false).energy;
+            };
+            const Real numerical = (strained(h) - strained(-h)) / (2 * h);
+            close_value(numerical, full.virial[component], 1e-5, "affine derivative");
+            virial_error = std::max(virial_error, std::abs(numerical - full.virial[component]));
+        }
+    }
+    if (all_strains) {
+        std::cout << model.parameters().at("electrostatics_backend") << " triclinic maximum central difference errors "
+                  << gradient_error << " (gradient) " << virial_error << " (virial)\n";
+    }
 }
 
 void check_outputs(AbstractModel& model) {
@@ -89,33 +126,20 @@ void check_outputs(AbstractModel& model) {
     reject("cell_derivative", [&] { validate_potential(model, cell_derivative, false); });
     reject("layout", [&] { validate_potential(model, {x.size(), 3, false, {}}, false); });
     auto invalid = cell;
-    invalid[1]   = 0.2;
-    reject("orthorhombic", [&] { evaluate(model, x, invalid); });
-    invalid[1] = 0;
+    invalid[0]   = -cell[0];
+    reject("positive finite volume", [&] { evaluate(model, x, invalid); });
     invalid[0] = 16 / units::au_2_ang;
     reject("r_cutoff", [&] { evaluate(model, x, invalid); });
 
-    // Differentiate with fixed absolute cutoff. Scale both R and h for the virial.
-    for (Real h : {1e-5, 5e-6}) {
-        for (std::size_t i = 0; i < x.size(); ++i) {
-            auto y = x;
-            y[i] += h;
-            const Real plus  = evaluate(model, y, cell, false, false).energy;
-            y[i]             = x[i] - h;
-            const Real minus = evaluate(model, y, cell, false, false).energy;
-            close_value((plus - minus) / (2 * h), full.gradient[i], 1e-7, "Cartesian derivative");
-        }
-        for (int axis = 0; axis < 3; ++axis) {
-            const auto strained = [&](Real strain) {
-                auto y   = x;
-                auto box = cell;
-                box[4 * axis] *= 1 + strain;
-                for (std::size_t i = axis; i < x.size(); i += 3) { y[i] *= 1 + strain; }
-                return evaluate(model, y, box, false, false).energy;
-            };
-            close_value((strained(h) - strained(-h)) / (2 * h), full.virial[4 * axis], 1e-5, "affine derivative");
-        }
-    }
+    // A short combination (b - 4 a) violates the bound despite long input columns.
+    invalid    = cell;
+    invalid[1] = 4 * cell[0];
+    invalid[4] = 16 / units::au_2_ang;
+    reject("r_cutoff", [&] { model.validate_cell(invalid); });
+    invalid[4] = std::nextafter(invalid[4], cell[4]);
+    model.validate_cell(invalid);
+
+    check_derivatives(model, x, cell, full, false);
 
     auto shifted = x;
     for (std::size_t i = 0; i < 15; i += 3) { shifted[i] += 3 * cell[0]; }
@@ -152,8 +176,10 @@ void check_pme(Json section) {
     section["electrostatics_backend"] = "pme";
     for (auto key : {"helpme_grid_a", "helpme_grid_b", "helpme_grid_c"}) { section[key] = 36; }
 #if PSIPIMD_ENABLE_HELPME
-    const auto x    = direct->reference_position();
-    auto       mesh = create_model(section);
+    const auto x        = direct->reference_position();
+    auto       mesh     = create_model(section);
+    const auto resolved = mesh->parameters();
+    check(resolved.at("helpme_grid_b") == 36 && resolved.at("helpme_threads") == 1, "resolved PME parameters");
     // A mesh of 2*kmax+1 points would silently switch helPME to a full FFT.
     auto small             = section;
     small["helpme_grid_a"] = 25;
@@ -186,6 +212,127 @@ void check_pme(Json section) {
     reject<std::runtime_error>("PSIPIMD_ENABLE_HELPME", [&] { create_model(section); });
 #endif
 }
+
+// This proper rotation sends x and y off the first two laboratory axes.
+// Evaluate covariance in Cartesian space independently of the model's QR.
+constexpr Real rotation[9] = {.36, -.8, .48, .48, .6, .64, -.8, 0, .6};
+
+Array rotate_positions(const Array& x) {
+    Array y(x.size());
+    for (std::size_t a = 0; a < x.size(); a += 3) {
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) { y[a + i] += rotation[3 * i + j] * x[a + j]; }
+        }
+    }
+    return y;
+}
+
+Array rotate_matrix(const Array& h, bool both_indices) {
+    Array result(9);
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            for (int a = 0; a < 3; ++a) {
+                for (int b = 0; b < 3; ++b) {
+                    result[3 * i + j] +=
+                        rotation[3 * i + a] * h[3 * a + b] * (both_indices ? rotation[3 * j + b] : (b == j));
+                }
+            }
+        }
+    }
+    return result;
+}
+
+void check_rotations(AbstractModel& model, const Array& x, const Array& h) {
+    const auto initial = evaluate(model, x, h);
+    const auto y       = rotate_positions(x);
+    const auto cell    = rotate_matrix(h, false);
+    const auto rotated = evaluate(model, y, cell);
+    close_value(rotated.energy, initial.energy, 1e-11, "rotation energy");
+    compare(rotated.gradient, rotate_positions(initial.gradient), 1e-11, "rotation gradient");
+    compare(rotated.virial, rotate_matrix(initial.virial, true), 1e-11, "rotation virial");
+    check_derivatives(model, y, cell, rotated, true);
+
+    // Shift individual atoms independently so bonded, 1-4, excluded and
+    // nonbonded interactions all span images in the rotated lattice.
+    auto wrapped = y;
+    for (int i = 0; i < static_cast<int>(y.size()) / 3; ++i) {
+        for (int k = 0; k < 3; ++k) { wrapped[3 * i + k] += (i % 5 - 2) * cell[3 * k + i % 3]; }
+    }
+    const auto shifted = evaluate(model, wrapped, cell);
+    close_value(shifted.energy, rotated.energy, 1e-11, "triclinic periodic energy");
+    compare(shifted.gradient, rotated.gradient, 1e-11, "triclinic periodic gradient");
+    compare(shifted.virial, rotated.virial, 1e-11, "triclinic periodic virial");
+    compare(evaluate(model, wrapped, cell, false, true).virial, shifted.virial, 1e-13, "tilted virial only");
+    compare(evaluate(model, wrapped, cell, true, false).gradient, shifted.gradient, 1e-13, "tilted gradient only");
+}
+
+void check_replay_order(AbstractModel& model, Array x, const Array& cell) {
+    // A different trajectory may leave a reusable, but differently ordered,
+    // list in this model. Move the chains closer to populate nonbonded rows.
+    for (auto& value : x) { value *= .66; }
+    auto other = x;
+    for (std::size_t i = 0; i < x.size(); ++i) { other[i] += .55 * std::sin(i + 1.); }
+    evaluate(model, other, cell);
+    const auto replay  = evaluate(model, x, cell);
+    auto       changed = cell;
+    changed[0] += .125;
+    evaluate(model, x, changed);
+    const auto fresh = evaluate(model, x, cell);
+    check(replay.energy == fresh.energy && replay.gradient == fresh.gradient && replay.virial == fresh.virial,
+          "same-cell replay depends on previous trajectory");
+
+    // Freezing the same lattice for a new NVT trajectory requests no
+    // virial. Its first force must still start from its own list.
+    evaluate(model, other, cell);
+    model.reset_evaluation_cache();
+    const auto frozen = evaluate(model, x, cell, true, false);
+    check(frozen.energy == fresh.energy && frozen.gradient == fresh.gradient,
+          "frozen-cell initial force depends on previous trajectory");
+}
+
+void check_triclinic(Json section) {
+    const Array h{37.8, 7.8, -6.1, 0, 41.6, 5.2, 0, 0, 39.9};
+    section["ewald_kmax"] = 10;
+    auto direct           = create_model(section);
+    check(direct->capabilities().cell_variation == CellVariation::Triclinic, "GeneralFF cell capability");
+    const auto x = direct->reference_position();
+    check_replay_order(*direct, x, direct->reference_cell());
+    check_replay_order(*direct, x, h);
+    check_rotations(*direct, x, h);
+#if PSIPIMD_ENABLE_HELPME
+    section["electrostatics_backend"] = "pme";
+    auto tilted                       = rotate_matrix(h, false);
+    auto changed                      = tilted;
+    changed[1] += 1.25;
+    changed[5] -= 2.75;
+    const auto y        = rotate_positions(x);
+    Real       previous = std::numeric_limits<Real>::infinity();
+    // Unequal mesh lengths expose reciprocal row/column scaling errors.
+    for (int grid : {36, 48, 64}) {
+        section["helpme_grid_a"]       = grid;
+        section["helpme_grid_b"]       = grid + 4;
+        section["helpme_grid_c"]       = grid + 8;
+        section["helpme_spline_order"] = grid == 36 ? 5 : (grid == 48 ? 7 : 8);
+        auto mesh                      = create_model(section);
+        if (grid == 36) { check_rotations(*mesh, x, h); }
+        Real       maximum = 0;
+        const auto record  = [&maximum](Real difference) {
+            check(std::isfinite(difference), "nonfinite triclinic mesh difference");
+            maximum = std::max(maximum, std::abs(difference));
+        };
+        for (const auto* cell : {&tilted, &changed, &tilted}) {
+            const auto reference = evaluate(*direct, y, *cell);
+            const auto actual    = evaluate(*mesh, y, *cell);
+            record(actual.energy - reference.energy);
+            for (std::size_t i = 0; i < x.size(); ++i) { record(actual.gradient[i] - reference.gradient[i]); }
+            for (int i = 0; i < 9; ++i) { record(actual.virial[i] - reference.virial[i]); }
+        }
+        std::cout << "tilted PME grid " << grid << " maximum absolute error " << maximum << '\n';
+        check(maximum < 2e-4 && maximum < previous, "triclinic mesh convergence");
+        previous = maximum;
+    }
+#endif
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -212,6 +359,7 @@ int main(int argc, char** argv) {
     check_outputs(*model);
     check_openmm(section, read(base + ".ref.json"));
     check_pme(section);
+    check_triclinic(section);
     section.erase("input_prmtop");
     section.erase("input_inpcrd");
     section["input_format"] = "gromacs";

@@ -47,8 +47,9 @@ def run(case, output, mode="no_para", error=None, box_nm=(2, 2, 2), **env):
                 assert f.attrs[f"valid_{kind}_count"] == steps.size
                 np.testing.assert_array_equal(f[kind + "_step"][:], steps)
             definition = json.loads(f.attrs["definition"])
+            expected = np.diag(box_nm) if np.ndim(box_nm) == 1 else np.asarray(box_nm)
             np.testing.assert_allclose(np.reshape(definition["cell"], (3, 3)),
-                                       np.diag(box_nm) / BOHR_NM, rtol=1e-14)
+                                       expected / BOHR_NM, rtol=1e-14)
             for field in FIELDS:
                 assert np.isfinite(f[field][:]).all(), field
             with h5py.File(output / f"checkpoint_{i:06d}.h5") as saved:
@@ -99,17 +100,7 @@ def check_nve(case, root):
     invalid["model"]["input_prmtop"] = str(prmtop)
     run(invalid, root / "offset", error="invalid AMBER atom offset")
 
-    # Reject a tilted GRO box even if its three leading diagonal entries are valid.
-    bad = deepcopy(case)
-    gro = root / "tilted.gro"
-    gro.write_text((DATA / "periodic_chain5.gro").read_text().rstrip() + " 0 0 0.1 0 0 0\n")
-    bad["model"] = dict(type="generalff", input_format="gromacs", input_top=str(DATA / "periodic_chain5.top"),
-                        input_gro=str(gro), r_cutoff="8 angstrom")
-    run(bad, root / "tilted", error="orthorhombic")
-    top = root / "broken.top"
-    top.write_text((DATA / "periodic_chain5.top").read_text().replace("[ bonds ]", "[ constraints ]"))
-    bad["model"]["input_top"] = str(top)
-    run(bad, root / "constraints", error="constraints")
+    check_cells(case, root)
 
     mesh = deepcopy(case)
     mesh["model"]["electrostatics_backend"] = "pme"
@@ -123,6 +114,36 @@ def check_nve(case, root):
             compare_openmm(output, potential_tol=pe_tol, total_tol=total_tol)
         mesh["model"]["helpme_threads"] = 2
         run(mesh, root / "threads", error="helpme_threads", OMP_THREAD_LIMIT="1")
+
+
+def check_cells(case, root):
+    """Read complete cell records and check the matrix written by the solver."""
+    tilted = deepcopy(case)
+    tilted["control"]["nstep"] = 2
+    gro = root / "tilted.gro"
+    gro.write_text((DATA / "periodic_chain5.gro").read_text().rstrip() + " 0.1 0.2 0.3 0.4 0.5 0.6\n")
+    tilted["model"] = dict(type="generalff", input_format="gromacs", input_top=str(DATA / "periodic_chain5.top"),
+                           input_gro=str(gro), r_cutoff="8 angstrom")
+    run(tilted, root / "tilted", box_nm=[[2, .3, .5], [.1, 2, .6], [.2, .4, 2]])
+    top = root / "broken.top"
+    top.write_text((DATA / "periodic_chain5.top").read_text().replace("[ bonds ]", "[ constraints ]"))
+    tilted["model"]["input_top"] = str(top)
+    run(tilted, root / "constraints", error="constraints")
+
+    # Recover the Cartesian columns from the independent Gram matrix of
+    # lengths and opposite angles using Cholesky factorization.
+    amber = deepcopy(case)
+    amber["control"]["nstep"] = 2
+    inpcrd = root / "angled.inpcrd"
+    prefix = (DATA / "periodic_chain5.inpcrd").read_text().rsplit("\n", 2)[0]
+    inpcrd.write_text(prefix + "\n20 21 22 78 102 85\n")
+    amber["model"]["input_inpcrd"] = str(inpcrd)
+    lengths = np.array([2, 2.1, 2.2])
+    angles = [[0, 85, 102], [85, 0, 78], [102, 78, 0]]
+    gram = np.outer(lengths, lengths) * np.cos(np.deg2rad(angles))
+    run(amber, root / "angled", box_nm=np.linalg.cholesky(gram).T)
+    inpcrd.write_text(prefix + "\n20 21 22 10 10 150\n")
+    run(amber, root / "impossible", error="inconsistent AMBER cell angles")
 
 
 def check_dense_pairs(case, root):
@@ -205,21 +226,24 @@ def check_nvt(case, root, mpi):
     run(split, root / "frame")
     with h5py.File(frame) as source, h5py.File(root / "frame/trajectory_000000.h5") as imported:
         np.testing.assert_array_equal(source["position"][-1], imported["position"][0])
-    for field, error in (("cell", "fixed cell"), ("bonds", "periodic system bonds")):
-        damaged = root / (field + ".h5")
-        damaged.write_bytes((root / "first/checkpoint_000000.h5").read_bytes())
-        with h5py.File(damaged, "r+") as f:
+    for field in ("cell", "bonds"):
+        source = root / (field + ".h5")
+        source.write_bytes((root / "first/checkpoint_000000.h5").read_bytes())
+        with h5py.File(source, "r+") as f:
             definition = json.loads(f.attrs["definition"])
             if field == "cell":
-                # The same 20 angstrom cell under the pre-CODATA conversion
-                # is outside the fixed-cell tolerance for an atomic-unit import.
+                # Read the stored atomic-unit cell even when the reference uses another conversion.
                 del f.attrs["physical_constants"]
                 definition["cell"] = (np.eye(3) * (20 / 0.52917721042605914)).ravel().tolist()
             else:
                 definition["system"]["bonds"].pop()
             f.attrs.modify("definition", json.dumps(definition))
-        split["restart"]["file"] = str(damaged)
-        run(split, root / ("invalid_" + field), error=error)
+        split["restart"]["file"] = str(source)
+        run(split, root / ("changed_" + field), box_nm=np.asarray(definition["cell"]).reshape(3, 3) * BOHR_NM)
+    # The target force field supplies its own bonded interactions.
+    with h5py.File(root / "bonds.h5") as old, h5py.File(root / "changed_bonds/trajectory_000000.h5") as imported:
+        for field in ("position", "momentum"):
+            np.testing.assert_array_equal(imported[field][0], old[field][:])
 
 
 with tempfile.TemporaryDirectory() as directory:

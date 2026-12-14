@@ -1,7 +1,9 @@
 // Single-configuration AMBER and GROMACS force field, with rank-local numerical workspaces.
 #pragma once
 
+#include <array>
 #include <memory>
+#include <optional>
 
 #include "core/evaluation/AbstractModel.h"
 #include "model/electrostatics/erfc_exp_table.h"
@@ -13,15 +15,21 @@
 namespace psiqmd::pimd {
 
 // Bonded terms and scaled 1-4 pairs plus LJ and Coulomb interactions.
-// A periodic call takes the current orthorhombic cell, independent of the
+// A periodic call takes the current right-handed cell, independent of the
 // reference cell. The virial is the affine energy derivative, in hartree.
 class GeneralFFModel final : public AbstractModel {
    public:
     explicit GeneralFFModel(const input::Json& section);
-    ModelCapabilities capabilities() const override { return {1, topology_.has_box, true, false, true}; }
-    void              validate_layout(const EvaluationLayout& layout) const override;
-    void              validate_system(const System& system) const override;
-    void              evaluate(ConfigurationView configuration, ModelResult result) override;
+    ModelCapabilities capabilities() const override {
+        return {1,    topology_.has_box,
+                true, false,
+                true, topology_.has_box ? CellVariation::Triclinic : CellVariation::Fixed};
+    }
+    void validate_layout(const EvaluationLayout& layout) const override;
+    void validate_system(const System& system) const override;
+    void validate_cell(ConstView cell) const override;
+    void reset_evaluation_cache() override { nb_list_.invalidate(); }
+    void evaluate(ConfigurationView configuration, ModelResult result) override;
 
     input::Json parameters() const override { return parameters_; }
     System      default_system() const override;
@@ -29,16 +37,17 @@ class GeneralFFModel final : public AbstractModel {
     Array       reference_cell() const override;
 
    private:
-    void                validate_cell(ConstView cell) const;
-    void                prepare_pairs();
-    generalff::Topology topology_;
-    input::Json         parameters_;
-    Real                r_cutoff_;     // Real-space cutoff in bohr
-    Real                nb_skin_;      // Verlet skin in bohr
-    Real                ewald_alpha_;  // Screening in inverse bohr
-    int                 ewald_kmax_;   // Largest absolute index per reciprocal axis
-    bool                lj_dispersion_correction_;
-    Real                tail_coefficient_ = 0;  // Tail energy times volume, hartree bohr^3
+    std::optional<PeriodicCell>     checked_cell(ConstView cell) const;
+    void                            prepare_pairs();
+    generalff::Topology             topology_;
+    std::vector<std::array<int, 2>> exclusion_pairs_;  // [excluded pairs,2] in evaluation order, i < j
+    input::Json                     parameters_;
+    Real                            r_cutoff_;     // Real-space cutoff in bohr
+    Real                            nb_skin_;      // Verlet skin in bohr
+    Real                            ewald_alpha_;  // Screening in inverse bohr
+    int                             ewald_kmax_;   // Largest absolute index per reciprocal axis
+    bool                            lj_dispersion_correction_;
+    Real                            tail_coefficient_ = 0;  // Tail energy times volume, hartree bohr^3
 
     NeighborList                                nb_list_{NeighborList::ColumnLayout::CompactXYZ};
     std::unique_ptr<electrostatics::PmeBackend> pme_;
@@ -88,10 +97,11 @@ class GeneralFFModel final : public AbstractModel {
 
     /// Periodic LJ and screened Coulomb in atomic units. Recheck the cutoff
     /// against current positions even on steps that reuse the Verlet list.
-    void accumulate_real_space_periodic(const Real* R, const Real L[3], Real ke, Real* dV, Real* vir, Real& energy);
+    void accumulate_real_space_periodic(const Real* R, const PeriodicCell& cell, Real ke, Real* dV, Real* vir,
+                                        Real& energy);
 
-    template <bool Derivatives, bool Adjacent>
-    void evaluate_rows(const Real L[3], Real ke, Real* vir, Real& energy);
+    template <bool Derivatives, bool Adjacent, bool Triclinic = false>
+    void evaluate_rows(const PeriodicCell& cell, Real ke, Real* vir, Real& energy);
 
     /// Refresh the static data owned by this neighbor-list generation.
     void rebuild_cluster_exclusion_masks();

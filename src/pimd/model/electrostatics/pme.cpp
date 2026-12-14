@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "core/math/constants.h"
+#include "model/support/PeriodicCell.h"
 #include "self_correction.h"
 
 #if PSIPIMD_ENABLE_HELPME
@@ -22,6 +23,16 @@ namespace {
 
 using PmeInstance = psiqmd_native_helpme::PMEInstance<double>;
 using Matrix      = psiqmd_native_helpme::Matrix<double>;
+
+// Return the angle between two columns of h in degrees. atan2 retains
+// precision at small inclinations and through the orthogonal limit.
+Real angle(const Matrix3& h, int i, int j) {
+    const Real x   = h[3 + i] * h[6 + j] - h[6 + i] * h[3 + j];
+    const Real y   = h[6 + i] * h[j] - h[i] * h[6 + j];
+    const Real z   = h[i] * h[3 + j] - h[3 + i] * h[j];
+    const Real dot = h[i] * h[j] + h[3 + i] * h[3 + j] + h[6 + i] * h[6 + j];
+    return std::atan2(std::hypot(x, y, z), dot) * (180 / units::pi);
+}
 
 void validate(const PmeConfig& config) {
     if (!std::isfinite(config.alpha) || !(config.alpha > 0) || !std::isfinite(config.coulomb) ||
@@ -102,10 +113,12 @@ PmeBackend::~PmeBackend() = default;
 void PmeBackend::configure(const PmeConfig& config) {
 #if PSIPIMD_ENABLE_HELPME
     validate(config);
-    if (impl_ && impl_->config == config) { return; }
+    auto effective = config;
+    if (!effective.threads) { effective.threads = omp_get_max_threads(); }
+    if (impl_ && impl_->config == effective) { return; }
 
     // Keep the active plans intact until setup of the replacement succeeds.
-    auto next = std::make_unique<Impl>(config);
+    auto next = std::make_unique<Impl>(effective);
     impl_     = std::move(next);
 #else
     (void) config;
@@ -116,7 +129,9 @@ void PmeBackend::configure(const PmeConfig& config) {
 const ReciprocalResult& PmeBackend::evaluate(SitesView sites, const Cell& cell) {
 #if PSIPIMD_ENABLE_HELPME
 
-    if (!orthorhombic(cell)) { throw std::invalid_argument("PME requires a positive orthorhombic cell"); }
+    const Real volume = cell_volume(cell);
+    const auto frame  = align_lattice(cell);
+    const auto q      = transpose(frame.qt);
     for (std::size_t i = 0; i < sites.size; ++i) {
         if (!std::isfinite(sites.charges[i])) { throw std::invalid_argument("nonfinite PME charge"); }
         for (int a = 0; a < 3; ++a) {
@@ -133,28 +148,43 @@ const ReciprocalResult& PmeBackend::evaluate(SitesView sites, const Cell& cell) 
     out.gradient.resize(3 * sites.size);
     if (sites.size == 0) { return out; }
 
-    // helPME accumulates into the force and virial buffers across calls.
+    // The XAligned convention uses h = Q R with the lattice vectors of R
+    // stored as rows in helPME. Rotate the charges' coordinates by Q^T.
     auto& work = *impl_;
     work.resize(sites.size);
+    const auto length = [&cell](int i) { return std::hypot(cell[i], cell[3 + i], cell[6 + i]); };
+    work.pme->setLatticeVectors(length(0), length(1), length(2), angle(cell, 1, 2), angle(cell, 0, 2),
+                                angle(cell, 0, 1), PmeInstance::LatticeType::XAligned);
+    // A nearly singular metric can lose the third height on conversion
+    // from angles. Fail before passing a bad reciprocal matrix to the mesh.
+    if (!(std::abs(work.pme->cellVolume() - volume) <= 1e-10 * volume)) {
+        throw std::invalid_argument("PME cannot resolve triclinic cell volume from lattice angles");
+    }
+
+    // helPME accumulates into the force and virial buffers across calls.
     for (std::size_t i = 0; i < sites.size; ++i) {
-        work.charges(i, 0) = sites.charges[i];
+        work.charges(i, 0)  = sites.charges[i];
+        const auto position = transform(frame.qt, load_vector3(sites.coordinates + 3 * i));
         for (int a = 0; a < 3; ++a) {
-            work.coordinates(i, a) = sites.coordinates[3 * i + a];
+            if (!std::isfinite(position[a])) { throw std::invalid_argument("nonfinite rotated PME coordinate"); }
+            work.coordinates(i, a) = position[a];
             work.forces(i, a)      = 0;
         }
     }
     for (int a = 0; a < 6; ++a) { work.virial(0, a) = 0; }
 
-    work.pme->setLatticeVectors(cell[0], cell[4], cell[8], 90., 90., 90., PmeInstance::LatticeType::XAligned);
     out.reciprocal = work.pme->computeEFVRec(0, work.charges, work.coordinates, work.forces, work.virial);
     out.self       = self_energy(sites, work.config.alpha, work.config.coulomb);
 
-    // Convert forces to gradients and unpack the symmetric virial in row-major order.
+    // Convert forces to gradients. Rotate both indices of W to the input frame.
     for (std::size_t i = 0; i < sites.size; ++i) {
-        for (int a = 0; a < 3; ++a) { out.gradient[3 * i + a] = -work.forces(i, a); }
+        const auto force = transform(q, load_vector3(&work.forces(i, 0)));
+        for (int a = 0; a < 3; ++a) { out.gradient[3 * i + a] = -force[a]; }
     }
     constexpr int virial_index[9] = {0, 1, 3, 1, 2, 4, 3, 4, 5};
-    for (int a = 0; a < 9; ++a) { out.virial[a] = work.virial(0, virial_index[a]); }
+    Matrix3       aligned{};
+    for (int a = 0; a < 9; ++a) { aligned[a] = work.virial(0, virial_index[a]); }
+    out.virial = multiply(multiply(q, aligned), frame.qt);
     return out;
 #else
     (void) sites;

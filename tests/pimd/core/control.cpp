@@ -109,11 +109,9 @@ void parse() {
           "layout or time units");
     check(parse_run_input(replace("\"1 fs\"", "3.5e-1")).definition.solver.dt == 0.35, "atomic time");
     const auto saved = parse_run_input(replace(initial, R"("restart":{"file":"saved"})"));
-    check(!saved.initial && saved.restart_file == "saved" && saved.read_momentum && !saved.restore_rng,
-          "restart defaults");
-    const auto fresh =
-        parse_run_input(replace(initial, R"("restart":{"file":"saved","momentum":false,"restore_rng":true})"));
-    check(!fresh.read_momentum && fresh.restore_rng, "independent restart choices");
+    check(!saved.initial && saved.restart_file == "saved" && !saved.restore_rng, "restart defaults");
+    const auto restored = parse_run_input(replace(initial, R"("restart":{"file":"saved","restore_rng":true})"));
+    check(restored.restore_rng, "restore random stream");
 
     reject("seed", [] { parse_run_input(replace("18446744073709551615", "18446744073709551616")); });
     reject("dt", [] { parse_run_input(replace("1 fs", "1 day")); });
@@ -124,7 +122,9 @@ void parse() {
     reject("substeps", [] { parse_run_input(replace("\"dt\"", "\"substeps\":[1],\"dt\"")); });
     reject("estimators", [] { parse_run_input(replace("[\"tag\"]", "[]")); });
     reject("file", [] { parse_run_input(replace(initial, R"("restart":{})")); });
-    reject("momentum", [] {
+    reject("restart.momentum",
+           [] { parse_run_input(replace(initial, R"("restart":{"file":"saved","momentum":false})")); });
+    reject("initialization", [] {
         parse_run_input(replace(initial, R"("restart":{"file":"saved"},"initialization":{"momentum":"zero"})"));
     });
     reject("mode", [] { parse_run_input(replace(initial, R"("restart":{"mode":"resume","file":"saved"})")); });

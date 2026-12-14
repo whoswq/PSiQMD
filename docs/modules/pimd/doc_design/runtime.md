@@ -16,7 +16,7 @@ Layout probes and calculations use [one JSON reader](../../../../src/pimd/core/i
 | Complete structured input | Returns the layout | Checks the layout before the solver validates the [scientific fields (Chinese)](contracts-zh.md) |
 | Mixed layout formats, duplicate keys or invalid counts | Rejects | Rejects |
 
-The [solver factory](../../../../src/pimd/solver/SolverFactory.cpp) dispatches `solver.method` once per rank. The `md` factory enters [MD assembly](../../../../src/pimd/solver/md/MdSolver.cpp). Unknown methods fail during preparation. Structured scientific sections or solver choices without the required run fields fail. Layout-only inputs including the legacy `solver_parm` form stop after the snapshot and log. A successful probe says nothing about model availability.
+The [solver factory](../../../../src/pimd/solver/SolverFactory.cpp) dispatches `solver.method` once per rank. The `md` factory enters [MD assembly](../../../../src/pimd/solver/md/MdSolver.cpp). A `barostat` section selects the [constant-pressure step](solvers/npt.md) and requires a complete scientific input. Unknown methods fail during preparation. Structured scientific sections or solver choices without the required run fields fail. Layout-only inputs including the legacy `solver_parm` form stop after the snapshot and log. A successful probe says nothing about model availability.
 
 The root broadcasts success before sending five integers in order, `ntraj`, `nbead`, ranks per trajectory, verbose flag and calculation flag. For MD, ranks coordinate buffer allocation before receiving the original bytes and output path. Each rank parses the same input and constructs its local model before communicator splitting. On an input failure no communicator is split and no output is created.
 
@@ -43,6 +43,8 @@ A rank assigned no beads in an active group participates in group collectives wi
 
 The executable reads one model named `primary` in the solver. In C++, a solver can resolve multiple names with `model_index` and evaluate them independently into separate buffers. The leader sends the model index with each request. A one-shot call checks sizes, storage and overlap for the supplied views. For repeated requests on fixed storage, `GroupEvaluator::bind` checks these conditions once and returns a callback that borrows the views for the active trajectory. Rebind after replacing, resizing or swapping storage. Both paths check the current positions and shared cell for finite values before every dispatch.
 
+Classical MD binds the current trajectory's cell in place. NPT requires the requested `CellVariation`, an explicit cell, a positive gradient and the full affine virial. The leader calls `validate_cell` after each cell change without dispatching another force. The particle and piston baths use the leader's single trajectory engine and their own absolute execution intervals. Only the leader owns the one classical bead. Freezing a version 4 cell clears retained evaluation ordering before the first force.
+
 A one-rank group evaluates directly. For larger groups the leader caches the full path sizes at setup. It then broadcasts a command and any cell, scatters positions, and joins the local evaluation. Each rank uses disjoint buffers allocated for its fixed partition, so the local loop can use the validated inputs without rescanning them. Every rank checks its model results for finite values before the group decides whether to gather.
 
 All ranks reduce status within the group before gathering successful fields. The leader releases waiting workers on both success and exception. There are no WORLD collectives during a request. All groups, including idle groups, reduce batch status before starting another trajectory. See the [data and recovery contracts (Chinese)](contracts-zh.md) for ownership, progress and the limits of replay.
@@ -58,12 +60,13 @@ cmake --build build --target pimd_tests --parallel 4
 ctest --test-dir build -R '^pimd_' --output-on-failure --no-tests=error
 ```
 
-With an MPI launcher, the [PIMD suite](../../../../tests/pimd/CMakeLists.txt) registers 31 cases. Without the multi-process cases, MPI behavior remains unverified.
+With an MPI launcher, the [PIMD suite](../../../../tests/pimd/CMakeLists.txt) registers 40 cases. Without the multi-process cases, MPI behavior remains unverified.
 
 - [Startup](../../../../tests/pimd/runtime/startup.py) checks command-line flags, snapshots, logs, duplicate keys, filesystem errors and invalid group sizes. The [registry check](../../../../tests/pimd/runtime/registry.cpp) constructs the production model and solver through their factories.
 - [Partitioning](../../../../tests/pimd/parallel/partition.cpp) uses hand-computed scalar and vector offsets. The [parallel cases](../../../../tests/pimd/parallel/parallel.cpp) check communicator membership, coverage, transfers and MPI session ownership. The [group service](../../../../tests/pimd/parallel/group_evaluation.cpp) exercises empty partitions, idle groups, overlapping views and worker failures. On a worker failure the group skips the gather. A one-rank group evaluates directly into the caller’s buffers and can leave partial results. Discard every output of a failed request.
 - [Local contracts](contracts-zh.md) cover inputs, storage, binding, update order and restart. Numerical checks exercise the six [molecular surfaces](model/smallmol.md), [periodic GeneralFF](model/generalff.md) and [MD integrators](solvers/md.md).
-- [File checks](md-files.md) and [program tests](../../../../tests/pimd/md/md.py) cover all eight frame selections, checkpoint and last-frame imports, rejection of old files, four parallel layouts and replay across different group sizes. The five-trajectory case uses four ranks to exercise an uneven final batch.
+- [File checks](md-files.md) and [program tests](../../../../tests/pimd/md/md.py) cover all eight frame selections, checkpoint and last-frame imports, rejection of unsupported versions, four parallel layouts and replay of both BAOAB and OBABO across different group sizes. The five-trajectory case uses four ranks to exercise an uneven final batch.
+- The [NPT MPI check](../../../../tests/pimd/md/npt.py) compares serial, trajectory and hybrid runs, then starts new serial and calculation-parallel runs from their checkpoints. It switches from AMBER to GROMACS parameters and another splitting, checks the initial piston and pressure, freezes five different cells in NVT and verifies that a failed cell change publishes no new data. The [extended test](solvers/npt.md#verification) covers all 72 combinations with either electrostatics backend.
 
 ## Classical execution foundations
 

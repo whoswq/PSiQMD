@@ -6,6 +6,8 @@
 #include <set>
 #include <vector>
 
+#include "core/math/Matrix3.h"
+
 namespace psiqmd::pimd::generalff {
 
 namespace {
@@ -154,10 +156,8 @@ bool validate_topology(const Topology& topo, std::string* err) {
     }
 
     if (topo.has_box) {
-        for (int i = 0; i < 9; ++i) {
-            const Real h = topo.box_tensor[i];
-            if (!std::isfinite(h) || (i % 4 == 0 ? h <= 0 : h != 0)) { return fail(err, "invalid orthorhombic cell"); }
-        }
+        const Real volume = determinant(matrix3(topo.box_tensor));
+        if (!(volume > 0 && std::isfinite(volume))) { return fail(err, "cell requires positive finite volume"); }
     }
     for (Real x : topo.coords) {
         if (!std::isfinite(x)) { return fail(err, "nonfinite coordinates"); }

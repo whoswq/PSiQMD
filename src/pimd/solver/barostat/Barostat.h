@@ -1,0 +1,69 @@
+#pragma once
+
+/**
+ * @file Barostat.h
+ * @brief Classical NPT pressure control for a Cartesian trajectory.
+ *
+ * The input supplies the external pressure. Each piston kick records the
+ * internal pressure for sampling. All matrices are row-major.
+ */
+
+#include "core/math/Matrix3.h"
+#include "core/state/PhaseSpace.h"
+#include "solver/thermostat/Langevin.h"
+
+namespace psiqmd::pimd {
+
+/// Allowed cell deformations and corresponding piston components.
+enum class CellMode { Isotropic, Diag, Upper };
+
+/// Equilibrium measure for an upper triangular cell.
+enum class CellMeasure { MTK, QR };
+
+/// Momentum flux used in the internal pressure tensor.
+enum class PressureDrive { Ek, kT };
+
+/// Fixed barostat inputs. All active piston components share one mass W.
+struct BarostatParameters {
+    CellMode      mode;          ///< Uniform scaling, diagonal or upper triangular deformation
+    CellMeasure   measure;       ///< QR adds thermal drift only in Upper mode
+    PressureDrive pin_type;      ///< Kinetic (Ek) or thermal (kT) momentum flux
+    Real          ext_pressure;  ///< Applied external pressure, hartree/bohr^3
+    Real          mass;          ///< Piston mass W, m_e * bohr^2
+    LangevinInput thermostat;    ///< Piston bath at the particle bath temperature, atomic units
+};
+
+/// One trajectory's piston, force and pressure records can belong to different substeps.
+struct NptState {
+    explicit NptState(CellMode mode);
+
+    Array piston_momentum;     ///< Strain momentum, [1] isotropic or [3,3] flexible, atomic units
+    Array propagation_piston;  ///< Same shape and units, snapshot for the next exponential
+    Real  volume = 0;          ///< Current cell determinant, bohr^3
+
+    // Last force evaluation.
+    Matrix3 virial{};         ///< [3,3] positive affine energy derivative D, hartree
+    Matrix3 force_cell{};     ///< [3,3] cell at that evaluation, bohr
+    Step    force_stage = 0;  ///< Evaluation number within the step, 0 at initialization
+
+    // Last piston kick. The cell and virial can change again before the step ends.
+    Real    int_pressure = 0;          ///< Internal pressure tr(P)/3, hartree/bohr^3
+    Matrix3 pressure_tensor{};         ///< [3,3] unprojected internal pressure P, hartree/bohr^3
+    Real    pressure_volume = 0;       ///< Volume V in P = (flux - D)/V at the last piston kick, bohr^3
+    Matrix3 pressure_virial{};         ///< [3,3] affine derivative D used in P, hartree
+    Step    pressure_force_stage = 0;  ///< Force evaluation that supplied D for this kick
+    Step    pressure_stage       = 0;  ///< Piston kick number within the step, 0 at initialization
+};
+
+/// Check geometry and return the volume in bohr^3. Model limits apply separately.
+Real validated_volume(CellMode mode, ConstView cell);
+void validate_barostat(const BarostatParameters& params, ConstView masses, LangevinInput particles);
+void validate_piston(CellMode mode, ConstView piston);
+
+/// Center every atom in the current primitive parallelepiped at a designated position stage.
+void wrap_positions(ConstView cell, View position);
+
+/// Use one or nine independent OU draws in row-major order and project after the update.
+void thermostat_piston(CellMode mode, const Langevin& bath, NptState& state, RandomEngine& rng);
+
+}  // namespace psiqmd::pimd

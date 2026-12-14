@@ -29,6 +29,7 @@ void sample_momenta(ConstView mass, Real temperature, View momentum, RandomEngin
 }
 
 Langevin::Langevin(ConstView mass, Real dt, LangevinInput bath) : noise_(mass.size()) {
+    if (!bath.interval) { throw std::invalid_argument("Langevin interval must be positive"); }
     if (!(dt > 0 && std::isfinite(dt) && bath.gamma > 0 && std::isfinite(bath.gamma))) {
         throw std::invalid_argument("Langevin requires positive finite dt and gamma");
     }

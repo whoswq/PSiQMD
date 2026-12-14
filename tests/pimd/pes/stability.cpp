@@ -3,7 +3,7 @@
 
 #include "core/math/constants.h"
 #include "reference.h"
-#include "solver/md/MdIntegrator.h"
+#include "solver/md/NvtIntegrator.h"
 
 
 extern "C" {
@@ -169,8 +169,7 @@ NveStatistics run_nve(SmallMoleculeModel& forcefield, const Geometry& initial_po
     const auto         momentum = initial_momentum(mass, seed);
     const int          steps    = static_cast<int>(std::llround(duration_fs / timestep_fs));
     const MdParameters params(mass, timestep_fs * units::fs, "velocity_verlet");
-    MdTrajectory       trajectory{RunState(seed, 0), MdState(kDof)};
-    auto&              state = trajectory.state;
+    MdState            state(kDof);
     state.particles.position.assign(initial_position.begin(), initial_position.end());
     state.particles.momentum.assign(momentum.begin(), momentum.end());
     const std::function<void()> refresh = [&] {
@@ -198,7 +197,7 @@ NveStatistics run_nve(SmallMoleculeModel& forcefield, const Geometry& initial_po
     double regression_xy_sum = 0.0;
 
     for (int step = 1; step <= steps; ++step) {
-        integrate_md_step(params, trajectory, refresh);
+        integrate_nve_step(params, state, refresh);
         const double error = state.force.energy[0] + kinetic_energy(params, state) - result.initial_energy;
         if (!std::isfinite(error)) {
             throw std::runtime_error("non-finite NVE energy at step " + std::to_string(step));

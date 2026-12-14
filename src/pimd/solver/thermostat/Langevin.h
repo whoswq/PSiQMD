@@ -7,14 +7,15 @@
 
 namespace psiqmd::pimd {
 
-// Bath settings shared by thermal preparation and the BAOAB thermostat.
+// Bath settings shared by thermal preparation, fixed-cell NVT and pressure control.
 struct LangevinInput {
-    Real temperature;  // thermal energy k_B T in hartree
-    Real gamma;        // friction in inverse atomic time
+    Real temperature;   // thermal energy k_B T in hartree
+    Real gamma;         // friction in inverse atomic time
+    Step interval = 1;  // spacing in complete steps, starting with execution step zero
 };
 
 inline bool operator==(LangevinInput a, LangevinInput b) {
-    return a.temperature == b.temperature && a.gamma == b.gamma;
+    return a.temperature == b.temperature && a.gamma == b.gamma && a.interval == b.interval;
 }
 
 // Overwrite each component with sqrt(m/beta) times an independent scalar normal.

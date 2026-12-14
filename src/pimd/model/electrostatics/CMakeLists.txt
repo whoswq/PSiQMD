@@ -1,6 +1,6 @@
 option(PSIPIMD_ENABLE_HELPME "Build the compressed PME backend with double precision FFTW" OFF)
 add_library(pimd_electrostatics STATIC ewald.cpp pme.cpp)
-target_link_libraries(pimd_electrostatics PUBLIC pimd_core)
+target_link_libraries(pimd_electrostatics PUBLIC pimd_core PRIVATE pimd_periodic)
 target_compile_definitions(pimd_electrostatics PUBLIC PSIPIMD_ENABLE_HELPME=$<BOOL:${PSIPIMD_ENABLE_HELPME}>)
 if(PSIPIMD_ENABLE_HELPME)
     find_package(FFTWMod REQUIRED)

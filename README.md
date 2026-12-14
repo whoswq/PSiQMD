@@ -1,12 +1,12 @@
 # PSiQMD
 
-PSiQMD is a molecular dynamics project developed from PSiNaD. Its [nonadiabatic dynamics module (NAD)](docs/modules/nad/README.md) follows coupled electronic and nuclear motion. In the [path integral molecular dynamics module (PIMD)](docs/modules/pimd/README.md), `psipimd` runs [classical MD](docs/modules/pimd/doc_guide/md.md) for six isolated molecules or [periodic GeneralFF systems](docs/modules/pimd/doc_design/model/generalff.md) with velocity Verlet or Langevin BAOAB. It supports parallel trajectories, HDF5 output and restart. Ring-polymer propagation remains pending.
+PSiQMD is a molecular dynamics project developed from PSiNaD. Its [nonadiabatic dynamics module (NAD)](docs/modules/nad/README.md) follows coupled electronic and nuclear motion. In the [path integral molecular dynamics module (PIMD)](docs/modules/pimd/README.md), `psipimd` runs [classical MD](docs/modules/pimd/doc_guide/md.md) for six isolated molecules or [periodic GeneralFF systems](docs/modules/pimd/doc_design/model/generalff.md) with velocity Verlet, BAOAB or OBABO. The two NVT methods use Langevin thermostats. Periodic systems also support [constant-pressure dynamics](docs/modules/pimd/doc_guide/md.md#run-at-constant-pressure) with an isotropic or flexible cell. The executable supports parallel trajectories, HDF5 output and restart. Ring-polymer propagation remains pending.
 
 ## Executables and input
 
 The six [NAD executables](docs/modules/nad/doc_guide/manual.md#basic-usage) share the [NAD source tree](src/nad/). Read the [MPI and random stream limits](docs/modules/nad/doc_design/overview.md#mpi-and-trajectory-state) before comparing runs with different process counts.
 
-`psipimd` accepts [layout counts](docs/modules/pimd/doc_guide/startup.md#choose-a-layout) in the opendf `solver_parm` object or in the `control`, `solver` and `parallel` sections. A layout probe writes a snapshot and log. For dynamics, start with the [water example](docs/modules/pimd/doc_guide/examples/water-md.json). [MD output](docs/modules/pimd/doc_guide/md.md#choose-output-intervals) defaults to energy samples. Select trajectory fields explicitly with `output.frame_fields`.
+`psipimd` accepts [layout counts](docs/modules/pimd/doc_guide/startup.md#choose-a-layout) in the opendf `solver_parm` object or in the `control`, `solver` and `parallel` sections. A layout probe writes a snapshot and log. For dynamics, start with the [water example](docs/modules/pimd/doc_guide/examples/water-md.json) or the [GeneralFF NPT example](docs/modules/pimd/doc_guide/examples/generalff-npt.json). [MD output](docs/modules/pimd/doc_guide/md.md#choose-output-intervals) includes the selected energies and, for NPT, the cell and pressure records. Select trajectory fields explicitly with `output.frame_fields`.
 
 ## Getting started
 

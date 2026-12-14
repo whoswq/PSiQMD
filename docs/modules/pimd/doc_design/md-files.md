@@ -1,8 +1,8 @@
 # Classical trajectory files
 
-Each group leader writes one trajectory and one independent checkpoint per global ID. Both use the [version 3 header](../../../../src/pimd/solver/md/io/MdIO.cpp) with attributes `format_version`, `kind`, `trajectory_id`, `units`, `physical_constants` and `definition`. The JSON definition records effective masses and atom order, model parameters, integrator, optional thermostat, schedule, estimators, frame selection and random stream provenance. Scientific values use atomic units. The original spelling of units and [isotope labels](units.md#mass-selection) stays in the input snapshot.
+Each group leader writes one trajectory and one independent checkpoint per global ID. Both use the [MD header](../../../../src/pimd/solver/md/io/MdIO.cpp) with attributes `format_version`, `kind`, `trajectory_id`, `units`, `physical_constants` and `definition`. The JSON definition records effective masses and atom order, model parameters, integrator, optional thermostat, schedule, estimators, frame selection and random stream provenance. Scientific values use atomic units. The original spelling of units and [isotope labels](units.md#mass-selection) stays in the input snapshot.
 
-For [periodic GeneralFF](model/generalff.md), `definition.cell` stores the fixed 3 × 3 matrix once per file in row-major order and bohr. Positions remain unwrapped. Isolated files omit this field. Model parameters record the input paths and effective numerical settings. The topology and coordinates themselves remain external inputs.
+Ordinary NVE and NVT files retain version 3. For [periodic GeneralFF](model/generalff.md), `definition.cell` holds the fixed cell. Fixed-cell propagation leaves positions unwrapped. Isolated files omit the cell. NPT and the fixed-cell runs derived from its cells use version 4 with `definition.cell_mode` equal to `npt` or `frozen`. Their `definition.cell` gives the actual starting cell of this trajectory. All cells are row-major in bohr with lattice vectors in columns. Restart uses the model files specified by the target run.
 
 ## Record layout
 
@@ -17,18 +17,35 @@ The [writer](../../../../src/pimd/solver/md/io/MdIO.cpp) preallocates the schedu
 
 The [input selection](../doc_guide/md.md#choose-output-intervals) appears in `definition.output.frame_fields` in table order. With no fields the frame interval is zero and the writer omits all frame datasets. It flushes the sample and any frame before updating the progress attributes. If publication fails, discard the failed destination.
 
-A checkpoint holds a committed `step` attribute, two vectors of length D named `position` and `momentum`, and `rng_state` with 624 unsigned 32-bit engine words and one cursor. Each run writes its final step once. A positive checkpoint interval adds periodic saves. The leader exclusively creates a temporary file in the destination directory, closes it, reopens it with the [read-only interface](../../../../src/pimd/core/io/hdf5_io.h), checks the step, state, seed and engine, then replaces the checkpoint by atomic rename. This requires filesystem support for atomic rename. It cannot guarantee recovery after power loss or detect arbitrary finite corruption.
+A checkpoint holds a committed `step` attribute, two vectors of length D named `position` and `momentum`, and `rng_state` with 624 unsigned 32-bit engine words and one cursor. Each run writes its final step once. A positive checkpoint interval adds periodic saves. The leader exclusively creates a temporary file in the destination directory, closes it, reopens it with the [read-only interface](../../../../src/pimd/core/io/hdf5_io.h), compares the physical arrays and engine, then replaces the checkpoint by atomic rename. This requires filesystem support for atomic rename. It cannot guarantee recovery after power loss or detect arbitrary finite corruption.
+
+## Variable cell records
+
+All version 4 trajectory files include `cell` and `volume`. The remaining fields in the table apply to NPT. They use the sample grid even if no frames are requested. The [version 4 writer](../../../../src/pimd/solver/md/io/NptIO.cpp) stores each matrix as nine row-major entries. Pressure means the internal pressure at the most recent piston kick. No additional force or momentum update occurs during output.
+
+| Trajectory dataset | Dimensions | Interpretation |
+| --- | --- | --- |
+| `cell`, `volume` | samples × 9, samples | End-of-step cell and its determinant in bohr³ |
+| `piston_momentum` | samples × 1 or samples × 9 | Live strain momentum, with zeros in constrained entries |
+| `pressure`, `pressure_tensor` | samples, samples × 9 | Scalar pressure and, for a flexible cell, its full unprojected tensor in hartree/bohr³ |
+| `virial`, `force_cell` | samples × 9 each | Positive affine energy derivative in hartree and cell at the latest force evaluation |
+| `pressure_virial`, `pressure_volume` | samples × 9, samples | Derivative and volume used in the recorded pressure |
+| `force_stage`, `pressure_stage`, `pressure_force_stage` | samples each | Unsigned ordinals within the step of the latest force, latest piston kick and force used in that kick |
+
+Stage numbers start at zero on every run. Each completed NPT step has one or two force evaluations and two piston kicks. The last kick uses the first force. The [operation table](solvers/npt.md#complete-steps) specifies which records can refer to a different cell. For example, `OCDAB` uses the earlier derivative with the final volume, then updates the force record. `GROMACS_vv` changes the cell between its force evaluation and its last piston kick.
+
+`definition.stages` records the estimator conventions, force count and cell timing. The selected `potential_energy` and any frame `gradient` use the latest force record. `kinetic_energy` uses final particle momenta. `total_energy` adds these terms and excludes piston and external work terms.
+
+Version 4 checkpoints add `cell` (nine entries) to the particle and engine datasets. An NPT checkpoint also stores `piston_momentum` (one or nine entries). Volume follows from the determinant of the cell. Force and pressure records belong to trajectory samples.
 
 ## Recovery
 
-[Starting from saved data](../doc_guide/md.md#start-from-saved-data) creates a new segment at step zero. The source remains read-only. The solver evaluates the current model again and starts fresh sample and frame counts. No history is copied. Version 2 and earlier files, legacy opendf files and the old `restart.mode` syntax are unsupported.
+[Starting from saved data](../doc_guide/md.md#start-from-saved-data) starts a new run at step zero. Use the new input for the model, masses, integrator, baths, time step, layout and schedule. The source remains read-only.
 
-New version 3 files record `physical_constants = "CODATA 2022"` for [conversion provenance](units.md#codata-2022). The reader accepts earlier version 3 files without this attribute under the same compatibility checks. It imports atomic coordinates and momenta as stored. It neither rescales them nor selects old conversion factors. Repeating an input with external units can therefore give different atomic masses, time steps or cell lengths. For example, a 20 Å edge converted with the former bohr differs from the current result by about 2.23e−10 in relative terms. The fixed-cell check rejects this import.
+- A directory selects `checkpoint_NNNNNN.h5` by global trajectory ID. A direct path selects one checkpoint or the last valid trajectory frame. Both require `position` and `momentum`.
+- For periodic systems, version 3 supplies `definition.cell`. Version 4 supplies `cell` from the checkpoint or the sample whose `sample_step` matches the selected `frame_step`. Fixed-cell runs keep that cell. NPT reads the corresponding piston momentum when present. A fixed-cell source has no piston, so a new one starts at rest.
+- `restore_rng` defaults to false. The new stream uses the run seed and global ID. With `true` the reader loads only the checkpoint engine from `rng_state`. The new `definition.random` records `restore_rng` and omits the unused seed. Trajectory frames have no engine.
 
-The reader checks version, units, file kind, Cartesian layout, dimension, atom order, source step bounds and the requested datasets' types, sizes and finite values. The source and destination must agree on periodicity. Periodic imports also require matching ordered bond pairs and a matching fixed cell within eight machine epsilons relative to each reference component. Zero entries must match exactly. A mismatch stops import before propagation. The masses, model parameters, integrator, time step, output selection and MPI layout can change. Keeping canonical momentum while changing masses generally changes kinetic energy.
+The reader checks the file format, units, required array types and dimensions. The solver checks finite values and the geometry required by the target model and piston. The user supplies a consistent particle order. Atomic values are read as stored, including from version 3 files without a [conversion label](units.md#codata-2022). Changing masses at fixed momentum changes kinetic energy.
 
-- A directory selects `checkpoint_NNNNNN.h5` by global ID. A checkpoint needs no trajectory file. A direct checkpoint path can supply another trajectory's initial data when the random stream is discarded.
-- A direct trajectory path selects its last published frame. The frame count must equal the number of frames due through the last published sample. The reader checks the final frame step and time against the original grid and its corresponding sample. It reads only the selected boundary. Missing positions, missing requested momenta and empty frame histories fail.
-- Restoring the engine requires a checkpoint with the same global ID and a valid serialized state. This takes precedence over an input seed. New thermal draws consume the restored stream.
-
-The [file tests](../../../../tests/pimd/md/hdf5.cpp) check publication and incomplete files. The [program tests](../../../../tests/pimd/md/md.py) exercise parameter changes, corrupt boundaries and replay across MPI layouts.
+Every run starts with a force evaluation. [NPT initialization](solvers/npt.md#state-and-forces) computes volume and pressure and sets the propagation snapshot from the live piston. Prior stage records and bath counts are ignored. Restoring the engine alone need not reproduce an uninterrupted NPT trajectory.

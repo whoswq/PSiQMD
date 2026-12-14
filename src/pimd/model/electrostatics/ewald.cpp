@@ -6,16 +6,10 @@
 #include <stdexcept>
 
 #include "core/math/constants.h"
+#include "model/support/PeriodicCell.h"
 #include "self_correction.h"
 
 namespace psiqmd::pimd::electrostatics {
-namespace {
-
-inline Real phase_at_site(const std::array<Real, 3>& k, const Real* position) {
-    return k[0] * position[0] + k[1] * position[1] + k[2] * position[2];
-}
-
-}  // namespace
 
 std::size_t DirectEwald::mode_count(int kmax) {
     if (kmax < 0) { throw std::invalid_argument("ewald_kmax must be nonnegative"); }
@@ -37,26 +31,38 @@ void DirectEwald::configure(const Cell& cell, const EwaldConfig& config) {
         return;
     }
 
-    const Real volume = cell[0] * cell[4] * cell[8];
-    if (!orthorhombic(cell)) { throw std::invalid_argument("Ewald requires a positive orthorhombic cell"); }
+    // Keep the reciprocal index cube fixed in the input lattice basis.
+    // The reduced basis used for minimum images would change its truncation.
+    const Real volume = cell_volume(cell);
+    Matrix3    reciprocal{};
+    if (diagonal_cell(cell)) {
+        // Preserve the original division order in fixed, axis-aligned boxes.
+        for (int i : {0, 4, 8}) { reciprocal[i] = units::two_pi / cell[i]; }
+    } else {
+        reciprocal = transpose(inverse(cell));
+        for (auto& entry : reciprocal) { entry *= units::two_pi; }
+    }
 
     // Real charges give rho(-k) = conj(rho(k)). Keep one vector per pair and
     // double its energy weight for all observables. Omit the zero mode.
-    std::vector<Mode> modes;
-    const Real        alpha2 = config.alpha * config.alpha;
-    const long long   kmax   = config.kmax;
+    // A changed cell requires new wave vectors on every NPT step. Keep the
+    // allocation but invalidate partial results until the last mode succeeds.
+    initialized_ = false;
+    modes_.clear();
+    const Real      alpha2 = config.alpha * config.alpha;
+    const long long kmax   = config.kmax;
     if (config.alpha > 0) {
-        modes.reserve(mode_count(config.kmax));
+        modes_.reserve(mode_count(config.kmax));
         for (long long n1 = 0; n1 <= kmax; ++n1) {
             for (long long n2 = -kmax; n2 <= kmax; ++n2) {
                 for (long long n3 = -kmax; n3 <= kmax; ++n3) {
                     if (n1 == 0 && (n2 < 0 || (n2 == 0 && n3 <= 0))) { continue; }
 
-                    const long long     indices[3] = {n1, n2, n3};
-                    std::array<Real, 3> k;
-                    for (int a = 0; a < 3; ++a) { k[a] = indices[a] * (units::two_pi / cell[4 * a]); }
-                    const Real k2 = k[0] * k[0] + k[1] * k[1] + k[2] * k[2];
-                    modes.push_back(
+                    const Vector3 indices{static_cast<Real>(n1), static_cast<Real>(n2), static_cast<Real>(n3)};
+                    const auto    k  = transform(reciprocal, indices);
+                    const Real    k2 = squared_norm(k);
+                    if (!(k2 > 0 && std::isfinite(k2))) { throw std::invalid_argument("invalid Ewald wave vector"); }
+                    modes_.push_back(
                         {k, (4 * psiqmd::pimd::units::pi / volume) * std::exp(-k2 / (4 * alpha2)) / k2 * config.coulomb,
                          2 / k2 + 1 / (2 * alpha2)});
                 }
@@ -65,7 +71,6 @@ void DirectEwald::configure(const Cell& cell, const EwaldConfig& config) {
     }
 
     // An empty mode list also replaces the previous cache when alpha or kmax is zero.
-    modes_.swap(modes);
     cell_        = cell;
     config_      = config;
     initialized_ = true;
@@ -98,7 +103,7 @@ const ReciprocalResult& DirectEwald::evaluate(SitesView sites, const Cell& cell,
         Real        re = 0;
         Real        im = 0;
         for (std::size_t i = 0; i < sites.size; ++i) {
-            const Real phase = phase_at_site(k, sites.coordinates + 3 * i);
+            const Real phase = dot(k, load_vector3(sites.coordinates + 3 * i));
             re += sites.charges[i] * std::cos(phase);
             im += sites.charges[i] * std::sin(phase);
         }
@@ -109,14 +114,15 @@ const ReciprocalResult& DirectEwald::evaluate(SitesView sites, const Cell& cell,
     // gradient has the opposite sign to the accumulated force.
 #pragma omp parallel for if (execution.parallel_sites)
     for (std::size_t i = 0; i < sites.size; ++i) {
-        Real fx = 0;
-        Real fy = 0;
-        Real fz = 0;
-        Real dq = 0;
+        const auto position = load_vector3(sites.coordinates + 3 * i);
+        Real       fx       = 0;
+        Real       fy       = 0;
+        Real       fz       = 0;
+        Real       dq       = 0;
         for (std::size_t m = 0; m < modes_.size(); ++m) {
             const auto& mode   = modes_[m];
             const auto& k      = mode.k;
-            const Real  phase  = phase_at_site(k, sites.coordinates + 3 * i);
+            const Real  phase  = dot(k, position);
             const Real  c      = std::cos(phase);
             const Real  s      = std::sin(phase);
             const Real  factor = 2 * mode.factor * sites.charges[i] * (s * density_[m].real() - c * density_[m].imag());

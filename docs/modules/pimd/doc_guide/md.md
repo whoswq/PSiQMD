@@ -17,7 +17,7 @@ Check the exit status and look for `Classical MD completed.` in `psipimd.INFO`. 
 Set `model.species` to a key from the [atom order table](../doc_design/model/smallmol.md). Keep `system.reader` set to `smallmol` for built-in masses. You can also supply an explicit system with `dimension` set to 3 and either `physical_mass` or `isotopes`. Use an isolated molecule without a cell. The solver requires `md`, one Cartesian bead, the classical action and time evolution.
 
 - Use `"position": "reference"` or a flat array in atom order, xyz per atom. Bare coordinates are in bohr. Momentum defaults to zero. Supply `"zero"`, an array of canonical momenta in atomic units or `"thermal"` for Maxwell draws.
-- For NVT keep `BAOAB` and the Langevin thermostat. Thermal initialization uses the bath temperature unless `initialization.temperature` is supplied.
+- For NVT use `"integrator": "BAOAB"` or `"integrator": "OBABO"` in `solver`. Both require a Langevin thermostat every step. BAOAB applies one full bath at the midpoint. OBABO applies two independent half baths at the ends. Supply the full `dt` and the physical `gamma` for either choice. Thermal initialization uses the bath temperature unless `initialization.temperature` is supplied.
 - For NVE set `solver.integrator` to `velocity_verlet` and remove `thermostat`. To retain thermal initialization, put `"temperature": "300 K"` in `initialization`. The [MD contract](../doc_design/solvers/md.md) specifies the momentum convention and kinetic energy.
 
 Use positive values for step size, temperature and friction. Bare numbers mean atomic time, thermal energy in hartree and inverse atomic time respectively. Strings such as `"0.1 fs"`, `"300 K"` and `"0.01 fs^-1"` select the indicated units. For reproducible fresh streams supply an unsigned 64-bit `random.seed`. Otherwise WORLD rank zero generates one seed, broadcasts it and records it in `psipimd.INFO`. Streams follow global trajectory IDs across group layouts.
@@ -32,6 +32,48 @@ From the repository root, run the [NVE input](examples/generalff-nve.json) or [N
 ```
 
 Both inputs run 100 steps of 0.25 fs in a 20 Å cubic box with an 8 Å cutoff. Both use direct Ewald with `ewald_kmax=14` and `ewald_alpha=0.5263009708598366` in inverse Å to [match the OpenMM reference](../doc_design/model/generalff-openmm.md). Each trajectory has 101 frames including step zero. NVE starts at rest. NVT draws thermal momenta at 300 K. Use `model.type` and `system.reader` set to `generalff` to read the topology, atom order and masses. The coordinates and fixed cell come from the coordinate file. Keep the topology and coordinate files accessible to every rank, including on restart. See [GeneralFF inputs](../doc_design/model/generalff.md#input-files) for file formats, units and electrostatics.
+
+## Run at constant pressure
+
+Use the [GeneralFF NPT input](examples/generalff-npt.json) with either build. The example uses the same 40-atom periodic system, direct Ewald and the dispersion correction. Its 100 steps of 0.25 fs illustrate how the cell evolves. These 25 fs are too short to estimate an equilibrium density.
+
+```sh
+./build/psipimd -p docs/modules/pimd/doc_guide/examples/generalff-npt.json -d chain-npt
+```
+
+The example starts at 300 K with a 1 bar external load. It selects `U_Middle`, `Upper`, `MTK` and `Ek`. The mass and frictions illustrate the syntax. Assess relaxation, time-step error and cutoff safety for your own system before a production run.
+
+| Setting | Meaning |
+| --- | --- |
+| `barostat.type` | Use `isotropic` to preserve the starting shape, including a tilted cell. Use `flexible` to change the shape. |
+| `barostat.constraint` | For `flexible` only. Choose `Diag` for three independent lengths or `Upper` (default) for lengths and tilts. Supply a diagonal or upper triangular starting cell with positive diagonal as appropriate. |
+| `barostat.measure` | For `Upper` only. `MTK` (default) and `QR` select [different shape distributions](../doc_develop/theory/classical-npt.md#rotation-and-the-qr-weight). `QR` changes the piston drive only. |
+| `barostat.pin_type` | `Ek` (default) uses the instantaneous kinetic flux. `kT` uses the thermal flux and omits direct particle momentum rescaling. |
+| `barostat.pressure`, `barostat.mass` | Supply a finite pressure and a positive scalar piston mass in atomic units of $m_e a_0^2$. A negative or zero load requires a system with a well-defined equilibrium under that load. |
+| `thermostat` | Set `type` to `langevin` and provide `temperature` and `gamma`. |
+| `barostat.thermostat` | Set `type` to `langevin` and provide its own `gamma`. Both baths use the particle temperature. Each bath accepts a positive integer `interval`, default 1, in NPT. |
+
+Omitting `solver.integrator` in NPT selects `OACDB`. The other choices are `OABCD`, `OCDAB`, `ODABC`, `OADBC`, `OABDC`, `U_Middle`, `GROMACS_vv` and `GROMACS_vv_avek`. `U_BCOCB` is an alias for `U_Middle`. See the [operation table](../doc_design/solvers/npt.md#complete-steps) for the force counts and the [finite-step checks](../doc_proposals/solvers/flexible-sampling.md) before comparing pressure or cell-shape fluctuations. Repeat a run with smaller time steps at the same physical duration to check for sampling bias.
+
+The model supplies the initial cell by default. To change it for NPT, give `initialization.cell` as nine row-major entries in bohr, with the lattice vectors in columns. Positions remain Cartesian and must already correspond to this cell. A fresh fixed-cell run requires the reference cell. Keep the shortest nonzero lattice vector strictly longer than twice `model.r_cutoff` throughout the run. The solver stops on a violation, including a final cell update after the last force evaluation.
+
+Check the published rows with h5py and NumPy.
+
+```python
+import h5py
+import numpy as np
+
+with h5py.File("chain-npt/trajectory_000000.h5", "r") as data:
+    n = int(data.attrs["valid_sample_count"])
+    assert data.attrs["format_version"] == 4 and n == 101
+    h = data["cell"][:n].reshape(n, 3, 3)
+    volume = data["volume"][:n]
+    np.testing.assert_allclose(np.linalg.det(h), volume, rtol=1e-12)
+    assert np.all(np.tril(h, -1) == 0)
+    print(volume[0], volume[-1], data["pressure"][n - 1])
+```
+
+With the supplied seed the volume changes from about 53986.68 to 53991.43 bohr³. The instantaneous pressure is in hartree/bohr³ and can differ substantially from 1 bar. A new piston starts at rest. The first pressure uses the initial force and momenta. Later samples use the last piston kick. Depending on the integrator, the kinetic energy, potential and pressure can refer to different stages. Use the [stage fields](../doc_design/md-files.md#variable-cell-records) to interpret them.
 
 ## Units and isotopes
 
@@ -51,8 +93,9 @@ For an explicit system, use `{"dimension": 3, "isotopes": ["2H", "O", "H"]}` to 
 | JSON field | Accepted unit symbols |
 | --- | --- |
 | `solver.dt` | `au`, `fs`, `ps`, `ns` |
-| `thermostat.gamma` | `au^-1`, `fs^-1`, `ps^-1` |
+| `thermostat.gamma`, `barostat.thermostat.gamma` | `au^-1`, `fs^-1`, `ps^-1` |
 | `initialization.temperature`, `thermostat.temperature` | `K` for temperature, or `au`, `eV`, `kJ/mol`, `kcal/mol`, `cm^-1` for thermal energy |
+| `barostat.pressure` | `au`, `Pa`, `bar`, `atm`, `GPa` |
 | `system.physical_mass` | `au` (electron masses), `amu` |
 | `initialization.position` | `au`, `bohr`, `angstrom`, `Å`, `nm` |
 
@@ -81,9 +124,9 @@ Unit symbols are case sensitive. Use one unit for the whole array. For example, 
 
 ## Choose output intervals
 
-Set `control.ntraj` and `control.nstep` explicitly. Set `control.initial_sample` to true to sample at step zero. Choose a positive `control.sample_interval` for periodic energy measurements and list each requested estimator once. Available names are `potential_energy`, `kinetic_energy` and `total_energy`.
+Set `control.ntraj` and `control.nstep` explicitly. Set `control.initial_sample` to true to sample at step zero. Choose a positive `control.sample_interval` for periodic energy measurements and list each requested estimator once. For energy samples choose among `potential_energy`, `kinetic_energy` and `total_energy`. In NPT, omitting `estimators` selects all three energies. NPT always adds the cell, volume, pressure, piston, virial and stage records on the same grid.
 
-By default the trajectory file contains the energy samples and their step and time columns. Omit `output.frame_fields` or use `[]` to disable all frames, even if `frame_interval` is present.
+Each sample has a step and a time. Omit `output.frame_fields` or use `[]` to disable all frames, even if `frame_interval` is present.
 
 Choose any subset of `position`, `momentum` and `gradient`. For example, to save positions and positive gradients every 100 steps while writing a full checkpoint every 1000 steps, use this entry.
 
@@ -101,19 +144,16 @@ Every successful trajectory writes a final checkpoint, even when frames are disa
 
 ## Start from saved data
 
-To run another 1 ps, copy the [water input](examples/water-md.json) to `restart.json` and replace the entire `initialization` entry with the following entry.
+To run another 1 ps from the [water example](examples/water-md.json), copy the input to `restart.json` and replace `initialization` with
 
 ```json
-"restart": {"file": "water", "momentum": true, "restore_rng": true}
+"restart": {"file": "water", "restore_rng": true}
 ```
 
-Run `./build/psipimd -p restart.json -d water-next`. The new run starts at step zero, recomputes energy and gradient and takes `control.nstep` new steps. Keep the source directory separate. The new files contain only the new segment. For an uninterrupted stochastic sequence keep the same dynamical parameters and a compatible numerical environment.
+Run `./build/psipimd -p restart.json -d water-next`. Each trajectory starts at step zero with the saved positions and momenta. The new input sets the force field, masses, integrator and number of steps.
 
-- A directory reads each global ID's checkpoint. To use a particular file, set `restart.file` to its path. A trajectory file supplies its last valid frame, which can precede the final step. It must contain position and any requested momentum.
-- `restart.momentum` defaults to true. To keep only coordinates, set it to false. Momentum then defaults to zero. To draw new momenta, also supply `"initialization": {"momentum": "thermal"}` with a temperature if there is no bath.
-- `restart.restore_rng` defaults to false. With this default, a supplied seed restarts its stream from the beginning. Omit the seed for a newly generated one. Setting the flag to true restores the checkpoint engine for the same global ID and overrides `random.seed`. A trajectory file has no engine state.
-- Keep the same Cartesian layout and atom order. You may change masses, integrator, thermostat, recording intervals and MPI layout. Changing masses while retaining momentum changes the kinetic energy.
+- A directory selects one checkpoint per trajectory ID. A single checkpoint supplies the same state to every trajectory, including the same stream if restored. A trajectory file supplies the last valid frame with both positions and momenta. This frame can precede the final step.
+- `restore_rng` defaults to false. Set `random.seed` for a reproducible new stream or omit it for a generated seed. Use `true` to read the checkpoint stream. Trajectory frames have no random stream.
+- Periodic runs use the imported cell. NPT uses its determinant as the volume and reads the piston momentum if present. A new piston starts at rest. NVE and NVT keep the cell fixed.
 
-An older file without `physical_constants` supplies its stored atomic coordinates and momenta unchanged. A periodic cell converted with an older bohr radius can fail the fixed-cell check. For those runs, start from the original topology and coordinate files with the new conversions.
-
-Use [version 3 files](../doc_design/md-files.md#recovery). Remove the old `restart.mode` field. Earlier formats and appending a previous history are unsupported.
+Each run recomputes the force and, in NPT, the initial pressure. Both baths start their intervals at zero. Restoring the stream alone need not reproduce uninterrupted NPT dynamics. See the [file contract](../doc_design/md-files.md#recovery).

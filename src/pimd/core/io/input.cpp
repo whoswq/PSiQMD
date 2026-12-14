@@ -99,8 +99,8 @@ LayoutCounts read_layout(const Json& root, InputMode mode) {
         (root.contains("solver") && root.at("solver").contains("method")) ||
         (!root.contains("solver_parm") &&
          (scientific_solver || root.contains("model") || root.contains("initialization") || root.contains("restart") ||
-          root.contains("thermostat") || root.contains("system") || root.contains("estimators") ||
-          (root.contains("control") && root.at("control").contains("nstep"))));
+          root.contains("thermostat") || root.contains("barostat") || root.contains("system") ||
+          root.contains("estimators") || (root.contains("control") && root.at("control").contains("nstep"))));
     return {trajectories.value_or(1), beads.value_or(1), ranks, calculation};
 }
 
@@ -193,6 +193,7 @@ static units::Unit input_unit(units::Quantity kind, std::string_view symbol) {
         (kind == Quantity::friction && accepts({"au^-1", "fs^-1", "ps^-1"})) ||
         (kind == Quantity::temperature && accepts({"au", "K", "eV", "kJ/mol", "kcal/mol", "cm^-1"})) ||
         (kind == Quantity::length && accepts({"au", "bohr", "angstrom", "Å", "nm"})) ||
+        (kind == Quantity::pressure && accepts({"au", "Pa", "bar", "atm", "GPa"})) ||
         (kind == Quantity::mass && accepts({"au", "amu"}));
     if (!supported) { throw std::invalid_argument("unsupported input unit '" + std::string(symbol) + "'"); }
     return {kind, symbol};
@@ -233,6 +234,7 @@ Real quantity(const Json& value, const char* key, units::Quantity kind) {
     } else {
         x = number(value, key);
     }
+    if (kind == units::Quantity::pressure && std::isfinite(x)) { return x; }
     if (!(std::isfinite(x) && x > 0)) {
         throw std::invalid_argument(std::string(key) + " must be finite and positive");
     }

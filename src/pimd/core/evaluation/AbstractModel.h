@@ -38,13 +38,18 @@ struct ModelResult {
     View  cell_derivative;  // [d,d] explicit dU/dh at fixed R, hartree/bohr
 };
 
+// Largest supported family of cell changes, in order of increasing freedom.
+// Isotropic scales a reference shape. Diagonal permits independent orthogonal edges.
+enum class CellVariation { Fixed, Isotropic, Diagonal, Triclinic };
+
 // Maximum Cartesian derivative order and independent optional outputs supported by this model.
 struct ModelCapabilities {
-    int  max_derivative_order = 0;
-    bool explicit_cell        = false;
-    bool virial               = false;
-    bool cell_derivative      = false;
-    bool independent_ranks    = true;
+    int           max_derivative_order = 0;
+    bool          explicit_cell        = false;
+    bool          virial               = false;
+    bool          cell_derivative      = false;
+    bool          independent_ranks    = true;
+    CellVariation cell_variation       = CellVariation::Fixed;
 };
 
 // One rank owns each model. A solver chooses when to evaluate it and how to combine
@@ -58,6 +63,15 @@ class AbstractModel {
     // Fixed-shape models reject unsuitable requests before any trajectory begins.
     virtual void validate_layout(const EvaluationLayout& layout) const { (void) layout; }
     virtual void validate_system(const System& system) const { system.validate(); }
+
+    // Check the proposed geometry without evaluating forces or modifying model caches.
+    // A model admitting cell changes must also implement this check.
+    virtual void validate_cell(ConstView cell) const {
+        if (!cell.empty()) { throw std::invalid_argument("model does not support variable cells"); }
+    }
+
+    // Discard ordering or other cached geometry inherited from an unrelated configuration.
+    virtual void reset_evaluation_cache() {}
 
     // Normalized metadata for output. Empty defaults indicate a model without
     // a built-in system or reference geometry.

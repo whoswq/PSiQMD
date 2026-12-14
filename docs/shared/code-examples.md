@@ -1,25 +1,86 @@
 # Code examples for review
 
-Use these snapshots to review one [coding convention](coding-style.md) at a time. Each example identifies the symbol and the point to check. Keep the relevant comments with each excerpt and label rewrites separately. A later source change need not replace a useful counterexample.
+These snapshots illustrate [style](coding-style.md). Check the target module and tests for current types, errors and supported methods. Rewrites are labeled.
 
-The PIMD excerpts illustrate style. Names such as `num_real`, `CHECK_GT` and the example solver classes belong to the snapshots. Use the target module's types and error mechanism in new code. Check the module documentation and tests for supported methods.
+## PIMD headers and records
+
+**File.** [`topology.h`](../../src/pimd/model/generalff/topology.h) states the units and atom order shared by readers and kernels.
+
+```text
+#pragma once
+
+/**
+ * @file topology.h
+ * @brief Format-agnostic internal topology/parameter container for the general
+ *        (AMBER/OPLS/GROMACS-class) classical force field.
+ *
+ * Both readers convert coordinates, parameters and masses to atomic units.
+ * The model and its kernels consume the resulting topology in source atom order.
+ * Angles are in radians.
+ */
+```
+
+**Record.** The type comment identifies the table. Aligned field comments give the index base, units and valid range.
+
+```text
+/// One atom. `lj_type` indexes the LJ type axis of LJTypeTable.
+struct AtomRecord {
+    int         lj_type = 0;    ///< 0-based LJ type index
+    Real        charge  = 0.0;  ///< partial charge, elementary-charge units (au)
+    Real        mass    = 0.0;  ///< mass in m_e (au)
+    int         mol_id  = 0;    ///< owning molecule index, [0, nmol)
+    std::string name;           ///< topology atom name in source order
+};
+```
+
+**Physical definition.** The factor of one half fixes the meaning of `k`.
+
+```text
+/// Harmonic bond: U = 0.5 * k * (r - r0)^2.
+struct BondTerm {
+    int  i  = 0;
+    int  j  = 0;
+    Real k  = 0.0;  ///< au: Hartree / Bohr^2
+    Real r0 = 0.0;  ///< au: Bohr
+};
+```
+
+**Arrays.** In `Topology`, `nmol` sets the length of `mol_list` and `Natom` constrains its sum.
+
+```text
+    int              Natom = 0;
+    int              nmol  = 0;
+    std::vector<int> mol_list;  ///< atoms per molecule, [nmol]; sum == Natom
+
+    std::vector<AtomRecord>   atoms;  ///< [Natom]
+```
+
+For `box_tensor`, `d` selects the Cartesian component and `axis` the lattice vector.
+
+```text
+    /// Initial cell from the coordinate file. Column vectors a, b, c in au
+    /// (row-major: box_tensor[d*3 + axis]), lattice vectors in columns.
+    Real              box_tensor[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    bool              has_box       = false;
+    std::vector<Real> coords;  ///< initial coordinates, [Natom*3] au (Bohr)
+```
 
 ## Array declarations
 
-In [`Kernel_Update_U`](../../src/nad/kernels/include/psnd/Kernel_Update_U.h), separate declarations distinguish the substep propagator from the accumulated one.
+[`Kernel_Update_U`](../../src/nad/kernels/include/psnd/Kernel_Update_U.h) distinguishes the substep and accumulated propagators.
 
 ```text
     span<psnd_complex> Udt;  ///< short time propagator
     span<psnd_complex> U;    ///< full propagator along classical path approximation (CPA)
 ```
 
-The following declaration from the same class hides a difference in both meaning and rank.
+The same class gives two arrays of different ranks one description.
 
 ```text
     span<psnd_real> eig, dE;        ///< Eigenvalue for diabatic V
 ```
 
-The [field definitions](../../src/nad/core/src/vars_list.cpp) and [real adiabatic transformation](../../src/nad/kernels/src/Kernel_Representation.cpp) show why a single comment is misleading. For this path, `P` counts configurations, `N` nuclear degrees of freedom and `F` electronic states. An illustrative rewrite gives each borrowed view its own meaning.
+**Rewrite.** From the [definitions](../../src/nad/core/src/vars_list.cpp) and [real transformation](../../src/nad/kernels/src/Kernel_Representation.cpp), `P` counts configurations, `N` nuclear degrees of freedom and `F` electronic states.
 
 ```text
     // Views into the bound DataSet, with the last state index contiguous.
@@ -29,9 +90,9 @@ The [field definitions](../../src/nad/core/src/vars_list.cpp) and [real adiabati
 
 ### Bead distribution and work arrays
 
-**Good grouping.** `BeadParallelData` separates the MPI layout, rank-local storage and extra buffers for pressure calculations. Here `N` counts Cartesian coordinates per bead, `Ndim` is the spatial dimension and `scalperproc[rank]` counts local beads.
+`BeadParallelData` groups MPI descriptors, local storage and pressure buffers. `N` counts Cartesian coordinates per bead, `Ndim` spatial dimensions and `scalperproc[rank]` local beads.
 
-```cpp
+```text
     // ---- MPI distribution descriptors ----
     std::vector<int> vecperproc;   ///< NDOF per process for vector properties (positions, forces)
     std::vector<int> vecdispl;     ///< displacement for vector properties
@@ -51,9 +112,9 @@ The [field definitions](../../src/nad/core/src/vars_list.cpp) and [real adiabati
     std::vector<num_real> dUdh_tmp;  ///< temporary dU/dh              [Ndim*Ndim]
 ```
 
-**Review point.** For two local beads with nine coordinates each, `nr` holds 18 values and `vpes` holds two. A vector displacement and a scalar displacement therefore use different scales. In new declarations, also give the units, offset convention and the size of optional arrays. For example, if each rank owns a contiguous range of whole beads, the following comments make the layout explicit.
+**Rewrite.** Two beads with nine coordinates each need 18 coordinate values and two energies. For contiguous whole beads, specify each offset's unit and the optional gradient's shape.
 
-```cpp
+```text
     // Distribution over R ranks. Offsets count Real elements from the start of each global buffer.
     std::vector<int> vecdispl;   ///< [R] First coordinate of each rank's first bead.
     std::vector<int> scaldispl;  ///< [R] First energy of each rank's first bead.
@@ -64,7 +125,7 @@ The [field definitions](../../src/nad/core/src/vars_list.cpp) and [real adiabati
 
 ## Interface contracts
 
-This excerpt from [`Shape`](../../src/nad/core/include/psnd/Shape.h) explains the two storage modes and the indexing rule before a caller has to interpret a member name.
+[`Shape`](../../src/nad/core/include/psnd/Shape.h) defines both storage modes and the indexing rule. For borrowed dimensions, also identify the owner.
 
 ```text
 /**
@@ -80,14 +141,14 @@ This excerpt from [`Shape`](../../src/nad/core/include/psnd/Shape.h) explains th
 class Shape {
 ```
 
-For a borrowed pointer, add who keeps the pointed-to value alive. In this excerpt from [`VariableDescriptor`](../../src/nad/core/include/psnd/VariableDescriptor.h), identical descriptions leave the reader guessing which buffer holds the original value and which holds the recorded sample.
+[`VariableDescriptor`](../../src/nad/core/include/psnd/VariableDescriptor.h) leaves the original value and recorded sample indistinguishable in its comments.
 
 ```text
     void*      dataPointerRaw;   /**< Pointer to the data of the variable. */
     void*      dataPointerTrace; /**< Pointer to the data of the variable. */
 ```
 
-For a scientific interface, the real overload of [`Kernel_Representation::transform`](../../src/nad/kernels/src/Kernel_Representation.cpp) states the basis convention, dimensions and direction of each operation. The qualification that the transformation is real matters when reading a complex implementation.
+[`Kernel_Representation::transform`](../../src/nad/kernels/src/Kernel_Representation.cpp) specifies the basis, dimensions and directions for the real overload.
 
 ```text
 // Real ADT (orthogonal T from diagonalizing real-symmetric V):  V T = T diag(eig), T^T T = I.
@@ -101,9 +162,9 @@ For a scientific interface, the real overload of [`Kernel_Representation::transf
 
 ## Physical class definition
 
-**Good example.** The three excerpts from `HarmonicSingleInsertionUmbrella` show how to [organize a physical class](coding-style.md#headers-and-classes). The opening comment defines the bias and its two placement modes. The collective variable (CV) supplies the coordinate and its derivative. The bias chooses the window and placement.
+`HarmonicSingleInsertionUmbrella` [defines the bias](coding-style.md#headers-and-classes) and separates placement from the collective variable (CV).
 
-```cpp
+```text
 /**
  * A harmonic scalar bias inserted once along a PIMD imaginary-time path.
  *
@@ -127,9 +188,9 @@ class HarmonicSingleInsertionUmbrella {
 public:
 ```
 
-The public interface explains the unusual factor of `P` at the point of use. The returned energy, accumulated gradient and borrowed frame have different contracts. The scaling depends on the transform in this example.
+The factor `P` applies only to the accumulated gradient. The interface also specifies frame lifetime.
 
-```cpp
+```text
     // Construction and physical masses ---------------------------------------
 
     // bead_index selects s0 for fixed placement and must be -1 for cyclic.
@@ -158,7 +219,7 @@ The public interface explains the unusual factor of `P` at the point of use. The
         const psiqmd::geometry::GeometryContext3D& geometry);
 ```
 
-The private section separates the two evaluation paths from the window parameters, current frame and reusable workspace. A caller can use the public interface without managing the scratch storage.
+Private members separate evaluation paths, window parameters, results and workspace.
 
 ```cpp
 private:
@@ -189,7 +250,7 @@ private:
 
 ## Output views and writers
 
-**Counterexample.** The header opens with no description of the data it exposes. The comment on `PIMDOutputView` says how long the borrow lasts. It leaves the reader to infer what one record contains, how `trajectory` relates to `itraj`, and which gradient each pointer addresses.
+**Counterexample.** `PIMDOutputView` specifies lifetime but leaves the record, `trajectory` versus `itraj` and the gradients ambiguous.
 
 ```cpp
 #pragma once
@@ -203,43 +264,18 @@ struct PIMDOutputView {
     bool flush = false, save_frame = false, nested_ = false;
     const num_real *nrs = nullptr, *nps = nullptr, *nfs = nullptr,
                    *grads = nullptr, *vpeses = nullptr, *coarse_gradient = nullptr;
-    std::size_t coarse_size = 0;
-    num_real propagation_seconds = 0, ppi_seconds = 0;
-    const HarmonicSingleInsertionUmbrella* umbrella_bias_ = nullptr;
-    std::string umbrella_model_scientific_fingerprint_;
-};
 ```
 
-The writer mixes file operations, restart, statistics and sampling. From the declaration of `write_sample`, a caller cannot tell what the integer selects, which file changes or what the return code means.
+`write_sample` leaves the index, destination and status unexplained.
 
 ```cpp
-class PIMDOutput {
-public:
-    static int read_legacy_restart(File*, const PIMDLegacyRestartBuffers&);
-    static int write_legacy_restart(File*, const PIMDLegacyRestartFrame&);
-    static int open_file(File*&, global::OFS::_enum, const std::string&);
-    static int open_local(PIMDLocalOutput,const std::string& prefix,bool per_trajectory);
-    static void close_local(PIMDLocalOutput);
-    static int publish_counts(File* energy,File* trajectory,std::size_t row,std::size_t rows,
-                              std::uint64_t samples,std::uint64_t frames);
-    void create_thermal_mass_schema(File*, int trajectories, int policy, const PIMDMthermStatistics&) const;
-    int write_thermal_mass_statistics(File*, int trajectories, int trajectory, int policy, const PIMDMthermStatistics&) const;
-    int write_thermal_mass(File*, int trajectories, int trajectory, const PIMDThermalMassResult&) const;
-    int read_thermal_mass(File*, int trajectories, int trajectory, int policy, PIMDMthermStatistics&) const;
     int write_sample(const PIMDOutputView&, int, const PIMDSampleResult&) const;
-    void write_umbrella_energy(const PIMDOutputView&, int, num_real, bool) const;
-    void write_umbrella_gradients(const PIMDOutputView&, int, std::size_t, std::size_t, bool) const;
-    void write_dynamics_diagnostics(const PIMDOutputView&, int, num_real) const;
-};
 ```
 
-**A narrower interface.** This illustrative header defines one write operation. Its indices refer to file slots. The solver owns the data and decides when to publish the new record count. The example omits the includes and unrelated operations.
+**Rewrite.** The solver owns the file and publishes counts after a successful write.
 
-```cpp
-// Trajectory output. SampleView describes one frame and SampleWriter stores it.
-#pragma once
-
-// One Cartesian frame borrowed read-only from the solver until write_frame returns.
+```text
+/// One Cartesian frame borrowed read-only from the solver until write_frame returns.
 struct SampleView {
     // Zero-based destination in the trajectory file.
     std::size_t trajectory;  ///< Row assigned to this trajectory.
@@ -250,7 +286,7 @@ struct SampleView {
     ConstView raw_gradient;  ///< [B, D] Positive dV/dx in hartree/bohr before biasing.
 };
 
-// Writes frames to a writable trajectory file owned by the solver.
+/// Writes frames to a writable trajectory file owned by the solver.
 class SampleWriter {
    public:
     // Overwrite the specified slot. On failure throw and leave the slot unpublished.
@@ -261,35 +297,18 @@ class SampleWriter {
 
 ## Force evaluation stages
 
-**Counterexample.** In `PIMDDynamics::evaluate_force`, two checks share a line and the batch call obscures which offsets count beads and which count coordinates. The copy is easy to miss between evaluation and sampling corrections.
+**Counterexample.** In `PIMDDynamics::evaluate_force`, combined checks and inline offset arithmetic obscure which buffers count beads or coordinates.
 
 ```cpp
-int PIMDDynamics::evaluate_force(PIMDState& state,const PIMDDynamicsConfig& config,
-    const psiqmd::pimd::EvaluationRequest& request,const num_real* mass,
-    const psiqmd::pimd::PhysicalEvaluator& evaluator,num_real* hessian,
-    int batch_mode,int batch_size,const PIMDForceServices& services) {
-    int status=services.to_cartesian();
-    if (status) return status;
-    if (batch_mode==ForceFieldBatch_Policy::None) {
-        auto input=request;input.position=state.nrs.data();
-        status=psiqmd::pimd::OrdinaryPIMDAction::evaluate_range({input,0,config.P,mass},
-            {state.vpeses.data(),state.nfs.data(),state.grads.data(),hessian,nullptr,nullptr,0},evaluator);
-    } else if (batch_mode==ForceFieldBatch_Policy::Batch) {
         CHECK_GT(batch_size,0);CHECK_EQ(config.P%batch_size,0);
         for (int bead=0;!status && bead<config.P;bead+=batch_size) {
             status=services.evaluate_batch(state.vpeses.data()+bead,state.grads.data()+bead*config.N,
                 hessian,state.nrs.data()+bead*config.N,request.order,config.N,batch_size);
             if (!status) std::copy_n(state.grads.data()+bead*config.N,batch_size*config.N,state.nfs.data()+bead*config.N);
         }
-    } else throw std::invalid_argument("PIMD force: unknown batch mode");
-    if (!status) status=services.correct_sampling();
-    if (status) return status;
-    services.apply_bias();
-    return services.to_modes();
-}
 ```
 
-**A clearer batch loop.** Here the batch size is positive and divides the bead count. Setup has already checked the buffer lengths and index products. The example keeps the existing success code and the two different gradients visible.
+**Rewrite.** Setup verifies buffer lengths, index products and a positive batch size dividing the bead count.
 
 ```cpp
 const auto count = batch_size * config.N;
@@ -308,11 +327,11 @@ for (int bead = 0; bead < config.P; bead += batch_size) {
 }
 ```
 
-At the caller, keep the [stages](coding-style.md#statements-and-stages) visible in order. Transform to Cartesian coordinates, evaluate the selected path, correct sampling, apply the bias and transform back to modes. A failed evaluation must stop before the corrections.
+The caller [orders the stages](coding-style.md#statements-and-stages). Transform to Cartesian coordinates, evaluate, correct sampling, apply bias and return to modes. Stop on failure before corrections.
 
 ## Sampling and publication
 
-**Counterexample.** In `PIMDCore_Solver::sample_pimd_step`, nested lambdas hide which ranks sample, which rank writes and how a failed write reaches the other ranks. The callback also computes file offsets, converts error codes and commits state.
+**Counterexample.** Nested lambdas in `PIMDCore_Solver::sample_pimd_step` obscure collective sampling, root writes and failure propagation.
 
 ```cpp
 int PIMDCore_Solver::sample_pimd_step(TrajectoryStepContext& current, const calcpara::BeadParallelData* beads) {
@@ -342,17 +361,15 @@ int PIMDCore_Solver::sample_pimd_step(TrajectoryStepContext& current, const calc
 }
 ```
 
-**Review the protocol before extracting helpers.**
+Before extracting helpers, check three dependencies.
 
-1. Trace the reads and writes of `ppi_ready` inside `sampler`. Could it consume a stale value on entry or produce a value that must be invalidated on exit? Document each necessary reset. Merge them only if they are equivalent.
-2. Keep collective sampling visible. Identify the participants and the root for the first-sample check and file publication. Verify that all participants learn of a failure before any rank proceeds to a later collective. The name `root` alone gives no such guarantee.
-3. Separate computing proposed counts, publishing them and committing in-memory progress. Preserve the order in the comment. Explain why a publication failure maps to status `2` and which other errors retain their original codes.
-
-Compare the [small callback and repeated half steps](#substeps-and-callbacks) below.
+1. Trace `ppi_ready` through `sampler`. Does it read the old value or produce one that must be invalidated? Merge resets only if [equivalent](#substeps-and-callbacks).
+2. Identify sampling ranks and the root for the first check and publication. Propagate failures before the next collective.
+3. Propose counts, publish, then commit. Explain which failures map to `2` and which retain their status.
 
 ## Substeps and callbacks
 
-In [`NAD_Kernel`](../../src/nad/solvers/src/NAD_Kernel.cpp), the two identical calls represent two half steps. Removing one would change the position at which the model is evaluated.
+[`NAD_Kernel`](../../src/nad/solvers/src/NAD_Kernel.cpp) needs both half steps to evaluate the model at the new position.
 
 ```cpp
     kinte->appendChild(ku_x);       // A: x += p/m * dt/2
@@ -360,7 +377,7 @@ In [`NAD_Kernel`](../../src/nad/solvers/src/NAD_Kernel.cpp), the two identical c
     kinte->appendChild(kmodel);     // evaluate V(x), dV(x) at new position
 ```
 
-In the historical `reduce_record` example from `4ed0fb9`, the callback captures a single weight by value. The collective stays visible to the reader, including its root and communicator. The [current guard](../../src/nad/cpprun/mpi_guard.cpp) uses WORLD reductions.
+`reduce_record` at `4ed0fb9` captures only the weight by value and keeps the root and communicator visible. The [current guard](../../src/nad/cpprun/mpi_guard.cpp) uses WORLD reductions.
 
 ```cpp
         std::transform(local, local + count, result, [weight](T value) { return value * weight; });
@@ -369,7 +386,7 @@ In the historical `reduce_record` example from `4ed0fb9`, the callback captures 
 
 ## Validation and comments
 
-In [`get_loaded_real`](../../src/nad/kernels/src/Kernel_Iterative.cpp), type and size are checked before the cast. Failure names the key, leaving the full range of real values available to the caller.
+[`get_loaded_real`](../../src/nad/kernels/src/Kernel_Iterative.cpp) checks type and size before casting and reports the key on failure.
 
 ```cpp
     std::tie(dtype, data, shape) = dataset->obtain(key);
@@ -379,7 +396,7 @@ In [`get_loaded_real`](../../src/nad/kernels/src/Kernel_Iterative.cpp), type and
     return static_cast<psnd_real*>(data)[0];
 ```
 
-In the historical `Kernel_Random::beginTrajectory` example from `4ed0fb9`, the comment explains why reseeding the generator alone would leave trajectories coupled. The [current random kernel](../../src/nad/kernels/src/Kernel_Random.cpp) initializes a stream during dataset binding.
+`Kernel_Random::beginTrajectory` at `4ed0fb9` explains why reseeding alone could couple trajectories. The [current kernel](../../src/nad/kernels/src/Kernel_Random.cpp) initializes a stream during dataset binding.
 
 ```cpp
     // A normal distribution can retain a second draw from the previous trajectory.

@@ -4,7 +4,7 @@ The `psipimd` executable runs classical MD for six isolated molecules or periodi
 
 ## User guides
 
-Use the [classical MD guide](doc_guide/md.md) to run the [water example](doc_guide/examples/water-md.json), select NVE or NVT and start a new simulation from a checkpoint.
+Use the [classical MD guide](doc_guide/md.md) to run the [water example](doc_guide/examples/water-md.json), select NVE, NVT or [periodic NPT](doc_guide/md.md#run-at-constant-pressure) and start a new simulation from a checkpoint.
 
 Follow the [startup guide](doc_guide/startup.md) to build and install `psipimd`, run a minimal input, and inspect the snapshot and log.
 
@@ -24,15 +24,17 @@ See the [module layout and build targets (Chinese)](../../shared/doc_design/modu
 
 The [single-configuration binding](../../../src/pimd/core/evaluation/AbstractModel.h) supplies energy and requested derivatives. The [evaluator](../../../src/pimd/core/evaluation/LocalEvaluator.h) schedules configurations. A model must specify units, sign, supported geometries and output capabilities. The [small-molecule contract](doc_design/model/smallmol.md) gives atom order, derivative conventions and comparison limits.
 
-The [GeneralFF contract](doc_design/model/generalff.md) covers AMBER and GROMACS input, direct Ewald, optional helPME and the affine virial. The [OpenMM comparison](doc_design/model/generalff-openmm.md) separates force-field and trajectory errors in five periodic systems. Try the [periodic NVE](doc_guide/examples/generalff-nve.json) and [periodic NVT](doc_guide/examples/generalff-nvt.json) examples from the [MD guide](doc_guide/md.md#run-a-periodic-system).
+The [GeneralFF contract](doc_design/model/generalff.md) covers AMBER and GROMACS input, direct Ewald, optional helPME and the affine virial. The [OpenMM comparison](doc_design/model/generalff-openmm.md) separates force-field and trajectory errors in five periodic systems. Try the [periodic NVE](doc_guide/examples/generalff-nve.json), [periodic NVT](doc_guide/examples/generalff-nvt.json) and [periodic NPT](doc_guide/examples/generalff-npt.json) examples from the [MD guide](doc_guide/md.md#run-a-periodic-system).
 
 ### Solvers
 
-The [classical MD contract](doc_design/solvers/md.md) covers velocity Verlet, BAOAB, kinetic energy and harmonic checks.
+The [classical MD contract](doc_design/solvers/md.md) covers velocity Verlet, BAOAB, OBABO, kinetic energy and harmonic checks. The [NPT contract](doc_design/solvers/npt.md) describes cell choices, the nine splitting sequences and the force and pressure stages carried between steps.
 
-The [MD solver header](../../../src/pimd/solver/md/MdSolver.h) defines the parameters, state, trajectory and solver together. A [complete MD update](../../../src/pimd/solver/md/MdIntegrator.h) controls its internal stages and evaluation points. The [schedule](../../../src/pimd/core/control/Schedule.h) defines the time grid. The [trajectory controller](../../../src/pimd/core/control/AbstractSolver.h) schedules checks, sampling, exchange and checkpoints. New methods need their own validation of update order, carried state and the physical and spring contributions.
+[MdSolver](../../../src/pimd/solver/md/MdSolver.h) owns the [parameters and trajectory](../../../src/pimd/solver/md/MdSolverState.h). [Preparation](../../../src/pimd/solver/md/MdSolverState.cpp) checks the settings and constructs the baths. The [fixed-cell](../../../src/pimd/solver/md/NvtIntegrator.h) and [NPT](../../../src/pimd/solver/md/NptIntegrator.h) steps define their own substeps and evaluation points. [AbstractSolver](../../../src/pimd/core/control/AbstractSolver.h) uses the [schedule](../../../src/pimd/core/control/Schedule.h) to coordinate checks, sampling, exchange and checkpoints. New methods need independent checks of update order, retained state and physical and spring contributions.
 
 ## Theory
+
+The [classical NPT derivation](doc_develop/theory/classical-npt.md) gives the pressure drives, the two upper triangular measures and analytic distribution tests.
 
 Use the [shared notation](../../shared/symbols.md) for beads, modes, masses and pressure. Specify the target ensemble, the path measure and the normalization of each estimator.
 
@@ -47,6 +49,8 @@ Apply the [independent checks](../../shared/scientific-computing.md#independent-
 Keep local review and measurement evidence in [working records](../../README.md#working-records).
 
 ## Proposals
+
+The [flexible-cell sampling investigation](doc_proposals/solvers/flexible-sampling.md) documents finite-step deviations in the flexible-cell test and how to reproduce them.
 
 The [NH₃ exchange investigation](doc_proposals/model/nh3-exchange.md) records a permutation discrepancy in the original fit.
 

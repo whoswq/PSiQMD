@@ -6,21 +6,12 @@
 #include <cstddef>
 #include <vector>
 
-#include "core/types/scalar.h"
+#include "core/math/Matrix3.h"
 
 namespace psiqmd::pimd::electrostatics {
 
 // Row-major 3 x 3 cell in bohr with lattice vectors as columns.
-using Cell = std::array<Real, 9>;
-
-// Only axis-aligned boxes reach the reciprocal kernels.
-inline bool orthorhombic(const Cell& cell) {
-    for (int i = 0; i < 9; ++i) {
-        if (!std::isfinite(cell[i]) || (i % 4 == 0 ? cell[i] <= 0 : cell[i] != 0)) { return false; }
-    }
-    const Real volume = cell[0] * cell[4] * cell[8];
-    return volume > 0 && std::isfinite(volume);
-}
+using Cell = Matrix3;
 
 // Read-only site data borrowed from the caller for one evaluation.
 struct SitesView {

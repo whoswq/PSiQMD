@@ -21,7 +21,8 @@ class PmeBackend {
     // Reuse identical plans. Failed reconfiguration leaves the previous plans intact.
     void configure(const PmeConfig& config);
 
-    // Supply the current orthorhombic cell. Borrow the result until the next evaluation.
+    // Supply a right-handed cell. Returned gradients and virials use the input
+    // Cartesian frame. Borrow the result until the next evaluation.
     const ReciprocalResult& evaluate(SitesView sites, const Cell& cell);
 
    private:

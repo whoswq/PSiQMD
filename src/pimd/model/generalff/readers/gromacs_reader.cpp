@@ -465,12 +465,13 @@ Topology read_gromacs(const std::string& top_path, const std::string& gro_path) 
     if (!std::getline(gro, gline)) { throw std::invalid_argument("missing GROMACS gro cell"); }
     const auto bt = tokenize(gline);
     if (bt.size() != 3 && bt.size() != 9) { throw std::invalid_argument("invalid GROMACS gro cell"); }
-    for (std::size_t k = 3; k < bt.size(); ++k) {
-        if (real_number(bt[k]) != 0) { throw std::invalid_argument("generalff requires orthorhombic GROMACS cells"); }
-    }
-    for (int k = 0; k < 3; ++k) {
-        topo.box_tensor[4 * k] = gmx_length(real_number(bt[k]));
-        if (topo.box_tensor[4 * k] != 0) { topo.has_box = true; }
+    // GRO order a_x b_y c_z [a_y a_z b_x b_z c_x c_y]. Store columns a,b,c.
+    constexpr int index[9] = {0, 4, 8, 3, 6, 1, 7, 2, 5};
+    for (std::size_t k = 0; k < bt.size(); ++k) {
+        const Real value = gmx_length(real_number(bt[k]));
+        if (bt.size() == 3 && value < 0) { throw std::invalid_argument("negative GROMACS box length"); }
+        topo.box_tensor[index[k]] = value;
+        if (value != 0) { topo.has_box = true; }
     }
     std::string err;
     if (!validate_topology(topo, &err)) { throw std::invalid_argument("GROMACS topology invalid: " + err); }

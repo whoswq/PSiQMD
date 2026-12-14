@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "bonded_kernels.h"
+#include "core/math/Vector3.h"
 #include "core/math/constants.h"
 #include "model/electrostatics/coulomb_pair.h"
 #include "model/support/cluster_pair_rows.h"
@@ -72,6 +73,13 @@ GeneralFFModel::GeneralFFModel(const Json& section) {
          "neighbor_skin", "dispersion_correction", "electrostatics_backend", "ewald_alpha", "ewald_kmax",
          "helpme_spline_order", "helpme_grid_a", "helpme_grid_b", "helpme_grid_c", "helpme_threads"});
     topology_ = read_topology(section);
+    // Retain the original fixed-cell summation order. Only the metadata
+    // copy is sorted, since pair membership defines the exclusion set.
+    for (int i = 0; i < topology_.Natom; ++i) {
+        for (int j : topology_.exclusions[i]) {
+            if (i < j) { exclusion_pairs_.push_back({i, j}); }
+        }
+    }
     if (section.value("vacuum", false)) {
         topology_.has_box = false;
     } else if (section.contains("vacuum") && !topology_.has_box) {
@@ -116,7 +124,8 @@ GeneralFFModel::GeneralFFModel(const Json& section) {
         std::array<int, 3>    grid;
         constexpr const char* keys[] = {"helpme_grid_a", "helpme_grid_b", "helpme_grid_c"};
         for (int d = 0; d < 3; ++d) {
-            grid[d]              = grid_size(nonnegative(section, keys[d], 0), cell[4 * d], ewald_kmax_, order);
+            const Real edge      = std::hypot(cell[d], cell[3 + d], cell[6 + d]);
+            grid[d]              = grid_size(nonnegative(section, keys[d], 0), edge, ewald_kmax_, order);
             parameters_[keys[d]] = grid[d];
         }
         parameters_["helpme_threads"]      = threads;
@@ -161,15 +170,16 @@ void GeneralFFModel::validate_layout(const EvaluationLayout& layout) const {
     }
 }
 
-void GeneralFFModel::validate_cell(ConstView cell) const {
-    if (!topology_.has_box && cell.empty()) { return; }
+void GeneralFFModel::validate_cell(ConstView cell) const { checked_cell(cell); }
+
+std::optional<PeriodicCell> GeneralFFModel::checked_cell(ConstView cell) const {
+    if (!topology_.has_box && cell.empty()) { return std::nullopt; }
     if (!topology_.has_box || cell.size() != 9) { throw std::invalid_argument("generalff cell mismatch"); }
-    electrostatics::Cell h;
-    std::copy_n(cell.begin(), 9, h.begin());
-    if (!electrostatics::orthorhombic(h)) { throw std::invalid_argument("generalff requires an orthorhombic cell"); }
-    if (std::min({h[0], h[4], h[8]}) <= 2 * r_cutoff_) {
-        throw std::invalid_argument("generalff box edge must exceed twice r_cutoff");
+    PeriodicCell geometry(matrix3(cell));
+    if (geometry.shortest_vector() <= 2 * r_cutoff_) {
+        throw std::invalid_argument("generalff shortest lattice vector must exceed twice r_cutoff");
     }
+    return geometry;
 }
 
 void GeneralFFModel::prepare_pairs() {
@@ -248,26 +258,32 @@ struct alignas(64) RealSpaceBlock {
 
     // Compact the distances and j indices in place. The saved lane refers
     // to the original displacement, so no second image calculation is needed.
-    template <bool Derivatives, bool Adjacent>
-    int select(int count, int pi, const Real* x, const Real* y, const Real* z, const Real* length, Real cutoff2) {
+    template <bool Derivatives, bool Adjacent, bool Triclinic>
+    int select(int count, int pi, const Real* x, const Real* y, const Real* z, const PeriodicCell& cell, Real cutoff2) {
         const Real xi        = x[pi];
         const Real yi        = y[pi];
         const Real zi        = z[pi];
         const auto distance2 = [&](int k) {
-            const int  pj = neighbors[k];
-            const Real rx = minimum_image<Adjacent>(xi - x[pj], length[0]);
-            const Real ry = minimum_image<Adjacent>(yi - y[pj], length[1]);
-            const Real rz = minimum_image<Adjacent>(zi - z[pj], length[2]);
-            if constexpr (Derivatives) {
-                dx[k] = rx;
-                dy[k] = ry;
-                dz[k] = rz;
+            const int pj = neighbors[k];
+            Vector3   d{xi - x[pj], yi - y[pj], zi - z[pj]};
+            if constexpr (Triclinic) {
+                d = cell.displacement(d);
+            } else {
+                const auto& h = cell.matrix();
+                d[0]          = minimum_image<Adjacent>(d[0], h[0]);
+                d[1]          = minimum_image<Adjacent>(d[1], h[4]);
+                d[2]          = minimum_image<Adjacent>(d[2], h[8]);
             }
-            return rx * rx + ry * ry + rz * rz;
+            if constexpr (Derivatives) {
+                dx[k] = d[0];
+                dy[k] = d[1];
+                dz[k] = d[2];
+            }
+            return squared_norm(d);
         };
         // Short rows have too little work to amortize a separate SIMD pass.
         int active = 0;
-        if (count < 2 * kWidth) {
+        if (Triclinic || count < 2 * kWidth) {
             for (int k = 0; k < count; ++k) {
                 const Real raw = distance2(k);
                 if (raw < cutoff2) {
@@ -380,15 +396,17 @@ void GeneralFFModel::rebuild_cluster_exclusion_masks() {
     tile_offsets_[clusters] = p;
 }
 
-void GeneralFFModel::accumulate_real_space_periodic(const Real* R, const Real L[3], Real ke, Real* dV, Real* vir,
-                                                    Real& energy) {
+void GeneralFFModel::accumulate_real_space_periodic(const Real* R, const PeriodicCell& cell, Real ke, Real* dV,
+                                                    Real* vir, Real& energy) {
     nb_list_.gather_cluster_xyz_stride3(R, cc_x_, cc_y_, cc_z_);
     const bool adjacent = nb_list_.adjacent_images_only();
     if (!dV && !vir) {
-        if (adjacent) {
-            evaluate_rows<false, true>(L, ke, nullptr, energy);
+        if (!cell.orthorhombic()) {
+            evaluate_rows<false, false, true>(cell, ke, nullptr, energy);
+        } else if (adjacent) {
+            evaluate_rows<false, true>(cell, ke, nullptr, energy);
         } else {
-            evaluate_rows<false, false>(L, ke, nullptr, energy);
+            evaluate_rows<false, false>(cell, ke, nullptr, energy);
         }
         return;
     }
@@ -397,10 +415,12 @@ void GeneralFFModel::accumulate_real_space_periodic(const Real* R, const Real L[
     cc_fx_.assign(lanes, 0.0);
     cc_fy_.assign(lanes, 0.0);
     cc_fz_.assign(lanes, 0.0);
-    if (adjacent) {
-        evaluate_rows<true, true>(L, ke, vir, energy);
+    if (!cell.orthorhombic()) {
+        evaluate_rows<true, false, true>(cell, ke, vir, energy);
+    } else if (adjacent) {
+        evaluate_rows<true, true>(cell, ke, vir, energy);
     } else {
-        evaluate_rows<true, false>(L, ke, vir, energy);
+        evaluate_rows<true, false>(cell, ke, vir, energy);
     }
 
     // Convert cluster forces to gradients in the caller's site order.
@@ -416,8 +436,8 @@ void GeneralFFModel::accumulate_real_space_periodic(const Real* R, const Real L[
     }
 }
 
-template <bool Derivatives, bool Adjacent>
-void GeneralFFModel::evaluate_rows(const Real L[3], Real ke, Real* vir, Real& energy) {
+template <bool Derivatives, bool Adjacent, bool Triclinic>
+void GeneralFFModel::evaluate_rows(const PeriodicCell& cell, Real ke, Real* vir, Real& energy) {
     RealSpaceBlock block;
     const int      clusters      = nb_list_.n_cluster();
     const bool     compact       = clusters <= kCompactClusters;
@@ -453,9 +473,9 @@ void GeneralFFModel::evaluate_rows(const Real L[3], Real ke, Real* vir, Real& en
                 if (!count) {
                     continue;  // Padding or fully excluded.
                 }
-                const int pi = ic * kWidth + i;
-                const int active =
-                    block.select<Derivatives, Adjacent>(count, pi, cc_x_.data(), cc_y_.data(), cc_z_.data(), L, rc2);
+                const int pi     = ic * kWidth + i;
+                const int active = block.select<Derivatives, Adjacent, Triclinic>(count, pi, cc_x_.data(), cc_y_.data(),
+                                                                                  cc_z_.data(), cell, rc2);
                 if (!active) { continue; }
 
                 const int  type = types[pi];
@@ -537,7 +557,7 @@ void GeneralFFModel::evaluate_rows(const Real L[3], Real ke, Real* vir, Real& en
 
 void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult result) {
     validate_layout({configuration.position.size(), 3, !configuration.cell.empty(), {}});
-    validate_cell(configuration.cell);
+    const auto geometry = checked_cell(configuration.cell);
     if (!result.hessian.empty() || !result.cell_derivative.empty() ||
         (!result.gradient.empty() && result.gradient.size() != configuration.position.size()) ||
         (!result.virial.empty() && result.virial.size() != 9)) {
@@ -553,18 +573,12 @@ void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult resul
     }
     if (dVp) { std::fill_n(dVp, configuration.position.size(), 0.0); }
     if (virp) { std::fill_n(virp, 9, 0.0); }
-    const bool periodic = topology_.has_box;
-    Real       L[3]{};
-    if (periodic) {
-        for (int d = 0; d < 3; ++d) { L[d] = configuration.cell[4 * d]; }
-    }
-    auto delta = [&](int a, int b, Real out[3]) {
-        out[0] = R[3 * a + 0] - R[3 * b + 0];
-        out[1] = R[3 * a + 1] - R[3 * b + 1];
-        out[2] = R[3 * a + 2] - R[3 * b + 2];
-        if (periodic) {
-            for (int d = 0; d < 3; ++d) { out[d] -= L[d] * std::round(out[d] / L[d]); }
-        }
+    // Bonded, excluded and scaled pairs all use the same instantaneous
+    // lattice, even where the Verlet cutoff does not apply.
+    const auto delta = [R, &geometry](int a, int b) {
+        Vector3 d{};
+        for (int k = 0; k < 3; ++k) { d[k] = R[3 * a + k] - R[3 * b + k]; }
+        return geometry ? geometry->displacement(d) : d;
     };
 
     Real energy = 0.0;
@@ -576,13 +590,12 @@ void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult resul
     const Real  ke    = coulomb;
     const auto& atoms = topology_.atoms;
 
-    if (!periodic) {
+    if (!geometry) {
         // Vacuum uses all pairs with unscreened Coulomb interactions.
         for (int i = 0; i < topology_.Natom; ++i) {
             for (int j = i + 1; j < topology_.Natom; ++j) {
-                Real d[3];
-                delta(i, j, d);
-                const Real r2  = generalff::dot3(d, d);
+                const auto d   = delta(i, j);
+                const Real r2  = squared_norm(d);
                 const Real r   = std::sqrt(r2);
                 const Real qq  = ke * atoms[i].charge * atoms[j].charge;
                 Real       E   = 0.0;
@@ -600,36 +613,31 @@ void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult resul
         }
     } else {
         // Periodic real space uses a Verlet list and screened Coulomb interactions.
-        const Real                alpha  = ewald_alpha_;
-        const std::array<Real, 3> boxL   = {L[0], L[1], L[2]};
-        const std::array<Real, 3> boxInv = {1.0 / L[0], 1.0 / L[1], 1.0 / L[2]};
-        auto                      coord  = [R](int i, int dim) { return R[3 * i + dim]; };
-
-        const bool rebuilt = nb_list_.update_if_needed(topology_.Natom, coord, boxL, boxInv, r_cutoff_, nb_skin_);
+        // A virial can drive the next cell update. Even at unchanged h its
+        // summation order must be independent of a previous trajectory.
+        const Real alpha = ewald_alpha_;
+        const bool rebuilt =
+            nb_list_.update_if_needed(configuration.position, *geometry, r_cutoff_, nb_skin_, virp != nullptr);
         if (rebuilt) { rebuild_cluster_exclusion_masks(); }
 
-        accumulate_real_space_periodic(R, L, ke, dVp, virp, energy);
+        accumulate_real_space_periodic(R, *geometry, ke, dVp, virp, energy);
 
         // Exclusion correction (-erf q_i q_j / r), independent of the cutoff so
         // the reciprocal-space contribution of every excluded pair is cancelled.
-        for (int i = 0; i < topology_.Natom; ++i) {
-            for (int j : topology_.exclusions[i]) {
-                if (j <= i) { continue; }
-                Real d[3];
-                delta(i, j, d);
-                const Real r   = generalff::norm3(d);
-                const Real qq  = ke * atoms[i].charge * atoms[j].charge;
-                Real       E   = 0.0;
-                Real       dor = 0.0;
-                electrostatics::coulomb_term(r, qq, alpha, electrostatics::Coulomb::ExcludedCorrection, E, dor);
-                energy += E;
-                nb::scatter_pair(i, j, d, dor, dVp, virp);
-            }
+        for (const auto& [i, j] : exclusion_pairs_) {
+            const auto d   = delta(i, j);
+            const Real r   = norm(d);
+            const Real qq  = ke * atoms[i].charge * atoms[j].charge;
+            Real       E   = 0.0;
+            Real       dor = 0.0;
+            electrostatics::coulomb_term(r, qq, alpha, electrostatics::Coulomb::ExcludedCorrection, E, dor);
+            energy += E;
+            nb::scatter_pair(i, j, d, dor, dVp, virp);
         }
 
         // Reciprocal-space + self energy: direct Ewald or helPME.
-        namespace es = electrostatics;
-        const es::Cell      cell{L[0], 0, 0, 0, L[1], 0, 0, 0, L[2]};
+        namespace es             = electrostatics;
+        const auto&         cell = geometry->matrix();
         const es::SitesView sites{R, charges_.data(), charges_.size()};
         const auto&         reciprocal =
             pme_ ? pme_->evaluate(sites, cell) : direct_ewald_.evaluate(sites, cell, {alpha, ewald_kmax_, ke});
@@ -644,7 +652,7 @@ void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult resul
         // At fixed cutoff U_tail is proportional to 1/V. Its contribution
         // to the force virial is +U_tail on each diagonal before sign conversion.
         if (lj_dispersion_correction_) {
-            const Real tail = tail_coefficient_ / (L[0] * L[1] * L[2]);
+            const Real tail = tail_coefficient_ / geometry->volume();
             energy += tail;
             if (virp) {
                 for (int axis = 0; axis < 3; ++axis) { virp[4 * axis] += tail; }
@@ -655,9 +663,8 @@ void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult resul
     // In the periodic path the exclusion loop has already cancelled their
     // reciprocal-space contribution, leaving exactly the scee/r real-space term.
     for (const auto& p : topology_.pairs14) {
-        Real d[3];
-        delta(p.i, p.j, d);
-        const Real  r2     = generalff::dot3(d, d);
+        const auto  d      = delta(p.i, p.j);
+        const Real  r2     = squared_norm(d);
         const Real  r      = std::sqrt(r2);
         const auto& lj     = topology_.lj.pair14(atoms[p.i].lj_type, atoms[p.j].lj_type);
         const Real  qq     = ke * atoms[p.i].charge * atoms[p.j].charge;

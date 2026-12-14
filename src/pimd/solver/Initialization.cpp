@@ -1,5 +1,7 @@
 #include "solver/Initialization.h"
 
+#include <stdexcept>
+
 namespace psiqmd::pimd {
 
 using namespace input;
@@ -25,7 +27,7 @@ Schedule read_schedule(const Json& control, const Json& output) {
     return schedule;
 }
 
-static void read_momentum(const Json& section, Initialization& input, Array& destination, const System& system,
+static void read_momentum(const Json& section, Initialization& input, const System& system,
                           std::optional<Real> bath_temperature) {
     const auto& momentum = section.at("momentum");
     if (momentum == "thermal") {
@@ -43,8 +45,8 @@ static void read_momentum(const Json& section, Initialization& input, Array& des
         throw std::invalid_argument("initialization.temperature requires thermal momentum");
     }
     if (momentum != "zero") {
-        destination = array(momentum, "initialization.momentum");
-        if (destination.size() != system.ndof()) {
+        input.initial->momentum = array(momentum, "initialization.momentum");
+        if (input.initial->momentum.size() != system.ndof()) {
             throw std::invalid_argument("initialization.momentum requires D components");
         }
     }
@@ -54,19 +56,9 @@ void read_start(const Json& root, Initialization& input, const System& system, c
                 std::optional<Real> bath_temperature) {
     if (root.contains("restart")) {
         const auto& section = root.at("restart");
-        if (section.contains("mode")) {
-            throw std::invalid_argument(
-                "remove restart.mode: use restart.file, momentum and restore_rng for a new simulation");
-        }
-        fields(section, "restart", {"file", "momentum", "restore_rng"});
-        input.read_momentum = section.value("momentum", true);
-        input.restore_rng   = section.value("restore_rng", false);
-        if (root.contains("initialization")) {
-            if (input.read_momentum) { throw std::invalid_argument("restart.momentum conflicts with initialization"); }
-            const auto& init = root.at("initialization");
-            fields(init, "initialization", {"momentum", "temperature"});
-            read_momentum(init, input, input.import_momentum, system, bath_temperature);
-        }
+        fields(section, "restart", {"file", "restore_rng"});
+        if (root.contains("initialization")) { throw std::invalid_argument("use either restart or initialization"); }
+        input.restore_rng  = section.value("restore_rng", false);
         input.restart_file = name(section.at("file"), "restart.file");
         if (input.restart_file.find('\0') != std::string::npos) { throw std::invalid_argument("NUL in restart.file"); }
         return;
@@ -81,7 +73,7 @@ void read_start(const Json& root, Initialization& input, const System& system, c
         initial.position = quantity_array(position, "initialization.position", units::Quantity::length);
     }
     if (section.contains("momentum") || section.contains("temperature")) {
-        read_momentum(section, input, initial.momentum, system, bath_temperature);
+        read_momentum(section, input, system, bath_temperature);
     }
     if (section.contains("cell")) { initial.cell = array(section.at("cell"), "initialization.cell"); }
     initial.validate(system);

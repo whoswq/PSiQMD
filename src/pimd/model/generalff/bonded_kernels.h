@@ -11,7 +11,7 @@
  * `Vir[a*3+b] += sum_n (r_n)_a (F_n)_b`, written in a translation-invariant /
  * PBC-safe form using only bond displacement vectors.
  *
- * `Delta` is a callable `void(int a, int b, Real out[3])` returning the
+ * `Delta` is a callable `Vector3(int a, int b)` returning the
  * minimum-image displacement r_a - r_b. In vacuum it is a plain difference; the
  * same kernels work under PBC by passing a minimum-image delta.
  *
@@ -22,9 +22,8 @@
 #include <cmath>
 #include <stdexcept>
 
-#include "core/types/scalar.h"
+#include "core/math/Vector3.h"
 #include "topology.h"
-#include "vec3.h"
 
 namespace psiqmd::pimd::generalff {
 namespace bonded {
@@ -33,14 +32,14 @@ inline constexpr Real angle_sin_squared_floor = 1e-12;
 
 /// Accumulate one two-body harmonic interaction U = 0.5 k (r - r0)^2 between
 /// atoms (ai, aj). Shared by bonds and Urey-Bradley 1-3 springs.
-inline void accumulate_harmonic_pair(int ai, int aj, Real k, Real r0, Real& V, Real* dV, Real* vir, const Real d[3],
+inline void accumulate_harmonic_pair(int ai, int aj, Real k, Real r0, Real& V, Real* dV, Real* vir, const Vector3& d,
                                      Real r) {
     if (!(r > 0)) { throw std::domain_error("GeneralFF zero bond length"); }
     const Real dr = r - r0;
     V += 0.5 * k * dr * dr;
     if (dV == nullptr) { return; }
     const Real fr = k * dr / r;  // (dU/dr)/r
-    Real       Fi[3];
+    Vector3    Fi;               // Force on atom i, hartree/bohr.
     for (int a = 0; a < 3; ++a) {
         const Real g = fr * d[a];  // dU/d(r_i)_a
         dV[3 * ai + a] += g;
@@ -57,9 +56,8 @@ inline void accumulate_harmonic_pair(int ai, int aj, Real k, Real r0, Real& V, R
 template <class Delta>
 inline void accumulate_harmonic_pair(int ai, int aj, Real k, Real r0, Real& V, Real* dV, Real* vir,
                                      const Delta& delta) {
-    Real d[3];
-    delta(ai, aj, d);
-    accumulate_harmonic_pair(ai, aj, k, r0, V, dV, vir, d, norm3(d));
+    const auto d = delta(ai, aj);
+    accumulate_harmonic_pair(ai, aj, k, r0, V, dV, vir, d, norm(d));
 }
 
 template <class Delta>
@@ -68,8 +66,8 @@ inline void accumulate_bond(const BondTerm& t, Real& V, Real* dV, Real* vir, con
 }
 
 template <class Delta>
-inline void accumulate_angle(const AngleTerm& t, Real& V, Real* dV, Real* vir, const Delta& delta, const Real a[3],
-                             const Real b[3], Real ra, Real rb, Real cosT) {
+inline void accumulate_angle(const AngleTerm& t, Real& V, Real* dV, Real* vir, const Delta& delta, const Vector3& a,
+                             const Vector3& b, Real ra, Real rb, Real cosT) {
     cosT             = std::max(Real(-1.0), std::min(Real(1.0), cosT));
     const Real theta = std::acos(cosT);
     const Real dth   = theta - t.theta0;
@@ -82,8 +80,8 @@ inline void accumulate_angle(const AngleTerm& t, Real& V, Real* dV, Real* vir, c
     if (dV == nullptr) { return; }
     const Real sinT = std::sqrt(std::max(angle_sin_squared_floor, Real(1.0) - cosT * cosT));
     const Real pref = t.k_theta * dth / sinT;
-    Real       Fi[3];
-    Real       Fk[3];
+    Vector3    Fi;  // Force on atom i, hartree/bohr.
+    Vector3    Fk;  // Force on atom k, hartree/bohr.
     for (int x = 0; x < 3; ++x) {
         const Real gi = -pref * (b[x] / (ra * rb) - cosT * a[x] / (ra * ra));  // dU/d(r_i)
         const Real gk = -pref * (a[x] / (ra * rb) - cosT * b[x] / (rb * rb));  // dU/d(r_k)
@@ -105,13 +103,12 @@ inline void accumulate_angle(const AngleTerm& t, Real& V, Real* dV, Real* vir, c
 // retain their existing arithmetic and Urey-Bradley accumulation order.
 template <class Delta>
 inline void accumulate_angle(const AngleTerm& t, Real& V, Real* dV, Real* vir, const Delta& delta) {
-    Real a[3];
-    Real b[3];
-    delta(t.i, t.j, a);
-    delta(t.k, t.j, b);
-    const Real ra = norm3(a), rb = norm3(b);
+    const auto a  = delta(t.i, t.j);
+    const auto b  = delta(t.k, t.j);
+    const Real ra = norm(a);
+    const Real rb = norm(b);
     if (!(ra > 0 && rb > 0)) { throw std::domain_error("GeneralFF undefined angle"); }
-    accumulate_angle(t, V, dV, vir, delta, a, b, ra, rb, dot3(a, b) / (ra * rb));
+    accumulate_angle(t, V, dV, vir, delta, a, b, ra, rb, dot(a, b) / (ra * rb));
 }
 
 template <class Delta>
@@ -120,24 +117,25 @@ inline void accumulate_dihedral(const DihedralTerm& t, Real& V, Real* dV, Real* 
         throw std::invalid_argument("unsupported GeneralFF dihedral kind");
     }
     // Blondel-Karplus / GROMACS do_dih_fup formulation.
-    Real rij[3];
-    Real rkj[3];
-    Real rkl[3];
-    delta(t.i, t.j, rij);
-    delta(t.k, t.j, rkj);
-    delta(t.k, t.l, rkl);
-    Real m[3];
-    Real n[3];
-    cross3(rij, rkj, m);  // m = r_ij x r_kj
-    cross3(rkj, rkl, n);  // n = r_kj x r_kl
-    const Real m2 = dot3(m, m), n2 = dot3(n, n);
-    const Real rkjlen = norm3(rkj);
+    const auto rij    = delta(t.i, t.j);
+    const auto rkj    = delta(t.k, t.j);
+    const auto rkl    = delta(t.k, t.l);
+    const auto m      = cross(rij, rkj);
+    const auto n      = cross(rkj, rkl);
+    const Real m2     = squared_norm(m);
+    const Real n2     = squared_norm(n);
+    const Real rkjlen = norm(rkj);
 
     if (!(m2 > 0 && n2 > 0)) { throw std::domain_error("GeneralFF undefined dihedral"); }
-    Real cosphi = dot3(m, n) / std::sqrt(m2 * n2);
-    cosphi      = std::max(Real(-1.0), std::min(Real(1.0), cosphi));
-    Real phi    = std::acos(cosphi);
-    if (dot3(rij, n) < 0.0) { phi = -phi; }
+    const Real orientation = dot(rij, n);
+    const Real dot_normals = dot(m, n);
+    const Real cosphi      = dot_normals / std::sqrt(m2 * n2);
+    // Keep the existing acos arithmetic away from coplanarity. Near zero
+    // or pi it amplifies roundoff after a lattice translation. Use sine
+    // and cosine with the common factor |m| |n| in that limit.
+    Real phi = 1 - cosphi * cosphi < angle_sin_squared_floor ? std::atan2(rkjlen * std::abs(orientation), dot_normals)
+                                                             : std::acos(cosphi);
+    if (orientation < 0) { phi = -phi; }
 
     Real ddphi = 0.0;  // dU/dphi
     for (std::size_t s = 0; s < t.k_n.size(); ++s) {
@@ -149,19 +147,20 @@ inline void accumulate_dihedral(const DihedralTerm& t, Real& V, Real* dV, Real* 
 
     const Real a = -ddphi * rkjlen / m2;
     const Real b = ddphi * rkjlen / n2;
-    Real       Fi[3];
-    Real       Fl[3];
-    Real       Fj[3];
-    Real       Fk[3];
-    Real       svec[3];
-    const Real p = dot3(rij, rkj) / (rkjlen * rkjlen);
-    const Real q = dot3(rkl, rkj) / (rkjlen * rkjlen);
+    const Real p = dot(rij, rkj) / (rkjlen * rkjlen);
+    const Real q = dot(rkl, rkj) / (rkjlen * rkjlen);
+
+    // Cartesian forces on the four atoms, hartree/bohr.
+    Vector3 Fi;
+    Vector3 Fj;
+    Vector3 Fk;
+    Vector3 Fl;
     for (int x = 0; x < 3; ++x) {
-        Fi[x]   = a * m[x];
-        Fl[x]   = b * n[x];
-        svec[x] = p * Fi[x] - q * Fl[x];
-        Fj[x]   = -Fi[x] + svec[x];
-        Fk[x]   = -Fl[x] - svec[x];
+        Fi[x]        = a * m[x];
+        Fl[x]        = b * n[x];
+        const Real s = p * Fi[x] - q * Fl[x];
+        Fj[x]        = -Fi[x] + s;
+        Fk[x]        = -Fl[x] - s;
     }
     for (int x = 0; x < 3; ++x) {
         dV[3 * t.i + x] -= Fi[x];

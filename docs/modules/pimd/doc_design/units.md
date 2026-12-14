@@ -1,12 +1,14 @@
 # Physical units and isotope masses
 
-The [JSON reader](../../../../src/pimd/core/io/input.cpp) converts inputs once during setup. MD and ring-polymer setup use the same conversions. The [MD guide](../doc_guide/md.md#units-and-isotopes) lists the accepted JSON forms. Scalar fields require positive finite values. Positions can have either sign or be zero. Unknown units, malformed numbers, extra tokens and nonfinite results fail before propagation.
+The [JSON reader](../../../../src/pimd/core/io/input.cpp) converts inputs once during setup. MD and ring-polymer setup use the same conversions. The [MD guide](../doc_guide/md.md#units-and-isotopes) lists the accepted JSON forms. Time steps, thermal energies, masses and frictions must be positive and finite. Positions and external pressure may have either sign or be zero. Unknown units, malformed numbers, extra tokens and nonfinite results fail before propagation.
 
 ## Unit conversions
 
 Construct a [Unit](../../../../src/pimd/core/math/physics.h) with a quantity and a case-sensitive symbol. Reuse it across array entries. For example, `units::to_atomic(x, {units::Quantity::length, "Å"})` returns a length in bohr. Use `from_atomic` for the reverse direction. The [conversion table](../../../../src/pimd/core/math/physics.cpp) also covers area, volume, frequency, angular frequency, energy, velocity, force, pressure and mass density for C++ callers. Each symbol represents a complete unit. A JSON field accepts only the units in its guide.
 
 Friction is an inverse time. Frequency counts cycles and angular frequency counts radians in the supplied interval. Each converts to its own count per atomic time. The library does not infer a conversion between them. Spectroscopic `cm^-1` denotes energy through $E=hc\tilde{\nu}$ with Planck's constant $h$, the speed of light $c$ and wavenumber $\tilde{\nu}$. A temperature in kelvin gives $k_\mathrm{B}T$ in hartree. Energy units specify this thermal energy directly. A molar energy is divided by the Avogadro constant once to obtain energy per particle. One thermochemical kcal is 4184 J.
+
+The [NPT input](../doc_guide/md.md#run-at-constant-pressure) accepts external pressure as a bare number in $E_\mathrm{h}/a_0^3$ or a value with `au`, `Pa`, `bar`, `atm` or `GPa`. One bar is $10^5$ Pa and one atmosphere is 101325 Pa. The scalar strain inertia $W$ is a bare number in $m_e a_0^2$. Both baths take the same thermal energy. The [input tests](../../../../tests/pimd/md/npt_restart.cpp) check pressure conversion against the SI length and energy scales directly.
 
 ## CODATA 2022
 

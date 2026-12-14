@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "../topology_builder.h"
+#include "core/math/Vector3.h"
 
 namespace psiqmd::pimd::generalff {
 namespace {
@@ -206,12 +207,30 @@ void read_inpcrd(const std::string& path, int natom, std::vector<Real>& xyz_ang,
     }
 }
 
-// A 90 degree angle must not introduce off-diagonal roundoff in a rectangular box.
+// AMBER's lengths and opposite angles define the x-aligned, right-handed
+// cell. Keep a nominal right angle exactly orthogonal for the diagonal path.
 void box6_to_tensor_au(const Real box6[6], Real box_tensor[9]) {
+    Vector3 length;  // Lattice vector lengths in bohr.
+    Vector3 cosine;  // Cosines of alpha, beta and gamma.
     for (int axis = 0; axis < 3; ++axis) {
-        if (box6[axis + 3] != 90.0) { throw std::invalid_argument("generalff requires orthorhombic AMBER cells"); }
-        box_tensor[4 * axis] = units::amber_length(box6[axis]);
+        const Real angle = box6[axis + 3];
+        length[axis]     = units::amber_length(box6[axis]);
+        if (!(length[axis] > 0 && std::isfinite(length[axis]) && angle > 0 && angle < 180)) {
+            throw std::invalid_argument("invalid AMBER cell length or angle");
+        }
+        cosine[axis] = angle == 90 ? 0 : std::cos(angle * (psiqmd::pimd::units::pi / 180));
     }
+    const Real sin_gamma = std::sqrt(1 - cosine[2] * cosine[2]);
+    if (!(sin_gamma > 0)) { throw std::invalid_argument("singular AMBER cell angle"); }
+    const Real cy  = (cosine[0] - cosine[1] * cosine[2]) / sin_gamma;
+    const Real cz2 = 1 - cosine[1] * cosine[1] - cy * cy;
+    if (!(cz2 > 0)) { throw std::invalid_argument("inconsistent AMBER cell angles"); }
+    box_tensor[0] = length[0];
+    box_tensor[1] = length[1] * cosine[2];
+    box_tensor[2] = length[2] * cosine[1];
+    box_tensor[4] = length[1] * sin_gamma;
+    box_tensor[5] = length[2] * cy;
+    box_tensor[8] = length[2] * std::sqrt(cz2);
 }
 
 // Only dihedral offsets three and four can carry sign flags.

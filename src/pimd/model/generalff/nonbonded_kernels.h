@@ -12,9 +12,7 @@
  * Coulomb primitives are owned by ../electrostatics/coulomb_pair.h.
  */
 
-#include <cmath>
-
-#include "core/types/scalar.h"
+#include "core/math/Vector3.h"
 
 namespace psiqmd::pimd::generalff {
 namespace nonbonded {
@@ -30,9 +28,9 @@ inline void lj_term(Real r2, Real C12, Real C6, Real& E, Real& dEdr_over_r) {
 
 /// Distribute a pair's accumulated (dU/dr)/r into the gradient and virial.
 /// `d` is the displacement r_i - r_j; force on i is -(dU/dr)/r * d.
-inline void scatter_pair(int i, int j, const Real d[3], Real dEdr_over_r, Real* dV, Real* vir) {
+inline void scatter_pair(int i, int j, const Vector3& d, Real dEdr_over_r, Real* dV, Real* vir) {
     if (dV == nullptr) { return; }
-    Real Fi[3];
+    Vector3 Fi;  // Force on atom i, hartree/bohr.
     for (int a = 0; a < 3; ++a) {
         const Real g = dEdr_over_r * d[a];
         dV[3 * i + a] += g;

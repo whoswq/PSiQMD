@@ -20,16 +20,17 @@
         // maps integer modes to H^{-T} modes in the project column convention.
         // This private adapter uses HAVE_MPI=0: every sign partner is local.
         const Real* h = boxInv[0];
-        Real Vxx = 0, Vxy = 0, Vyy = 0, Vxz = 0, Vyz = 0, Vzz = 0;
-#pragma omp parallel for reduction(+ : energy, Vxx, Vxy, Vyy, Vxz, Vyz, Vzz) num_threads(nThreads)
-        for (size_t index = 0; index < count; ++index) {
+        struct Sum {
+            Real energy = 0, xx = 0, xy = 0, yy = 0, xz = 0, yz = 0, zz = 0;
+        };
+        const auto convolve = [&](size_t index, Sum& sum) {
             const int kx = (index % nxz) / myNz;
             const int ky = index / nxz;
             const int kz = index % myNz;
             const int mx = xMVals[kx], my = yMVals[ky], mz = zMVals[kz];
             // Exactly one thread owns each complete +/- block, including axes
             // whose zero frequency has a single constant basis function.
-            if (mx < 0 || my < 0 || mz < 0 || (mx == 0 && my == 0 && mz == 0)) continue;
+            if (mx < 0 || my < 0 || mz < 0 || (mx == 0 && my == 0 && mz == 0)) return;
             const int m[3] = {mx, my, mz};
             const int origin[3] = {kx, ky, kz};
             int bit[3] = {0, 0, 0};
@@ -68,17 +69,36 @@
                 const Real prefactor = volPrefac * radial * xMods[kx] * yMods[ky] * zMods[kz];
                 const Real influence = prefactor * std::get<0>(gammas);
                 const Real density2 = std::norm(density);
-                energy += influence * density2;
+                sum.energy += influence * density2;
                 const Real virialTerm = prefactor * std::get<1>(gammas) / norm2 * density2;
-                Vxx += virialTerm*vx*vx; Vxy += virialTerm*vx*vy; Vyy += virialTerm*vy*vy;
-                Vxz += virialTerm*vx*vz; Vyz += virialTerm*vy*vz; Vzz += virialTerm*vz*vz;
+                sum.xx += virialTerm*vx*vx; sum.xy += virialTerm*vx*vy; sum.yy += virialTerm*vy*vy;
+                sum.xz += virialTerm*vx*vz; sum.yz += virialTerm*vy*vz; sum.zz += virialTerm*vz*vz;
                 for (int basis = 0; basis < blockSize; ++basis)
                     convolved[basis] += (std::conj(transform[signs][basis]) * (influence*density)).real();
             }
             // All old coefficients have been read before any output is written.
             for (int basis = 0; basis < blockSize; ++basis) gridPtrOut[address[basis]] = convolved[basis];
+        };
+        // A virial can drive the next cell update. An OpenMP reduction
+        // allows different summation orders on replay. Combine one subtotal
+        // per contiguous range in index order, keeping convolution parallel.
+        const size_t width = count / nThreads;
+        const size_t extra = count % nThreads;
+        Sum total;
+#pragma omp parallel for ordered schedule(static, 1) num_threads(nThreads)
+        for (int part = 0; part < nThreads; ++part) {
+            const size_t first = part * width + std::min<size_t>(part, extra);
+            const size_t last = first + width + (static_cast<size_t>(part) < extra);
+            Sum local;
+            for (size_t index = first; index < last; ++index) convolve(index, local);
+#pragma omp ordered
+            {
+                total.energy += local.energy;
+                total.xx += local.xx; total.xy += local.xy; total.yy += local.yy;
+                total.xz += local.xz; total.yz += local.yz; total.zz += local.zz;
+            }
         }
-        energy /= 2;
-        virial[0][0] += energy - Vxx; virial[0][1] -= Vxy; virial[0][2] += energy - Vyy;
-        virial[0][3] -= Vxz; virial[0][4] -= Vyz; virial[0][5] += energy - Vzz;
+        energy = (energy + total.energy) / 2;
+        virial[0][0] += energy - total.xx; virial[0][1] -= total.xy; virial[0][2] += energy - total.yy;
+        virial[0][3] -= total.xz; virial[0][4] -= total.yz; virial[0][5] += energy - total.zz;
         return energy;

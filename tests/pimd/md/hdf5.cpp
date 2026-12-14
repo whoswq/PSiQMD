@@ -5,7 +5,6 @@
 #include "../check.h"
 #include "core/io/hdf5_io.h"
 #include "model/ModelFactory.h"
-#include "solver/md/MdSolver.h"
 #include "solver/md/io/MdIO.h"
 
 namespace {
@@ -60,7 +59,7 @@ void exercise(const fs::path& root) {
     live.state.particles.position    = model->reference_position();
     live.state.particles.momentum[0] = 11;
     live.run.rng.discard(9);
-    writer.open(live.run, false);
+    writer.open(live, false);
     writer.record(0, live.state, {42, 7, 49});
     reject<std::logic_error>("committed", [&] { writer.write_checkpoint(live); });
     live.run.next_step = 4;
@@ -88,7 +87,7 @@ void exercise(const fs::path& root) {
               restored.state.particles.momentum[0] == 11,
           "previous checkpoint lost or segment not reset");
     // A caller can pass a new state on each record. A short array must never publish a row.
-    writer.open(RunState(2026, 1), false);
+    writer.open({RunState(2026, 1), MdState(9)}, false);
     reject("width", [&] { writer.record(0, MdState(8), {42, 7, 49}); });
     writer.close();
     auto failed = h5::open_file_readonly(root / "trajectory_000001.h5");

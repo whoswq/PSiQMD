@@ -2,7 +2,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "PeriodicCell.h"
+#include "core/math/Vector3.h"
 #include "orthorhombic.h"
 
 namespace psiqmd::pimd {
@@ -20,23 +21,26 @@ namespace psiqmd::pimd {
 // This validates input arithmetic; it does not alter coordinates or accept a
 // partial pair result when an input difference cannot be represented.
 template <class CoordGetter>
-bool coordinates_have_finite_differences(int n_site, const CoordGetter& coord, const Real* inverse_lengths = nullptr,
-                                         std::array<Real, 3>* spans = nullptr) {
+bool coordinates_have_finite_differences(int n_site, const CoordGetter& coord, const Vector3* inverse_lengths = nullptr,
+                                         Vector3* spans = nullptr) {
     if (spans) { *spans = {}; }
     if (n_site == 0) { return true; }
     for (int d = 0; d < 3; ++d) {
-        Real low = coord(0, d), high = low;
+        Real low  = coord(0, d);
+        Real high = low;
         for (int i = 0; i < n_site; ++i) {
             const Real value = coord(i, d);
             if (!std::isfinite(value)) { return false; }
             low  = std::min(low, value);
             high = std::max(high, value);
         }
-        if (spans) { (*spans)[d] = high - low; }
+        const Real span = high - low;
+        if (!std::isfinite(span)) { return false; }
+        if (spans) { (*spans)[d] = span; }
         // Positive inverse lengths make the extrema sufficient for all scaled coordinates.
-        if (!std::isfinite(high - low) || (inverse_lengths && (!std::isfinite(low * inverse_lengths[d]) ||
-                                                               !std::isfinite(high * inverse_lengths[d])))) {
-            return false;
+        if (inverse_lengths) {
+            const Real inverse = (*inverse_lengths)[d];
+            if (!std::isfinite(low * inverse) || !std::isfinite(high * inverse)) { return false; }
         }
     }
     return true;
@@ -65,7 +69,7 @@ struct NeighborClusterPair {
     std::uint32_t lane_mask = 0u;
 };
 
-// Orthorhombic Verlet half-list. Each cluster has four lanes. Recompute
+// Periodic Verlet half-list. Each cluster has four lanes. Recompute
 // physical distances and apply the cutoff on each use of the padded tiles.
 // Cluster order and all borrowed views expire when update_if_needed rebuilds.
 class NeighborList {
@@ -82,9 +86,11 @@ class NeighborList {
 
     const NeighborListStats& stats() const { return stats_; }
     bool                     valid() const { return valid_; }
-    int                      n_site() const { return n_site_; }
-    Real                     cutoff() const { return cutoff_; }
-    Real                     skin() const { return skin_; }
+    // Discard the generation while retaining workspace for the next build.
+    void invalidate() { valid_ = false; }
+    int  n_site() const { return n_site_; }
+    Real cutoff() const { return cutoff_; }
+    Real skin() const { return skin_; }
 
     // Cluster-order layout for dense NxM tile kernels.
     int n_cluster() const { return n_cluster_; }
@@ -107,10 +113,16 @@ class NeighborList {
         }
     }
 
+    // Positions [N,3] in bohr, site then xyz. Exact cell changes invalidate
+    // the generation. Reuse after a move requires a conservative skin bound.
+    // Request a new order after any motion for history-independent sums.
+    bool update_if_needed(ConstView positions, const PeriodicCell& cell, Real cutoff, Real skin,
+                          bool reorder_after_motion = false);
+
     // Return true on a new generation. Invalid input leaves the previous list intact.
     template <typename CoordGetter>
-    bool update_if_needed(int n_site, const CoordGetter& coord, const std::array<Real, 3>& lengths,
-                          const std::array<Real, 3>& inverse, Real cutoff, Real skin) {
+    bool update_if_needed(int n_site, const CoordGetter& coord, const Vector3& lengths, const Vector3& inverse,
+                          Real cutoff, Real skin) {
         if (n_site < 0 || n_site > std::numeric_limits<int>::max() / kClusterSize || !(cutoff > 0) || !(skin >= 0) ||
             !std::isfinite((cutoff + skin) * (cutoff + skin))) {
             throw std::invalid_argument("invalid neighbor-list size or radius");
@@ -120,8 +132,8 @@ class NeighborList {
                 throw std::invalid_argument("invalid orthorhombic neighbor-list box lengths");
             }
         }
-        std::array<Real, 3> spans;
-        if (!coordinates_have_finite_differences(n_site, coord, inverse.data(), &spans)) {
+        Vector3 spans;
+        if (!coordinates_have_finite_differences(n_site, coord, &inverse, &spans)) {
             throw std::invalid_argument("nonfinite neighbor-list coordinate difference");
         }
 
@@ -130,11 +142,10 @@ class NeighborList {
         const Real current_error = coordinate_subtraction_error(spans);
 
         ++stats_.check_count;
-        if (valid_ && n_site_ == n_site && cutoff_ == cutoff && skin_ == skin &&
-            !needs_orthorhombic_rebuild(n_site, coord, lengths, current_error)) {
+        if (valid_ && !triclinic_ && n_site_ == n_site && cutoff_ == cutoff && skin_ == skin &&
+            lengths == box_lengths_ && !needs_orthorhombic_rebuild(n_site, coord, lengths, current_error)) {
             return false;
         }
-        build_spans_       = spans;
         subtraction_error_ = current_error;
         build(n_site, coord, lengths, inverse, cutoff, skin);
         ++stats_.rebuild_count;
@@ -158,20 +169,8 @@ class NeighborList {
     }
 
     template <typename CoordGetter>
-    bool needs_orthorhombic_rebuild(int n_site, const CoordGetter& coord, const std::array<Real, 3>& box_lengths,
+    bool needs_orthorhombic_rebuild(int n_site, const CoordGetter& coord, const Vector3& box_lengths,
                                     Real current_error) {
-        Real box_delta2 = 0.0;
-        for (int idim = 0; idim < 3; ++idim) {
-            const std::size_t uidim = static_cast<std::size_t>(idim);
-            const Real        dbox  = box_lengths[uidim] - box_lengths_[uidim];
-            // A raw pair that spans multiple cells can change its wrapped
-            // distance by more than |dbox|, even when both sites are stationary.
-            // Apply the one-cell motion bound only when one image suffices.
-            if (dbox != 0 && build_spans_[uidim] >= 1.5 * box_lengths[uidim]) { return true; }
-            box_delta2 += dbox * dbox;
-        }
-        const Real box_delta = std::sqrt(box_delta2);
-
         Real max_raw_dr2 = 0.0;
         for (int isite = 0; isite < n_site; ++isite) {
             const int  off     = 3 * isite;
@@ -183,16 +182,16 @@ class NeighborList {
         }
         // Bound temporal subtraction before folding, even for a complete box
         // crossing that rounds to zero after folding. The margin affects reuse only.
-        const Real raw_motion = 2.0 * std::sqrt(max_raw_dr2) + box_delta;
+        const Real raw_motion = 2.0 * std::sqrt(max_raw_dr2);
         const Real margin     = distance_roundoff(raw_motion);
         if (!exhausts_skin(round_up(raw_motion + margin), current_error)) { return false; }
 
         // In particular, a zero buffer permits reuse of an identical frame.
         // A squared displacement alone cannot distinguish it from underflow.
-        if (max_raw_dr2 == 0.0 && box_lengths == box_lengths_) {
+        if (max_raw_dr2 == 0.0) {
             for (int i = 0; i < n_site; ++i) {
-                const Real now[3] = {coord(i, 0), coord(i, 1), coord(i, 2)};
-                if (std::memcmp(now, last_pos_.data() + 3 * i, sizeof(now)) != 0) { return true; }
+                const Vector3 now{coord(i, 0), coord(i, 1), coord(i, 2)};
+                if (std::memcmp(now.data(), last_pos_.data() + 3 * i, now.size() * sizeof(Real)) != 0) { return true; }
             }
             return false;
         }
@@ -209,13 +208,12 @@ class NeighborList {
             const Real wrapped_dr2 = dx * dx + dy * dy + dz * dz;
             max_wrapped_dr2        = std::max(max_wrapped_dr2, wrapped_dr2);
         }
-        const Real motion = 2.0 * std::sqrt(max_wrapped_dr2) + box_delta;
+        const Real motion = 2.0 * std::sqrt(max_wrapped_dr2);
         return exhausts_skin(round_up(motion + margin), current_error);
     }
 
     template <typename CoordGetter>
-    void build(int n_site, const CoordGetter& coord, const std::array<Real, 3>& box_lengths,
-               const std::array<Real, 3>& box_inv_lengths, Real cutoff, Real skin) {
+    void begin_build(int n_site, const CoordGetter& coord, Real cutoff, Real skin) {
         valid_                      = false;
         stats_.cluster_pair_count   = 0;
         stats_.candidate_pair_count = 0;
@@ -235,7 +233,13 @@ class NeighborList {
         n_cluster_ = 0;
         cutoff_    = cutoff;
         skin_      = skin;
+    }
 
+    template <typename CoordGetter>
+    void build(int n_site, const CoordGetter& coord, const Vector3& box_lengths, const Vector3& box_inv_lengths,
+               Real cutoff, Real skin) {
+        begin_build(n_site, coord, cutoff, skin);
+        triclinic_            = false;
         const Real cutoff_nb  = cutoff + skin;
         const Real cutoff_nb2 = cutoff_nb * cutoff_nb;
         box_lengths_          = box_lengths;
@@ -245,6 +249,10 @@ class NeighborList {
         valid_                    = true;
         stats_.cluster_pair_count = cluster_pairs.size();
     }
+
+    bool          needs_triclinic_rebuild(ConstView positions, Real current_error) const;
+    void          build_triclinic_grid(const PeriodicCell& cell);
+    std::uint32_t triclinic_lane_mask(int ic, int jc, const PeriodicCell& cell, Real radius2);
 
     template <typename CoordGetter>
     void store_last_pos(const int n_site, const CoordGetter& coord) {
@@ -259,9 +267,8 @@ class NeighborList {
     // ---- orthorhombic spatial-sorted build ---------------------------------
 
     template <typename CoordGetter>
-    void build_orthorhombic_sorted(const int n_site, const CoordGetter& coord, const std::array<Real, 3>& box_lengths,
-                                   const std::array<Real, 3>& box_inv_lengths, const Real cutoff_nb,
-                                   const Real cutoff_nb2) {
+    void build_orthorhombic_sorted(const int n_site, const CoordGetter& coord, const Vector3& box_lengths,
+                                   const Vector3& box_inv_lengths, const Real cutoff_nb, const Real cutoff_nb2) {
         const Real lx = box_lengths[0];
         const Real ly = box_lengths[1];
         const Real lz = box_lengths[2];
@@ -359,10 +366,10 @@ class NeighborList {
         cluster_center_.resize(n_cluster_);
         cluster_half_extent_.resize(n_cluster_);
         for (int c = 0; c < n_cluster_; ++c) {
-            const int           base  = c * kClusterSize;
-            const int           first = cluster_to_site_[base];
-            std::array<Real, 3> lo    = {wx_[first], wy_[first], wz_[first]};
-            auto                hi    = lo;
+            const int base  = c * kClusterSize;
+            const int first = cluster_to_site_[base];
+            Vector3   lo    = {wx_[first], wy_[first], wz_[first]};
+            auto      hi    = lo;
             for (int lane = 1; lane < kClusterSize; ++lane) {
                 const int site = cluster_to_site_[base + lane];
                 if (site < 0) { break; }
@@ -401,8 +408,8 @@ class NeighborList {
     }
 
     template <bool SingleImage>
-    void build_cluster_pairs(const std::array<Real, 3>& box_lengths, const std::array<Real, 3>& box_inv_lengths,
-                             const Real cutoff_nb, const Real cutoff_nb2, const Real search_cutoff) {
+    void build_cluster_pairs(const Vector3& box_lengths, const Vector3& box_inv_lengths, const Real cutoff_nb,
+                             const Real cutoff_nb2, const Real search_cutoff) {
         const Real lx             = box_lengths[0];
         const Real ly             = box_lengths[1];
         const Real lz             = box_lengths[2];
@@ -577,7 +584,7 @@ class NeighborList {
         return round_up(round_up(16 * std::numeric_limits<Real>::epsilon() * radius) + std::ldexp(1.0, -509));
     }
     // Reuse extrema from input validation instead of rescanning the coordinates.
-    static Real coordinate_subtraction_error(const std::array<Real, 3>& spans) {
+    static Real coordinate_subtraction_error(const Vector3& spans) {
         Real error = 0;
         for (Real span : spans) {
             const Real axis =
@@ -602,7 +609,6 @@ class NeighborList {
     // Geometry and site order at the last build. N sites occupy C four-lane clusters.
     bool                       adjacent_images_only_ = false;
     ColumnLayout               column_layout_        = ColumnLayout::OneClusterPerColumn;
-    std::array<Real, 3>        build_spans_{};    // Cartesian ranges in bohr
     std::vector<unsigned char> cluster_sizes_;    // [C] real lanes in each cluster
     std::vector<Real>          last_pos_;         // [N,3] bohr, original order, xyz contiguous
     std::vector<int>           cluster_to_site_;  // [4*C] site index or -1 for padding
@@ -616,23 +622,35 @@ class NeighborList {
     std::vector<int>  col_fill_;   // [columns + 1] counting-sort cursor
     std::vector<int>  col_atoms_;  // [N] site indices in column order
 
+    // Occupied bins of the reduced fractional grid. Each contains one or
+    // more consecutive four-lane clusters, with padding only at its end.
+    struct BinRange {
+        PeriodicCell::Bin index;  // [3] periodic integer bin coordinates
+        int               begin;  // first cluster in the bin
+        int               end;    // one past the last cluster
+    };
+    std::vector<std::pair<PeriodicCell::Bin, int>> bin_sites_;         // [N] bin and original site ID
+    std::vector<BinRange>                          bins_;              // [occupied bins] sorted by bin coordinates
+    Matrix3                                        triclinic_cell_{};  // [3,3] cell at the last triclinic build, bohr
+    bool                                           triclinic_ = false;
+
     // Bounding boxes and search grid for the current build.
-    std::vector<Real>                cluster_x_;            // [4*C] x in bohr, lane contiguous
-    std::vector<Real>                cluster_y_;            // [4*C] y in bohr
-    std::vector<Real>                cluster_z_;            // [4*C] z in bohr
-    std::vector<std::array<Real, 3>> cluster_center_;       // [C,3] centers in bohr
-    std::vector<std::array<Real, 3>> cluster_half_extent_;  // [C,3] half-widths in bohr
-    std::vector<int>                 cell_of_cluster_;      // [C] grid cell index
-    std::vector<int>                 candidate_cells_;      // distinct cells searched for one cluster
-    std::vector<int>                 scell_head_;           // search-grid cell heads (clusters)
-    std::vector<int>                 scell_next_;           // search-grid linked list (clusters)
-    std::array<Real, 3>              box_lengths_{};
-    Real                             cutoff_            = 0.0;
-    Real                             skin_              = 0.0;
-    int                              n_site_            = 0;
-    int                              n_cluster_         = 0;
-    bool                             valid_             = false;
-    Real                             subtraction_error_ = 0.0;
+    std::vector<Real>    cluster_x_;            // [4*C] x in bohr, lane contiguous
+    std::vector<Real>    cluster_y_;            // [4*C] y in bohr
+    std::vector<Real>    cluster_z_;            // [4*C] z in bohr
+    std::vector<Vector3> cluster_center_;       // [C,3] centers in bohr
+    std::vector<Vector3> cluster_half_extent_;  // [C,3] half-widths in bohr
+    std::vector<int>     cell_of_cluster_;      // [C] grid cell index
+    std::vector<int>     candidate_cells_;      // distinct cells searched for one cluster
+    std::vector<int>     scell_head_;           // search-grid cell heads (clusters)
+    std::vector<int>     scell_next_;           // search-grid linked list (clusters)
+    Vector3              box_lengths_{};
+    Real                 cutoff_            = 0.0;
+    Real                 skin_              = 0.0;
+    int                  n_site_            = 0;
+    int                  n_cluster_         = 0;
+    bool                 valid_             = false;
+    Real                 subtraction_error_ = 0.0;
 
     NeighborListStats stats_;
 };

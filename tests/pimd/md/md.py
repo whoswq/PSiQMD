@@ -164,6 +164,14 @@ def cli(case, root):
             expected = [defaults[atom] / 0.0005485799090441 for atom in system["atom_types"] for _ in range(3)]
             assert system["physical_mass"] == expected
     case["model"]["species"] = "#h2o"
+    obabo = deepcopy(case)
+    obabo["solver"]["integrator"] = "OBABO"
+    run(obabo, root / "obabo")
+    verify(root / "obabo", 9)
+    with h5py.File(root / "obabo/trajectory_000000.h5") as file:
+        assert json.loads(file.attrs["definition"])["solver"]["integrator"] == "OBABO"
+    del obabo["thermostat"]
+    run(obabo, root / "obabo_without_bath", error="requires a Langevin thermostat")
     isotope_cases(case, root)
     frame_selection(case, root)
     coordinates = deepcopy(case)
@@ -210,9 +218,7 @@ def cli(case, root):
                                         {"solver": {"integrator": "BAOAB"}})):
         run(incomplete, root / f"missing{index}", error="ntraj")
     mismatched = restart_case(case, root / "ch2o/checkpoint_000000.h5")
-    mismatched["model"]["species"] = "#nh3"
-    mismatched["system"] = {"dimension": 3, "physical_mass": [1800] * 12}
-    run(mismatched, root / "mismatched", error="incompatible MD import")
+    run(mismatched, root / "mismatched", error="shape")
     silent = deepcopy(case)
     silent["control"].update(initial_sample=False, sample_interval=0)
     silent["output"]["frame_fields"] = []
@@ -250,7 +256,30 @@ def compare_endpoint(first, second):
                 np.testing.assert_array_equal(ref[field][:], saved[field][:])
 
 
+def obabo_restart(case, root):
+    # The first segment must finish its second half bath before publishing step 5.
+    full = deepcopy(case)
+    full["solver"]["integrator"] = "OBABO"
+    full["control"]["sample_interval"] = 1
+    full["output"]["frame_interval"] = 1
+    run(full, root / "obabo_full")
+    first = deepcopy(full)
+    first["control"]["nstep"] = 5
+    run(first, root / "obabo_first")
+    second = restart_case(full, root / "obabo_first/checkpoint_000000.h5", True)
+    second["control"]["nstep"] = 7
+    second["random"]["seed"] = 11
+    run(second, root / "obabo_second")
+    compare_endpoint(root / "obabo_full", root / "obabo_second")
+    with h5py.File(root / "obabo_full/trajectory_000000.h5") as ref:
+        for name, rows in (("first", slice(0, 6)), ("second", slice(5, 13))):
+            with h5py.File(root / f"obabo_{name}/trajectory_000000.h5") as segment:
+                for field in (*FRAME_FIELDS, "potential_energy", "kinetic_energy", "total_energy"):
+                    np.testing.assert_array_equal(ref[field][rows], segment[field][:], err_msg=field)
+
+
 def restart(case, root):
+    obabo_restart(case, root)
     run(case, root / "full")
     part = deepcopy(case)
     part["control"]["nstep"] = 5
@@ -270,7 +299,7 @@ def restart(case, root):
         np.testing.assert_array_equal(segment["sample_step"][:], np.arange(8))
         for field in ("position", "momentum"):
             np.testing.assert_array_equal(segment[field][0], saved[field][:])
-        assert json.loads(segment.attrs["definition"])["random"] == {"seed": 2026, "restore_rng": True}
+        assert json.loads(segment.attrs["definition"])["random"] == {"restore_rng": True}
     assert standalone.read_bytes() == original
 
     # Earlier v3 files carry atomic coordinates and momenta without the provenance attribute.
@@ -286,19 +315,25 @@ def restart(case, root):
         for field in ("position", "momentum"):
             np.testing.assert_array_equal(saved[field][0], source[field][-1])
     run(restart_case(case, trajectory, True), root / "no_rng", error="restore_rng")
-    for field in ("frame_time", "valid_sample_count", "valid_frame_count"):
+    earlier = root / "earlier.h5"
+    earlier.write_bytes(trajectory.read_bytes())
+    with h5py.File(earlier, "r+") as f:
+        f.attrs.modify("valid_frame_count", 1)
+        del f.attrs["definition"]
+        del f["frame_time"]
+    run(restart_case(case, earlier), root / "earlier")
+    with h5py.File(trajectory) as src, h5py.File(root / "earlier/trajectory_000000.h5") as dst:
+        for field in ("position", "momentum"):
+            np.testing.assert_array_equal(dst[field][0], src[field][0])
+    for field, message in (("valid_frame_count", "frame"), ("momentum", "momentum")):
         damaged = root / f"{field}.h5"
         damaged.write_bytes(trajectory.read_bytes())
         with h5py.File(damaged, "r+") as f:
-            if field == "frame_time":
-                f[field][-1] = -1
-            elif field == "valid_frame_count":
-                # Rolling both attributes back to step zero must not hide a later published frame.
-                f.attrs.modify(field, 1)
-                f.attrs.modify("last_frame_step", 0)
+            if field == "valid_frame_count":
+                f.attrs.modify(field, len(f["position"]) + 1)
             else:
-                f.attrs.modify(field, 1)
-        run(restart_case(case, damaged), root / field, error="frame")
+                del f[field]
+        run(restart_case(case, damaged), root / field, error=message)
     # With no step-zero sample, the sample at step 6 still points to the frame at step 4.
     periodic = deepcopy(case)
     periodic["control"].update(nstep=6, initial_sample=False)
@@ -310,10 +345,10 @@ def restart(case, root):
         np.testing.assert_array_equal(dst["position"][0], src["position"][-1])
 
     frame["restart"]["momentum"] = False
+    run(frame, root / "obsolete_momentum", error="restart.momentum")
+    del frame["restart"]["momentum"]
     frame["initialization"] = {"momentum": [0.25] * 9}
-    run(frame, root / "explicit_p")
-    with h5py.File(root / "explicit_p/trajectory_000000.h5") as saved:
-        np.testing.assert_array_equal(saved["momentum"][0], [0.25] * 9)
+    run(frame, root / "explicit_p", error="either restart or initialization")
 
     changed = restart_case(case, checkpoint)
     changed["system"]["isotopes"] = ["2H", "16O", "2H"]
@@ -332,16 +367,20 @@ def restart(case, root):
     bad["restart"]["mode"] = "resume"
     run(bad, root / "obsolete", error="restart.mode")
 
-    for key, message in [("format_version", "unsupported"), ("units", "units"), ("trajectory_id", "trajectory"),
+    # Only the new segment's schedule controls the run.
+    with h5py.File(standalone, "r+") as f:
+        f.attrs.modify("step", 99)
+        f.attrs.modify("trajectory_id", 1)
+        del f.attrs["definition"]
+    run(new, root / "different_source_step")
+    compare_endpoint(root / "joined", root / "different_source_step")
+
+    for key, message in [("format_version", "unsupported"), ("units", "units"),
                          ("position", "nonfinite"), ("momentum", "momentum"), ("rng_state", "cursor"),
-                         ("step", "step"), ("shape", "shape"), ("representation", "incompatible")]:
+                         ("shape", "shape")]:
         standalone.write_bytes(original)
         with h5py.File(standalone, "r+") as f:
-            if key == "representation":
-                d = json.loads(f.attrs["definition"])
-                d["solver"]["representation"] = "normal_mode"
-                f.attrs.modify("definition", json.dumps(d))
-            elif key == "shape":
+            if key == "shape":
                 del f["position"]
                 f.create_dataset("position", (1,), dtype="float64")
             elif key == "momentum":
@@ -352,7 +391,7 @@ def restart(case, root):
             elif key == "rng_state":
                 f[key][-1] = 999
             else:
-                f.attrs.modify(key, {"trajectory_id": 1, "units": "unknown", "step": 99, "format_version": 2}[key])
+                f.attrs.modify(key, {"units": "unknown", "format_version": 2}[key])
         run(new, root / f"bad_{key}", error=message)
     standalone.write_bytes(original)
     with h5py.File(standalone, "r+") as f:
@@ -368,8 +407,7 @@ def restart(case, root):
     compare(root / "fresh_rng", root / "direct")
 
 
-def mpi(case, root):
-    case["control"]["ntraj"] = 5
+def compare_layouts(case, root):
     run(case, root / "serial")
     for mode, ranks in (("traj_para", 4), ("calc_para", 3), ("hybrid_para", 4)):
         run(case, root / mode, mode, ranks)
@@ -382,8 +420,18 @@ def mpi(case, root):
     new["control"]["nstep"] = 7
     run(new, root / "joined", "hybrid_para", 4)
     compare_endpoint(root / "serial", root / "joined")
+    return new
+
+
+def mpi(case, root):
+    case["control"]["ntraj"] = 5
+    obabo = deepcopy(case)
+    obabo["solver"]["integrator"] = "OBABO"
+    (root / "obabo").mkdir()
+    compare_layouts(obabo, root / "obabo")
+    new = compare_layouts(case, root)
     with h5py.File(root / "part/checkpoint_000001.h5", "r+") as f:
-        f.attrs.modify("trajectory_id", 0)
+        f["momentum"][0] = np.nan
     run(new, root / "fail", "hybrid_para", 4, error="trajectory 1")
     assert not (root / "fail/trajectory_000002.h5").exists()
     del case["random"]

@@ -4,7 +4,7 @@
 #include <limits>
 
 #include "../check.h"
-#include "solver/md/MdIntegrator.h"
+#include "solver/md/NvtIntegrator.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -37,7 +37,7 @@ void one_step_and_reversal() {
     state.particles.position[0] = 1.5;
     state.particles.momentum[0] = -0.5;
     refresh();
-    integrate_md_step(params, trajectory, refresh);
+    integrate_nve_step(params, state, refresh);
 
     // x1 = x0 + h*p0/m - h^2*k*x0/(2m), p1 = p0 - h*k*(x0+x1)/2.
     near(state.particles.position[0], 1.405, "Verlet position");
@@ -47,7 +47,7 @@ void one_step_and_reversal() {
     near(kinetic_energy(params, state), 0.4702530625, "kinetic energy at final momentum");
 
     state.particles.momentum[0] *= -1;
-    integrate_md_step(params, trajectory, refresh);
+    integrate_nve_step(params, state, refresh);
     near(state.particles.position[0], 1.5, "time-reversed position");
     near(state.particles.momentum[0], 0.5, "time-reversed momentum");
     check(calls == 3, "expected one preparation and one refresh per step");
@@ -59,8 +59,7 @@ void half_drift_rounding() {
     // A merged drift advances by one ulp and breaks the single-bead opendf ordering.
     const Array        masses{1};
     const MdParameters params(masses, std::numeric_limits<Real>::epsilon(), "velocity_verlet");
-    MdTrajectory       trajectory{RunState(2026, 0), MdState(1)};
-    auto&              state    = trajectory.state;
+    MdState            state(1);
     state.particles.position[0] = 1;
     state.particles.momentum[0] = 1;
     const auto free_particle    = [&] {
@@ -68,7 +67,7 @@ void half_drift_rounding() {
         state.force.gradient[0] = 0;
     };
     free_particle();
-    integrate_md_step(params, trajectory, free_particle);
+    integrate_nve_step(params, state, free_particle);
     check(state.particles.position[0] == 1, "two half drifts must round independently");
 }
 
@@ -76,8 +75,7 @@ Real maximum_relative_error(Step steps) {
     const Real         dt = 60.0 / steps;
     const Array        masses{mass};
     const MdParameters params(masses, dt, "velocity_verlet");
-    MdTrajectory       trajectory{RunState(2026, 0), MdState(1)};
-    auto&              state    = trajectory.state;
+    MdState            state(1);
     state.particles.position[0] = 1;
     state.particles.momentum[0] = 0;
     oscillator(state);
@@ -85,7 +83,7 @@ Real maximum_relative_error(Step steps) {
     Real       maximum = 0;
     const Real bound   = dt * dt * stiffness / (4 * mass);
     for (Step step = 1; step <= steps; ++step) {
-        integrate_md_step(params, trajectory, [&] { oscillator(state); });
+        integrate_nve_step(params, state, [&] { oscillator(state); });
         const Real energy = kinetic_energy(params, state) + state.force.energy[0];
         const Real error  = std::abs(energy - initial) / initial;
         // Verlet preserves p^2/(2m) + (1 - h^2*k/(4m)) U. At a turning point this bounds the true energy error.
@@ -100,23 +98,6 @@ Real maximum_relative_error(Step steps) {
 
 int main() {
     try {
-        const Array masses{1, 2};
-        reject("integrator", [&] { MdParameters(masses, 0.1, "unknown"); });
-        reject("thermostat", [&] { MdParameters(masses, 0.1, "BAOAB"); });
-        reject("thermostat", [&] { MdParameters(masses, 0.1, "velocity_verlet", LangevinInput{1, 1}); });
-        MdParameters params(masses, 0.1, "velocity_verlet");
-        MdState      wrong(1);
-        reject("dimensions", [&] { validate_md_state(params.mass.size(), wrong); });
-        MdState state(2);
-        for (auto* field :
-             {&state.particles.position, &state.particles.momentum, &state.force.gradient, &state.force.energy}) {
-            field->push_back(0);
-            reject("dimensions", [&] { validate_md_state(params.mass.size(), state); });
-            field->pop_back();
-            field->front() = std::numeric_limits<Real>::infinity();
-            reject("nonfinite", [&] { validate_md_values(state); });
-            field->front() = 0;
-        }
         one_step_and_reversal();
         half_drift_rounding();
         const Real coarse = maximum_relative_error(600);

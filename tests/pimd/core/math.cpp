@@ -2,6 +2,8 @@
 #include <limits>
 
 #include "../check.h"
+#include "core/math/Matrix3.h"
+#include "core/math/Vector3.h"
 #include "core/math/constants.h"
 #include "core/math/physics.h"
 #include "core/math/random.h"
@@ -9,6 +11,20 @@
 namespace {
 using namespace psiqmd::pimd;
 using namespace units;
+
+void vector_operations() {
+    Real       packed[]{0, 0, 0, 1, 2, -2};
+    const auto x = load_vector3(packed + 3);
+    packed[3]    = 0;
+    check(x == Vector3{1, 2, -2}, "owned xyz triple from a flat buffer");
+    const Vector3 y{4, -1, 2};
+    check(dot(x, y) == -2 && squared_norm(x) == 9 && norm(x) == 3, "dot product and Euclidean norm");
+    check(cross(x, y) == Vector3{2, -10, -9} && cross(y, x) == Vector3{-2, 10, 9}, "right-handed cross product");
+    check(cross(x, x) == Vector3{} && norm(Vector3{}) == 0, "collinear cross product and zero length");
+    const Matrix3 h{1, 2, 3, 4, 5, 6, 7, 8, 10};
+    check(trace(h) == 16, "matrix trace uses only the diagonal");
+    check(transform(h, x) == Vector3{-1, 2, 3}, "row-major matrix times column vector");
+}
 
 void conversions() {
     // Independent decimal arithmetic from the NIST 2022 table, using the
@@ -64,6 +80,7 @@ void conversions() {
 }  // namespace
 
 int main() {
+    vector_operations();
     conversions();
     using namespace psiqmd::pimd;
     using namespace units;
