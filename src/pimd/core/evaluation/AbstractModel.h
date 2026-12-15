@@ -85,6 +85,8 @@ class AbstractModel {
     // Normalized metadata for output. Empty defaults indicate a model without
     // a built-in system or reference geometry.
     virtual input::Json parameters() const { return input::Json::object(); }
+    /// Include any external force-field parameters needed to compare independent sampling windows.
+    virtual input::Json ensemble_parameters() const { return parameters(); }
     virtual System      default_system() const { return {}; }
     virtual Array       reference_position() const { return {}; }
     // Initial [d,d] cell in bohr, row-major with lattice vectors in columns.

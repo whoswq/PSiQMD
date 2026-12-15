@@ -12,6 +12,7 @@
 #include "core/state/PhaseSpace.h"
 #include "core/state/Trajectory.h"
 #include "solver/barostat/Barostat.h"
+#include "solver/bias/HarmonicSingleInsertionUmbrella.h"
 #include "solver/integrator/NptSplitting.h"
 #include "solver/integrator/NvtSplitting.h"
 #include "solver/pathintegral/Representation.h"
@@ -41,6 +42,7 @@ struct Settings {
     std::optional<BarostatParameters> barostat;                          ///< Present for NPT
     bool                              reduced   = false;                 ///< Couple only the anchor to cell changes
     Ppi                               ppi       = Ppi::off;              ///< Optional contractions for Trotter paths
+    std::optional<bias::UmbrellaInput> umbrella;                          ///< Single harmonic window, if selected
     Real                              sc_a      = 1. / 6;                ///< Chin outer weight parameter
     Real                              split_t   = .290886;               ///< G4 time fraction
     Real                              split_v   = .2973755755022226;     ///< G4 potential fraction
@@ -99,6 +101,7 @@ struct PimdState : PathIntegralState {
     Array                   virial;       ///< [P,3,3] bare affine derivative in hartree for NPT
     Array                   sampling;     ///< [P,D] corrected real-space gradient before averaging
     Array                   integration;  ///< [P,D] projected and normalized gradient
+    std::optional<bias::HarmonicSingleInsertionUmbrella> umbrella;     ///< Last force stage and private scratch
     PimdWorkspace           work;         ///< Temporary arrays reused between substeps and samples
 };
 using PimdTrajectory = Trajectory<PimdState>;

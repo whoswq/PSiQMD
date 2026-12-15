@@ -1,0 +1,2 @@
+add_library(pimd_bias STATIC HarmonicSingleInsertionUmbrella.cpp UmbrellaInput.cpp)
+target_link_libraries(pimd_bias PUBLIC pimd_cv)

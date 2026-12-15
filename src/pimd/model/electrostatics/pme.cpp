@@ -6,8 +6,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "core/math/PeriodicCell.h"
 #include "core/math/constants.h"
-#include "model/support/PeriodicCell.h"
 #include "self_correction.h"
 
 #if PSIPIMD_ENABLE_HELPME

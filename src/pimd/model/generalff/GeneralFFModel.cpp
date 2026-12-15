@@ -121,6 +121,29 @@ GeneralFFModel::GeneralFFModel(const Json& section) {
     if (topology_.has_box) { prepare_pairs(); }
 }
 
+// A path string can refer to different topology contents in different runs.
+// Record the effective force terms in atomic units only for multi-window analysis.
+Json GeneralFFModel::ensemble_parameters() const {
+    auto  data       = parameters_;
+    auto& terms      = data["topology"];
+    auto  exclusions = exclusion_pairs_;
+    std::sort(exclusions.begin(), exclusions.end());
+    terms["exclusions"] = exclusions;
+    for (const auto& a : topology_.atoms) { terms["atoms"].push_back({a.lj_type, a.charge, a.mol_id}); }
+    for (const auto& pair : topology_.lj.pairs) { terms["lj"].push_back({pair.C12, pair.C6}); }
+    for (const auto& pair : topology_.lj.pairs14) { terms["lj14"].push_back({pair.C12, pair.C6}); }
+    for (const auto& p : topology_.pairs14) { terms["pairs14"].push_back({p.i, p.j, p.scee, p.scnb}); }
+    for (const auto& b : topology_.bonds) { terms["bonds"].push_back({b.i, b.j, b.k, b.r0}); }
+    for (const auto& a : topology_.angles) {
+        terms["angles"].push_back({a.i, a.j, a.k, a.k_theta, a.theta0, a.k_ub, a.r_ub0});
+    }
+    for (const auto& t : topology_.dihedrals) {
+        terms["torsions"].push_back(
+            {t.i, t.j, t.k, t.l, static_cast<int>(t.kind), t.k_n, t.delta_n, t.n_n, t.rb_C, t.k_harm, t.xi0});
+    }
+    return data;
+}
+
 Array GeneralFFModel::reference_cell() const {
     if (!topology_.has_box) { return {}; }
     return Array(topology_.box_tensor, topology_.box_tensor + 9);

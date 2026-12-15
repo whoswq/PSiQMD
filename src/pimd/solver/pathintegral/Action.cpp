@@ -171,6 +171,7 @@ void refresh_force(const PimdParameters& p, PimdState& s, Evaluation& primary, E
 
     for (std::size_t i = 0; i < s.q.size(); ++i) { s.sampling[i] = p.weights[i / p.ndof] * s.gradient[i]; }
     const bool corrected = p.action != Action::trotter && force_gradient(p, s, probes);
+    if (s.umbrella) { s.umbrella->apply(s.position, s.cell, s.gradient, s.sampling); }
     p.transform.project_gradient(s.sampling, s.integration);
 
     if (s.npt) {
@@ -182,6 +183,12 @@ void refresh_force(const PimdParameters& p, PimdState& s, Evaluation& primary, E
         if (corrected) {
             const Real correction = volume_correction(p, s, probes);
             for (int k : {0, 4, 8}) { n.virial[k] += correction; }
+        }
+        if (s.umbrella) {
+            // Only the trace is defined. The reduced piston already subtracts the internal
+            // displacement contribution using the biased sampling gradient.
+            const Real diagonal = s.umbrella->frame().affine / 3;
+            for (int k : {0, 4, 8}) { n.virial[k] += diagonal; }
         }
         n.record_force(s.cell, stage, p.barostat->cutoff_coefficient);
     }

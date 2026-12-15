@@ -44,16 +44,18 @@
 | `pimd_initialization`、`pimd_thermostat` | 笛卡尔初态与调度参数、Langevin 参数与动量更新 | `pimd_core` |
 | `pimd_pathintegral` | 组装[闭合路径轨迹](../../modules/pimd/doc_design/solvers/pathintegral.md) | `pimd_pathintegral_io` |
 | `pimd_pathintegral_io` | 解析路径积分参数，导入初态并写出版本 5 文件 | `pimd_pathintegral_dynamics`、`pimd_initialization`，私有依赖 `pimd_io` |
-| `pimd_pathintegral_dynamics` | 路径表示、作用量、积分器、压力与估计量 | `pimd_barostat`，非均匀简正模使用仓库内 Eigen |
+| `pimd_pathintegral_dynamics` | 路径表示、作用量、积分器、压力与估计量 | `pimd_barostat`、`pimd_bias`，非均匀简正模使用仓库内 Eigen |
+| `pimd_bias` | [单插入伞形偏置](../../modules/pimd/doc_design/solvers/umbrella.md)及物理力投影 | `pimd_cv` |
+| `pimd_cv` | [标量集体变量](../../modules/pimd/doc_design/solvers/cv.md)及其导数 | `pimd_core` |
 | `pimd_pair`、`pimd_water` | [周期对势、双盒 LJ 和柔性水](../../modules/pimd/doc_design/model/builtins.md) | `pimd_core`、`pimd_periodic`，水还使用 `pimd_electrostatics` |
 | `pimd_analytic` | 一维多项式势、余弦势和 OHO 势 | `pimd_core` |
 | `pimd_generalff` | [GeneralFF](../../modules/pimd/doc_design/model/generalff.md) 拓扑读取、成键项与非键项 | `pimd_core`、`pimd_periodic`、`pimd_electrostatics` |
-| `pimd_periodic` | 周期晶胞几何、最近像搜索和邻居表 | `pimd_core` |
+| `pimd_periodic` | 周期体系邻居表 | `pimd_core` |
 | `pimd_electrostatics` | 直接 Ewald 和可选的压缩 PME | `pimd_core`、`pimd_periodic`。启用 `PSIPIMD_ENABLE_HELPME` 时使用仓库内的 [helPME](../../../thirdpart/helpme/)、系统 FFTW 和 OpenMP，并安装 [helPME 许可](../../../thirdpart/helpme/LICENSE) |
 | `pimd_pes` | 小分子势能、梯度和 Hessian 适配 | `pimd_core` 和 Fortran 静态库 `pimd_molecular_kernels` |
 | `pimd_io` | 串行文件、属性、数据集和序列读写 | `pimd_core`、HighFive 和串行 HDF5 |
 | `pimd_parallel` | `core/parallel/MpiRuntime.cpp` 管理 MPI 会话、通信域和珠子分片 | MPI |
-| `pimd_core` | 通用输入和布局解析、快照、体系、本地求值和轨迹控制 | 输入接口使用[仓库内的 nlohmann JSON 3.11.3](../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp)，可独立于 MPI、HDF5 和具体实现编译 |
+| `pimd_core` | 通用输入和布局解析、快照、体系、周期晶胞几何、最近像搜索、本地求值和轨迹控制 | 输入接口使用[仓库内的 nlohmann JSON 3.11.3](../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp)，可独立于 MPI、HDF5 和具体实现编译 |
 | `pimd_evaluation` | [Simulation](../../../src/pimd/cpprun/Trajectories.cpp) 按批分配轨迹，协调组内求值 | `pimd_core`、`pimd_parallel` |
 
 ## 验证入口

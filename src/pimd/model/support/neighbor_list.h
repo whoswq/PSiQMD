@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "PeriodicCell.h"
+#include "core/math/PeriodicCell.h"
 #include "core/math/Vector3.h"
 #include "orthorhombic.h"
 
@@ -114,7 +114,7 @@ class NeighborList {
     }
 
     // Positions [N,3] in bohr, site then xyz. A change of cell rebuilds
-    // unless the caller allows bounded changes of orthorhombic lengths.
+    // unless the caller allows bounded deformation within the same grid type.
     // Request a new order after any motion for history-independent sums.
     bool update_if_needed(ConstView positions, const PeriodicCell& cell, Real cutoff, Real skin,
                           bool reorder_after_motion = false, bool allow_box_change = false);
@@ -309,7 +309,8 @@ class NeighborList {
         stats_.cluster_pair_count = cluster_pairs.size();
     }
 
-    bool          needs_triclinic_rebuild(ConstView positions, Real current_error) const;
+    bool          needs_triclinic_rebuild(ConstView positions, const PeriodicCell& cell, const Vector3& spans,
+                                          Real current_error) const;
     void          build_triclinic_grid(const PeriodicCell& cell);
     std::uint32_t triclinic_lane_mask(int ic, int jc, const PeriodicCell& cell, Real radius2);
 
@@ -704,7 +705,7 @@ class NeighborList {
     std::vector<int>     scell_head_;           // search-grid cell heads (clusters)
     std::vector<int>     scell_next_;           // search-grid linked list (clusters)
     Vector3              box_lengths_{};
-    Vector3              build_spans_{};  // Raw coordinate spans at the last orthorhombic build, bohr
+    Vector3              build_spans_{};  // Raw coordinate spans at the last build, bohr
     Real                 cutoff_            = 0.0;
     Real                 skin_              = 0.0;
     int                  n_site_            = 0;

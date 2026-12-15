@@ -1,5 +1,9 @@
-// Geometry of one instantaneous periodic cell. All vectors are Cartesian in bohr.
 #pragma once
+
+/**
+ * @file PeriodicCell.h
+ * @brief Geometry of one instantaneous periodic cell. All vectors are Cartesian in bohr.
+ */
 
 #include <array>
 
@@ -35,9 +39,15 @@ class PeriodicCell {
     Real           volume() const { return volume_; }
     Real           shortest_vector() const { return shortest_; }
 
+    /// Upper bound on the infinity norm of the inverse input lattice, in bohr^-1.
+    Real inverse_norm_bound() const;
+
     // Minimum-length raw - h n. For triclinic ties choose the lexicographically
     // smallest shift n in the original basis. Each call uses local workspace.
     Vector3 displacement(const Vector3& raw) const;
+
+    /// CV query rejecting nonunique images using the two smallest squared distances.
+    Vector3 unique_displacement(const Vector3& raw) const;
 
     // Reduced fractional grid. A pair closer than radius lies in the same or
     // adjacent periodic bins. Only use a shape returned for this cell.

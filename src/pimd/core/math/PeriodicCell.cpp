@@ -12,8 +12,9 @@ namespace {
 // LLL reduction, QR sphere enumeration and grid error bounds follow
 // opendf b82a6df5, utils/periodic_geometry.cpp, for force-field queries.
 constexpr Matrix3 identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
-constexpr Real    epsilon     = std::numeric_limits<Real>::epsilon();
-constexpr Real    grid_budget = 0x1p-26;
+constexpr Real    epsilon         = std::numeric_limits<Real>::epsilon();
+constexpr Real    image_tolerance = 1e-12;
+constexpr Real    grid_budget     = 0x1p-26;
 
 Real norm_inf(const Vector3& x) { return std::max({std::abs(x[0]), std::abs(x[1]), std::abs(x[2])}); }
 
@@ -38,10 +39,25 @@ Vector3 original_shift(const Matrix3& u, const Vector3& reduced) {
     return n;
 }
 
+// Large translations can cancel the short bond in raw - h n. Only CV queries
+// need compensated products and sums (opendf 5cb1cca7, periodic_geometry.cpp).
+template <bool compensate = false>
 Vector3 residual(const Matrix3& h, const Vector3& raw, const Vector3& n) {
     Vector3 d = raw;
     for (int i = 0; i < 3; ++i) {
-        for (int j = 0; j < 3; ++j) { d[i] = std::fma(-h[3 * i + j], n[j], d[i]); }
+        Real correction = 0;
+        for (int j = 0; j < 3; ++j) {
+            if constexpr (compensate) {
+                const Real product = -h[3 * i + j] * n[j];
+                const Real sum     = d[i] + product;
+                const Real delta   = sum - d[i];
+                correction += std::fma(-h[3 * i + j], n[j], -product) + ((d[i] - (sum - delta)) + (product - delta));
+                d[i] = sum;
+            } else {
+                d[i] = std::fma(-h[3 * i + j], n[j], d[i]);
+            }
+        }
+        if constexpr (compensate) { d[i] += correction; }
     }
     return d;
 }
@@ -118,6 +134,7 @@ Real inverse_residual(const Matrix3& h, const Matrix3& u, const Matrix3& b, cons
 
 // Enumerate integer offsets about a local reduced-basis origin. The triangular
 // factors only prune candidates. Distances and tie breaks use the input basis.
+template <bool unique>
 class ImageSearch {
    public:
     ImageSearch(const Matrix3& h, const Matrix3& u, const LatticeFrame& frame, const Vector3& raw, const Vector3& base,
@@ -129,7 +146,11 @@ class ImageSearch {
           base_(base),
           projected_(matrix3::transform(frame.qt, local)),
           padding_(padding),
-          shortest_(shortest) {}
+          shortest_(shortest) {
+        if constexpr (unique) {
+            for (Real x : h_) { scale2_ += x * x; }
+        }
+    }
 
     Vector3 run() {
         if (shortest_) {
@@ -141,6 +162,12 @@ class ImageSearch {
         }
         consider();
         enumerate(2, 0);
+        if constexpr (unique) {
+            if (std::isfinite(second_squared_) &&
+                second_squared_ - best_squared_ <= image_tolerance * (scale2_ + second_squared_)) {
+                throw std::domain_error("ambiguous periodic image in collective variable");
+            }
+        }
         return best_;
     }
 
@@ -156,9 +183,18 @@ class ImageSearch {
         for (int i = 0; i < 3; ++i) { n[i] = checked_shift(base_[i] + offset_[i]); }
         if (shortest_ && n == Vector3{}) { return; }
         const auto shift   = original_shift(u_, n);
-        const auto d       = residual(h_, raw_, shift);
+        const auto d       = residual<unique>(h_, raw_, shift);
         const Real squared = vector3::squared_norm(d);
         if (!std::isfinite(squared)) { throw std::invalid_argument("periodic displacement overflow"); }
+        if constexpr (unique) {
+            // The Babai seed may be visited twice. Compare distinct shifts only.
+            if (std::isfinite(best_squared_) && shift == best_shift_) { return; }
+            if (squared >= best_squared_) {
+                second_squared_ = std::min(second_squared_, squared);
+                return;
+            }
+            second_squared_ = best_squared_;
+        }
         Real error = 0;
         for (int i = 0; i < 3; ++i) {
             Real magnitude = std::abs(raw_[i]);
@@ -169,7 +205,8 @@ class ImageSearch {
         // Keep the strict minimum for the cutoff check. Resolve force-field
         // ties in the original basis even after integer column swaps.
         const Real tie = shortest_ ? 0 : error + best_error_;
-        if (squared < best_squared_ - tie || (std::abs(squared - best_squared_) <= tie && shift < best_shift_)) {
+        if (unique || squared < best_squared_ - tie ||
+            (std::abs(squared - best_squared_) <= tie && shift < best_shift_)) {
             best_         = d;
             best_shift_   = shift;
             best_squared_ = squared;
@@ -179,7 +216,14 @@ class ImageSearch {
 
     // Rows k+1 through 2 already contribute partial to the squared norm.
     void enumerate(int k, Real partial) {
-        const Real limit = best_squared_ + padding_ + best_error_;
+        Real limit = best_squared_ + padding_ + best_error_;
+        if constexpr (unique) {
+            // Include all ties v-u <= t (||h||^2 + v) about the current best u.
+            // Translating in either direction by the first reduced vector
+            // bounds the excess squared distance of the runner-up by R00^2.
+            const Real band = image_tolerance * (scale2_ + best_squared_) / (1 - image_tolerance);
+            limit += std::min(band, r_[0] * r_[0]);
+        }
         if (partial > limit) { return; }
         if (k < 0) {
             consider();
@@ -211,9 +255,11 @@ class ImageSearch {
     Vector3 offset_{};      // [3] current candidate relative to base
     Vector3 best_{};        // [3] best residual, bohr
     Vector3 best_shift_{};  // [3] corresponding shift in original indices
-    Real    best_squared_ = std::numeric_limits<Real>::infinity();
-    Real    best_error_   = 0;  // Squared-distance error bound in bohr^2
-    int     visited_      = 0;
+    Real    best_squared_   = std::numeric_limits<Real>::infinity();
+    Real    second_squared_ = std::numeric_limits<Real>::infinity();  // Nearest distinct squared length, bohr^2
+    Real    scale2_         = 0;                                      // Squared Frobenius norm of h, bohr^2
+    Real    best_error_     = 0;                                      // Squared-distance error bound in bohr^2
+    int     visited_        = 0;
 };
 
 }  // namespace
@@ -283,6 +329,12 @@ PeriodicCell::PeriodicCell(const Matrix3& h) : h_(h), volume_(cell_volume(h)), o
     safe_radius2_     = radius * radius;
 }
 
+Real PeriodicCell::inverse_norm_bound() const {
+    // B = h U. Image indices refer to h, so h^-1 = U B^-1 even for a large shear.
+    const Real transform = orthorhombic_ ? 1 : norm_inf(transform_);
+    return transform * (norm_inf(inverse_) + inverse_error_) * (1 + 32 * epsilon);
+}
+
 Vector3 PeriodicCell::fractional(const Vector3& position) const {
     for (Real x : position) {
         if (!std::isfinite(x)) { throw std::invalid_argument("nonfinite periodic coordinate"); }
@@ -304,7 +356,7 @@ Vector3 PeriodicCell::search(const Vector3& raw, bool shortest) const {
     const Real scale   = norm_inf(frame_.upper) + norm_inf(local);
     const Real padding = 256 * (residual_ + epsilon) * scale * scale +
                          256 * epsilon * scale * (norm_inf(raw) + norm_inf(h_) * (1 + norm_inf(base)));
-    return ImageSearch(h_, transform_, frame_, raw, base, local, padding, shortest).run();
+    return ImageSearch<false>(h_, transform_, frame_, raw, base, local, padding, shortest).run();
 }
 
 Vector3 PeriodicCell::displacement(const Vector3& raw) const {
@@ -316,6 +368,33 @@ Vector3 PeriodicCell::displacement(const Vector3& raw) const {
         if (!std::isfinite(d[k])) { throw std::invalid_argument("nonfinite periodic displacement"); }
     }
     return d;
+}
+
+Vector3 PeriodicCell::unique_displacement(const Vector3& raw) const {
+    // Fractional coordinates only seed the search. There is no grid
+    // precision requirement or safe-radius shortcut for the two-image test.
+    auto base = matrix3::transform(inverse_, raw);
+    for (auto& x : base) { x = checked_shift(std::floor(x + .5)); }
+    if (orthorhombic_) {
+        const auto d      = residual<true>(h_, raw, base);
+        Real       gap    = std::numeric_limits<Real>::infinity();
+        Real       scale2 = 0;
+        for (int i = 0; i < 3; ++i) {
+            const Real length = h_[4 * i];
+            scale2 += length * length;
+            gap = std::min(gap, length * (length - 2 * std::abs(d[i])));
+        }
+        if (!(gap > image_tolerance * (scale2 + vector3::squared_norm(d) + gap))) {
+            throw std::domain_error("ambiguous periodic image in collective variable");
+        }
+        return d;
+    }
+
+    const auto local   = residual<true>(h_, raw, original_shift(transform_, base));
+    const Real scale   = norm_inf(frame_.upper) + norm_inf(local);
+    const Real padding = 256 * (residual_ + epsilon) * scale * scale +
+                         256 * epsilon * scale * (norm_inf(raw) + norm_inf(h_) * (1 + norm_inf(base)));
+    return ImageSearch<true>(h_, transform_, frame_, raw, base, local, padding, false).run();
 }
 
 PeriodicCell::Bin PeriodicCell::grid_shape(Real radius, int max_bins) const {

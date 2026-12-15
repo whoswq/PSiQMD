@@ -6,8 +6,8 @@
  */
 
 #include "WaterInput.h"
+#include "core/math/PeriodicCell.h"
 #include "core/math/Vector3.h"
-#include "model/support/PeriodicCell.h"
 
 namespace psiqmd::pimd::water {
 

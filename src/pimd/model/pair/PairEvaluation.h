@@ -11,7 +11,7 @@
 #include "LennardJones.h"
 #include "core/evaluation/AbstractModel.h"
 #include "core/math/Matrix3.h"
-#include "model/support/PeriodicCell.h"
+#include "core/math/PeriodicCell.h"
 #include "model/support/cluster_pair_kernel.h"
 
 namespace psiqmd::pimd::pair {

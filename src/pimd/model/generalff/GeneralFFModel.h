@@ -38,6 +38,7 @@ class GeneralFFModel final : public AbstractModel {
     void evaluate(ConfigurationView configuration, ModelResult result) override;
 
     input::Json parameters() const override { return parameters_; }
+    input::Json ensemble_parameters() const override;
     System      default_system() const override;
     Array       reference_position() const override { return topology_.coords; }
     Array       reference_cell() const override;

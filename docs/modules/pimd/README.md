@@ -8,6 +8,8 @@ The [opendf migration status (Chinese)](doc_design/migration-zh.md) lists runnab
 
 Use the [PIMD guide](doc_guide/pimd.md) to run [NVT water](doc_guide/examples/water-pimd.json) and [NPT liquid water](doc_guide/examples/qspcfw-pimd-npt.json), choose a representation and read PPI fields.
 
+Follow the [umbrella sampling guide](doc_guide/umbrella.md) to run a single NH₃ window, restart adjacent windows and obtain a potential of mean force (PMF).
+
 Use the [classical MD guide](doc_guide/md.md) to run the [water example](doc_guide/examples/water-md.json), select NVE, NVT or [periodic NPT](doc_guide/md.md#run-at-constant-pressure) and start a new simulation from a checkpoint.
 
 The [built-in potential guide](doc_guide/builtins.md) maps opendf inputs to structured examples for liquid Ne, LJ, SG, flexible water, analytic potentials and reference surfaces.
@@ -37,6 +39,8 @@ The [GeneralFF contract](doc_design/model/generalff.md) covers AMBER and GROMACS
 ### Solvers
 
 The [closed-path solver and v5 files](doc_design/solvers/pathintegral.md) cover NVT, NPT, pressure stages, high-order actions, PPI measurements and momentum conversion at import.
+
+[Scalar collective variables](doc_design/solvers/cv.md) supply coordinates and derivatives to the [harmonic umbrella](doc_design/solvers/umbrella.md). The [free energy analysis](doc_design/umbrella-analysis.md) covers MBAR, WHAM, PPI corrections and uncertainty.
 
 The [classical MD contract](doc_design/solvers/md.md) covers velocity Verlet, BAOAB, OBABO, kinetic energy and harmonic checks. The [NPT contract](doc_design/solvers/npt.md) describes cell choices, the nine splitting sequences and the force and pressure stages carried between steps.
 

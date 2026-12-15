@@ -6,6 +6,8 @@ target_link_libraries(pimd_barostat PUBLIC pimd_thermostat)
 add_library(pimd_initialization STATIC Initialization.cpp)
 target_link_libraries(pimd_initialization PUBLIC pimd_core)
 
+add_subdirectory(cv)
+add_subdirectory(bias)
 add_subdirectory(pathintegral)
 add_subdirectory(md)
 

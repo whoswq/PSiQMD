@@ -10,8 +10,8 @@
 #include "WaterElectrostatics.h"
 #include "WaterInput.h"
 #include "core/evaluation/AbstractModel.h"
+#include "core/math/PeriodicCell.h"
 #include "model/pair/LennardJones.h"
-#include "model/support/PeriodicCell.h"
 
 namespace psiqmd::pimd {
 

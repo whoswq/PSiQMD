@@ -83,7 +83,15 @@ void check_bead_lists(Json section) {
     verify(4, y, 1);
     cell[1] += .01;
     verify(4, y, 2);
-    cell[1] += .01;
+    // The first shear changed grid type. Subsequent deformations reuse
+    // the triclinic list, including its reordered charges and exclusions.
+    for (int step = 0; step < 5; ++step) {
+        cell[1] += .01;
+        cell[4] -= .02;
+        y[7] += .001;
+        verify(4, y, 2);
+    }
+    cell[1] = 0;
     verify(4, y, 3);
     model.reset_evaluation_cache();
     for (auto key : {1, 2, 3, 4}) { check(model.neighbor_stats(key).check_count == 0, "trajectory cache reset"); }

@@ -118,6 +118,7 @@ PimdIO::Output::Output(const fs::path& dir, const PimdTrajectory& t, const PimdI
     for (std::size_t i = 0; i < in.selected.size(); ++i) {
         if (in.selected[i]) { values[i].emplace(h5::create_scalar_series<Real>(file, in.selected[i], rows)); }
     }
+    if (p.umbrella) { umbrella.emplace(file, rows, p.beads, !p.umbrella->bead); }
     if (t.state.npt) {
         cells.emplace(h5::create_vector_series(file, "cell", rows, 9));
         volume.emplace(h5::create_scalar_series<Real>(file, "volume", rows));
@@ -152,6 +153,7 @@ void PimdIO::record(SamplePosition sample, const PimdState& s, const Sample& val
     for (std::size_t i = 0; i < values.size(); ++i) {
         if (o.values[i]) { h5::write_scalar(*o.values[i], row, values[i]); }
     }
+    if (o.umbrella) { o.umbrella->record(row, s.umbrella->frame(), values[0]); }
     if (s.npt) {
         h5::write_vector(*o.cells, row, s.cell);
         h5::write_scalar(*o.volume, row, s.npt->volume);

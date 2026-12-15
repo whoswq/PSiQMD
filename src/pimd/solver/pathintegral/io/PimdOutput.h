@@ -14,6 +14,7 @@
 #include "core/io/hdf5_io.h"
 #include "solver/io/NptSampleWriter.h"
 #include "solver/pathintegral/io/PimdIO.h"
+#include "solver/pathintegral/io/UmbrellaWriter.h"
 
 namespace psiqmd::pimd::pathintegral {
 
@@ -35,6 +36,7 @@ struct PimdIO::Output {
     /// Selected estimators in Sample order, one scalar per sample.
     std::array<std::optional<h5::ScalarSeries<Real>>, std::tuple_size_v<Sample>> values;
     std::optional<h5::VectorSeries>  cells;     ///< [samples,9] row-major, bohr
+    std::optional<UmbrellaWriter>                                                umbrella;  ///< Active window only
     std::optional<NptSampleWriter>   pressure;  ///< NPT stages only
     std::vector<h5::Series<Real, 3>> frames;    ///< [frames,P,D] per selected field, D contiguous
 };

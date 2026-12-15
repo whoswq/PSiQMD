@@ -1,0 +1,29 @@
+{
+    "system": {"reader": "smallmol"},
+    "model": {"type": "smallmol", "species": "#nh3"},
+    "initialization": {"position": "reference", "momentum": "thermal"},
+    "solver": {
+        "method": "pimd",
+        "nbead": 16,
+        "representation": "normal_mode",
+        "action": "trotter",
+        "integrator": "BCOCB",
+        "dt": "0.25 fs",
+        "ppi_estimator_mode": "free_energy",
+        "umbrella": {
+            "coordinate_layout": "cartesian_atoms",
+            "reaction_coordinate": {"type": "signed_plane_distance", "atoms": [0, 1, 2, 3]},
+            "bias": {"type": "harmonic", "force_constant": "0.05 hartree/bohr^2"},
+            "placement": {"type": "cyclic_single_insertion_marginal"}
+        }
+    },
+    "thermostat": {"type": "langevin", "temperature": "300 K", "gamma": 0.01},
+    "control": {
+        "type": "time_evolution",
+        "ntraj": 2,
+        "nstep": 4000,
+        "initial_sample": true,
+        "sample_interval": 10
+    },
+    "random": {"seed": 2026}
+}

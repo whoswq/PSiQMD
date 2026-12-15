@@ -22,7 +22,7 @@
 
 [Matrix3](../../../../src/pimd/core/math/Matrix3.h) 按行存储 3×3 矩阵。专用于这一尺寸的运算放在 `matrix3` 命名空间中。`matrix3::from_view` 从视图复制九个元素，`matrix3::trace` 求迹，`matrix3::multiply` 计算矩阵乘积，`matrix3::transform` 将矩阵作用于列向量。压浴通过 [`matrix3::evolution`](../../../../src/pimd/core/math/Matrix3.cpp) 同时计算矩阵指数和 φ₁ 函数。
 
-简正模和 Staging 变换取决于路径表示，归 `solver/`。热浴、压浴、MT-PIMD 质量张量及其分解工作区由使用它们的方法管理。经典 MD 和路径积分共用[压力估计与活塞更新](../../../../src/pimd/solver/barostat/Pressure.cpp)及[晶胞与粒子的耦合更新](../../../../src/pimd/solver/barostat/CellUpdate.cpp)。[热浴](../../../../src/pimd/solver/thermostat/Langevin.cpp)和[压浴](../../../../src/pimd/solver/barostat/Barostat.cpp)各自解析参数。力场的[最近像搜索](../../../../src/pimd/model/support/PeriodicCell.cpp)和邻居表归 `model/`。
+简正模和 Staging 变换取决于路径表示，归 `solver/`。热浴、压浴、MT-PIMD 质量张量及其分解工作区由使用它们的方法管理。经典 MD 和路径积分共用[压力估计与活塞更新](../../../../src/pimd/solver/barostat/Pressure.cpp)及[晶胞与粒子的耦合更新](../../../../src/pimd/solver/barostat/CellUpdate.cpp)。[热浴](../../../../src/pimd/solver/thermostat/Langevin.cpp)和[压浴](../../../../src/pimd/solver/barostat/Barostat.cpp)各自解析参数。力场和[集体变量](solvers/cv.md)共用 `core/math/` 中的[最近像搜索](../../../../src/pimd/core/math/PeriodicCell.cpp)。邻居表归 `model/`。[伞形偏置](solvers/umbrella.md)只作用于求解器的采样梯度和压力。
 
 经典 MD 和 PIMD 共用 `solver/io/` 下的两个头文件。[TrajectoryFileFormat.h](../../../../src/pimd/solver/io/TrajectoryFileFormat.h) 统一规定轨迹和检查点的文件名、格式版本及单位标签。[NptSampleWriter.h](../../../../src/pimd/solver/io/NptSampleWriter.h) 定义 NPT 必需的输出字段，按采样行写入压力、活塞动量、维里及对应的子步编号。两个求解器各自写入步末晶胞和体积。
 

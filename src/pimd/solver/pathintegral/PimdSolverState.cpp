@@ -21,6 +21,9 @@ Array validated_links(const Settings& p) {
     if (p.ppi == Ppi::free_energy && p.barostat && p.barostat->mode != CellMode::Isotropic) {
         throw std::invalid_argument("flexible NPT does not support free_energy");
     }
+    if (p.umbrella && (p.action != Action::trotter || p.ppi != Ppi::free_energy)) {
+        throw std::invalid_argument("umbrella requires trotter and explicit ppi_estimator_mode free_energy");
+    }
     return make_links(p);
 }
 }  // namespace
@@ -70,6 +73,7 @@ PimdState::PimdState(const PimdParameters& params)
       integration(q.size()),
       work(params) {
     if (params.barostat) { npt.emplace(params.barostat->mode); }
+    if (params.umbrella) { umbrella.emplace(*params.umbrella, params.beads, params.beta, params.mass); }
 }
 
 PimdWorkspace::PimdWorkspace(const PimdParameters& params)

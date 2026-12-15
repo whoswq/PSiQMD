@@ -28,14 +28,15 @@ bool NeighborList::update_if_needed(ConstView positions, const PeriodicCell& cel
     const Real current_error = coordinate_subtraction_error(spans);
 
     ++stats_.check_count;
-    if (valid_ && triclinic_ && triclinic_cell_ == h && n_site_ == n && cutoff_ == cutoff && skin_ == skin &&
-        !needs_triclinic_rebuild(positions, current_error)) {
+    if (valid_ && triclinic_ && n_site_ == n && cutoff_ == cutoff && skin_ == skin &&
+        (allow_box_change || triclinic_cell_ == h) && !needs_triclinic_rebuild(positions, cell, spans, current_error)) {
         return false;
     }
 
     begin_build(n, coord, cutoff, skin);
     triclinic_            = true;
     triclinic_cell_       = h;
+    build_spans_          = spans;
     adjacent_images_only_ = false;
     subtraction_error_    = current_error;
     if (n != 0) { build_triclinic_grid(cell); }
@@ -45,12 +46,34 @@ bool NeighborList::update_if_needed(ConstView positions, const PeriodicCell& cel
     return true;
 }
 
-bool NeighborList::needs_triclinic_rebuild(ConstView positions, Real current_error) const {
-    if (positions.empty() || std::memcmp(positions.data(), last_pos_.data(), positions.size_bytes()) == 0) {
+bool NeighborList::needs_triclinic_rebuild(ConstView positions, const PeriodicCell& cell, const Vector3& spans,
+                                           Real current_error) const {
+    const auto& h          = cell.matrix();
+    Real        box_motion = 0;
+    if (h != triclinic_cell_) {
+        // For any current pair within cutoff, h n = x_i - x_j - d. Bound the
+        // same image n at the last build, even if its nearest image differed.
+        if (skin_ == 0) { return true; }
+        Real span = 0;
+        for (int i = 0; i < 3; ++i) { span = std::max({span, spans[i], build_spans_[i]}); }
+        Real change = 0;
+        Real size   = 0;
+        for (int i = 0; i < 9; ++i) {
+            change += std::abs(h[i] - triclinic_cell_[i]);
+            size += std::abs(h[i]) + std::abs(triclinic_cell_[i]);
+        }
+        const Real inverse = cell.inverse_norm_bound();
+        // Cover cancellation in both image residuals and inflate the index
+        // bound for rounding in the current residual. Rebuild if ill-conditioned.
+        const Real margin = 256 * std::numeric_limits<Real>::epsilon() * (1 + size * inverse);
+        if (!(margin < .5)) { return true; }
+        const Real extent = (span + cutoff_ + skin_) / (1 - margin);
+        box_motion        = round_up((change * inverse + margin) * extent);
+        if (!(box_motion < skin_)) { return true; }
+    } else if (positions.empty() || std::memcmp(positions.data(), last_pos_.data(), positions.size_bytes()) == 0) {
         return false;
     }
-    // At fixed h, any pair can approach by at most twice the largest
-    // unwrapped motion. A boundary crossing may cause an early rebuild.
+    // Both endpoints can move in addition to the image translation.
     Real maximum = 0;
     for (int i = 0; i < n_site_; ++i) {
         Real motion = 0;
@@ -59,7 +82,7 @@ bool NeighborList::needs_triclinic_rebuild(ConstView positions, Real current_err
         }
         maximum = std::max(maximum, motion);
     }
-    return exhausts_skin(round_up(2 * (maximum + distance_roundoff(maximum))), current_error);
+    return exhausts_skin(round_up(box_motion + 2 * (maximum + distance_roundoff(maximum))), current_error);
 }
 
 void NeighborList::build_triclinic_grid(const PeriodicCell& cell) {

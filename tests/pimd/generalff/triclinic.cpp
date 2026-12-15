@@ -7,7 +7,7 @@
 #include <set>
 
 #include "../check.h"
-#include "model/support/PeriodicCell.h"
+#include "core/math/PeriodicCell.h"
 #include "model/support/neighbor_list.h"
 
 namespace {
@@ -77,7 +77,7 @@ void check_images() {
     reject("nonfinite", [&] { tie.displacement({0, std::numeric_limits<Real>::quiet_NaN(), 0}); });
 }
 
-void compare_pairs(const NeighborList& list, const Array& x, const Matrix3& h) {
+void compare_pairs(const NeighborList& list, const Array& x, const Matrix3& h, bool reused = false) {
     std::set<std::pair<int, int>> pairs;
     int                           last  = -1;
     const int*                    order = list.cluster_site();
@@ -93,13 +93,14 @@ void compare_pairs(const NeighborList& list, const Array& x, const Matrix3& h) {
         }
     }
 
-    const Real radius = list.cutoff() + list.skin();
+    // Reused tiles must contain every active pair. Extra buffered pairs are harmless.
+    const Real radius = list.cutoff() + (reused ? 0 : list.skin());
     for (int i = 0; i < list.n_site(); ++i) {
         for (int j = i + 1; j < list.n_site(); ++j) {
             Vector3 d{};
             for (int k = 0; k < 3; ++k) { d[k] = x[3 * i + k] - x[3 * j + k]; }
             const bool expected = square(enumerate(h, d, 3)) < radius * radius;
-            check((pairs.count({i, j}) == 1) == expected, "missed or spurious neighbor pair");
+            if (expected || !reused) { check((pairs.count({i, j}) == 1) == expected, "missed or spurious pair"); }
         }
     }
 }
@@ -148,6 +149,42 @@ void check_grid() {
     compare_pairs(list, x, diagonal);
     check(list.update_if_needed(x, cell, 2, .3), "return to triclinic path");
     compare_pairs(list, x, original);
+
+    auto deformed = original;
+    for (int step = 0; step < 4; ++step) {
+        deformed[1] += .003;
+        deformed[6] -= .002;
+        x[3] += .004;
+        check(!list.update_if_needed(x, PeriodicCell(deformed), 2, .3, false, true), "small triclinic change");
+        compare_pairs(list, x, deformed, true);
+    }
+    check(list.update_if_needed(x, PeriodicCell(deformed), 2, .3), "fixed-cell reuse policy");
+}
+
+void check_deformation() {
+    // Neither motion nor shear alone can close the initial gap of .55.
+    // Distances to image (0,1,0) are 2.55, 2.15, then 1.95.
+    NeighborList list;
+    Matrix3      h{10, 1, 0, 0, 10, 0, 0, 0, 10};
+    Array        x{0, 0, 0, 3.55, 10, 0};
+    const auto update = [&](Real skin) { return list.update_if_needed(x, PeriodicCell(h), 2, skin, false, true); };
+    check(update(.5) && list.cluster_pairs.empty(), "pair outside build radius");
+    x[0] += .125;
+    x[3] -= .125;
+    h[1] += .15;
+    check(!update(.5), "small combined displacement and shear");
+    h[1] += .20;
+    check(update(.5) && !list.cluster_pairs.empty(), "accumulated motion and shear missed a pair");
+    check(update(0) && !update(0), "identical zero-skin triclinic frame");
+    h[1] += .0001;
+    check(update(0), "zero-skin shear with fixed coordinates");
+
+    // Image (-18,1,0) moves by .54 when only h00 changes by .03.
+    h = {7, 126.25, 1, 0, 6, .1, 0, 0, 8};
+    x = {0, 0, 0, 2.65, 6, 0};
+    check(update(.3) && list.cluster_pairs.empty(), "unreduced cell at distance 2.4");
+    h[0] = 6.97;
+    check(update(.3) && !list.cluster_pairs.empty(), "multiple-image contraction missed a pair at 1.86");
 }
 
 }  // namespace
@@ -155,4 +192,5 @@ void check_grid() {
 int main() {
     check_images();
     check_grid();
+    check_deformation();
 }

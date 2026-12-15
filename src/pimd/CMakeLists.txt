@@ -33,6 +33,7 @@ target_link_libraries(pimd_parallel PUBLIC MPIMod::MPI)
 # Local execution and Cartesian MD require neither MPI nor HDF5.
 add_library(pimd_core STATIC
     core/math/Matrix3.cpp
+    core/math/PeriodicCell.cpp
     core/math/element.cpp
     core/math/physics.cpp
     core/math/random.cpp

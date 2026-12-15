@@ -46,7 +46,7 @@ Here B is the bead count and D the number of Cartesian components per bead. NVT 
 | `free_energy` | `force_contraction` | No probes. NVT and isotropic NPT only. |
 | `full` | `force_contraction`, `force_contraction_drv`, `force_contraction_hess`, `hess_contraction` | Four additional gradient evaluations per bead |
 
-These are raw [contractions](../doc_develop/theory/pathintegral.md#measurements). The solver does not combine them into corrected ensemble averages or a free energy. PPI does not change the propagation action.
+These are raw [contractions](../doc_develop/theory/pathintegral.md#measurements). The solver does not combine them into corrected ensemble averages or a free energy. PPI does not change the propagation action. Use the [umbrella guide](umbrella.md) for biased windows with free energy measurements and offline PMF reconstruction.
 
 NVT and isotropic NPT also accept the following actions with PPI off. Use the defaults unless testing a specific factorization.
 

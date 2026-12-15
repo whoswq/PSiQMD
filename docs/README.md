@@ -4,7 +4,7 @@
 | --- | --- |
 | [Shared standards](shared/README.md) | Design decisions, coding and review, scientific checks, notation and worked examples |
 | [Nonadiabatic dynamics (NAD)](modules/nad/README.md) | Installation, trajectories, models, solver extension points, validation and proposals |
-| [Path integral molecular dynamics (PIMD)](modules/pimd/README.md) | Check [opendf migration status (Chinese)](modules/pimd/doc_design/migration-zh.md), build psipimd, run classical MD or [closed-path PIMD](modules/pimd/doc_guide/pimd.md), check MPI layouts and import HDF5 data |
+| [Path integral molecular dynamics (PIMD)](modules/pimd/README.md) | Check [opendf migration status (Chinese)](modules/pimd/doc_design/migration-zh.md), build psipimd, run classical MD or [closed-path PIMD](modules/pimd/doc_guide/pimd.md), run [umbrella sampling](modules/pimd/doc_guide/umbrella.md), check MPI layouts and import HDF5 data |
 | [PSiQMD module architecture (Chinese)](shared/doc_design/module-layout-zh.md) | Source tree, executable locations and dependencies of the PIMD libraries |
 
 Use the [project map](../PSiQMD.md) to find source files and tests.

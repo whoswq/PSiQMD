@@ -15,6 +15,7 @@
 | 周期流体和柔性水 | [内置势示例](../doc_guide/builtins.md#choose-the-system)包括 LJ、Silvera–Goldman、液氖、SPC/Fw、q-SPC/Fw 和 q-TIP4P/F | [参考计算](model/builtins.md#verification)覆盖导数、压力和轨迹。硬截断的[平均压力修正](model/builtins.md#pressure-at-a-hard-cutoff)与仿射导数分开处理 |
 | 解析势和参考势 | `md1d`、`oho`、`cosine`、`h2o2_kch` 和 `spcfw_intramolecular` 可分别选作模型 | [一维余弦势](model/builtins.md#other-built-in-potentials)的晶胞固定。两个参考势可单独运行，尚未接入嵌套参考势传播 |
 | 闭合路径 NVT 和 NPT | [运行指南](../doc_guide/pimd.md)列出四种 NVT 和十种 NPT 分裂，支持 Trotter 路径的 PPI 估计量 | [验证](solvers/pathintegral.md#verification)覆盖谐振子、单珠极限、压力、液态水和氢。高阶作用量限于 NVT 和各向同性 NPT |
+| 伞形采样和自由能曲线 | [单窗和多窗示例](../doc_guide/umbrella.md)支持固定单珠和循环单插入，含单珠经典极限 | [偏置与压力验证](solvers/umbrella.md#verification)覆盖闭合 Trotter 路径的 NVT 和各向同性 NPT。[MBAR、WHAM 和 PPI 分析](umbrella-analysis.md)读取原生版本 5 轨迹 |
 | 经典 NVE 和 NVT | [定盒积分器](solvers/md.md)支持 velocity Verlet、Langevin BAOAB 和 OBABO | [NVE 测试](../../../../tests/pimd/md/md_nve.cpp)检查能量误差，[NVT 测试](../../../../tests/pimd/md/md_nvt.cpp)检查谐振子的采样分布 |
 | 经典 NPT | 对满足[变胞条件](solvers/npt.md)的三维周期模型添加 `barostat`。支持各向同性、对角和上三角晶胞，共九种分裂 | [单珠逐子步对照](solvers/npt.md#verification)检查更新次序。[柔性晶胞的有限步长采样偏差](../doc_proposals/solvers/flexible-sampling.md)仍待研究 |
 
@@ -31,8 +32,8 @@
 | 第六阶段，质量张量和双盒采样 | [双盒 LJ](../../../../tests/pimd/fluids/gemd.cpp)可从 C++ 调用。[调度测试](../../../../tests/pimd/core/control.cpp)用测试替身检查交换时机 | MTMD、MT-PIMD、GEMD、Gibbs、NCMC 和 CFCMC 的完整运行流程。经典 MD 拒绝 `md_mc` |
 | 其他源项目功能 | 现有[模型与求解器接口](architecture-zh.md)可供扩展 | 开链 PIMD、二体作用量（pair-product）、CMD 等方法，以及 MBX、PACE、Python、PyOpenMM 和 QM 后端均未在 `psipimd` 注册 |
 
-尚未接入嵌套参考势 PIMD、伞形采样或 PPI 后处理。短程数值对照的适用范围见[路径积分验证](solvers/pathintegral.md#verification)。
+尚未接入嵌套参考势 PIMD。当前 PPI 后处理限于伞形采样的自由能曲线。短程数值对照的适用范围见[路径积分验证](solvers/pathintegral.md#verification)。
 
 ## 复查进度
 
-按[运行时检查流程](runtime.md#failure-handling-and-checks)分别构建 `PSIPIMD_ENABLE_HELPME=OFF` 和 `ON`，执行 `pimd_` 开头的 CTest 用例。本轮两种配置各通过 53 项，均包含 MPI 测试。[多珠求值测试](../../../../tests/pimd/parallel/group_evaluation.cpp)验证分片和通信，[路径积分测试](../../../../tests/pimd/pathintegral/dynamics.py)验证轨迹、估计量、跨表示导入和随机流。
+按[运行时检查流程](runtime.md#failure-handling-and-checks)分别构建 `PSIPIMD_ENABLE_HELPME=OFF` 和 `ON`，执行 `pimd_` 开头的 CTest 用例。本轮两种配置各通过 62 项，均包含 MPI 测试。[多珠求值测试](../../../../tests/pimd/parallel/group_evaluation.cpp)验证分片和通信，[路径积分测试](../../../../tests/pimd/pathintegral/dynamics.py)验证轨迹、估计量、跨表示导入和随机流。

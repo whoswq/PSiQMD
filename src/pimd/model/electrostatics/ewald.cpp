@@ -6,8 +6,8 @@
 #include <cstdint>
 #include <stdexcept>
 
+#include "core/math/PeriodicCell.h"
 #include "core/math/constants.h"
-#include "model/support/PeriodicCell.h"
 #include "self_correction.h"
 
 namespace psiqmd::pimd::electrostatics {

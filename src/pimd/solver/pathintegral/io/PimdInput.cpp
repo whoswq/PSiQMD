@@ -7,6 +7,7 @@
 
 #include "solver/barostat/Barostat.h"
 #include "solver/io/NptSampleWriter.h"
+#include "solver/pathintegral/io/UmbrellaWriter.h"
 #include "solver/thermostat/Langevin.h"
 
 namespace psiqmd::pimd::pathintegral {
@@ -32,7 +33,7 @@ Settings settings(const Json& root, const System& system, const AbstractModel& m
     const auto& s = root.at("solver");
     fields(s, "solver",
            {"method", "nbead", "representation", "normal_mode_convention", "action", "dt", "integrator", "sc_a",
-            "split_t", "split_v", "split_c", "sc_fd_eps", "ppi_estimator_mode", "fd_eps1st", "fd_eps2nd"});
+            "split_t", "split_v", "split_c", "sc_fd_eps", "ppi_estimator_mode", "fd_eps1st", "fd_eps2nd", "umbrella"});
     Settings p{};
     if (s.at("method") != "pimd") { throw std::invalid_argument("expected solver.method pimd"); }
     p.beads = count(s.at("nbead"), "solver.nbead");
@@ -87,6 +88,10 @@ Settings settings(const Json& root, const System& system, const AbstractModel& m
     read("fd_eps2nd", p.fd_eps2nd, high || p.ppi == Ppi::full);
     if (!(p.fd_eps1st > 0 && p.fd_eps2nd > 0 && p.sc_fd_eps > 0)) {
         throw std::invalid_argument("positive finite differences required");
+    }
+    if (s.contains("umbrella")) {
+        p.umbrella = bias::read_umbrella(s.at("umbrella"), system, p.beads, !model.reference_cell().empty(),
+                                         p.barostat.has_value());
     }
     return p;
 }
@@ -165,7 +170,13 @@ PimdInput::PimdInput(const Json& root, const System& system, const AbstractModel
     if (!std::isfinite(p.dt * schedule.nstep)) { throw std::invalid_argument("nonfinite terminal time"); }
     std::vector<std::string> columns(energies.begin(), energies.end());
     if (root.contains("estimators")) { columns = names(root.at("estimators"), "estimators"); }
-    const auto required        = p.barostat ? required_npt_fields(*p.barostat) : std::vector<std::string>{};
+    auto required = p.barostat ? required_npt_fields(*p.barostat) : std::vector<std::string>{};
+    if (p.umbrella) {
+        if (std::find(columns.begin(), columns.end(), energies[0]) == columns.end()) {
+            columns.emplace_back(energies[0]);
+        }
+        append_umbrella_fields(required, !p.umbrella->bead);
+    }
     const auto fields_by_index = estimator_fields(p);
     seen.clear();
     for (const auto& key : columns) {
@@ -213,7 +224,7 @@ PimdInput::PimdInput(const Json& root, const System& system, const AbstractModel
           {"physical_mass", system.physical_mass},
           {"atom_types", system.atom_types},
           {"bonds", system.bonds}}},
-        {"model", model.parameters()},
+        {"model", p.umbrella ? model.ensemble_parameters() : model.parameters()},
         {"beta", p.beta},
         {"incoming_links", p.links},
         {"weights", p.weights},
@@ -231,6 +242,10 @@ PimdInput::PimdInput(const Json& root, const System& system, const AbstractModel
           {"frame_fields", frames},
           {"checkpoint_interval", schedule.checkpoint_interval}}}
     };
+    if (p.umbrella) {
+        definition["solver"]["umbrella"] = p.umbrella->definition;
+        definition["umbrella"]           = p.umbrella->metadata;
+    }
     if (p.barostat) {
         auto b                 = encode_barostat(*p.barostat);
         b["mode_type"]         = p.reduced ? "reduced" : "allmodes";
