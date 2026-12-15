@@ -24,10 +24,10 @@
 | --- | --- |
 | [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 主程序解析命令行并创建 MPI 会话。Simulation 负责初始化、执行和结束计算 |
 | [core/](../../../src/pimd/core/) | 提供布局校验、并行运行、体系、状态、输入、求值、轨迹控制、随机流和文件读写接口 |
-| [model/](../../../src/pimd/model/ModelFactory.cpp) | 绑定单构型势能与导数函数，包含六种小分子势与 GeneralFF |
-| [solver/](../../../src/pimd/solver/SolverFactory.cpp) | 组装经典 MD 轨迹，实现完整更新与 Langevin 恒温器 |
+| [model/](../../../src/pimd/model/ModelFactory.cpp) | 绑定六种小分子势、GeneralFF、周期对势、柔性水、解析势和参考势，按需计算导数 |
+| [solver/](../../../src/pimd/solver/SolverFactory.cpp) | 组装单珠经典 MD 轨迹，实现 NVE、NVT 和 NPT 更新。环聚合物目前只有输入和状态接口 |
 
-[势能接口](../../../src/pimd/core/evaluation/AbstractModel.h)和[求解器执行接口](../../../src/pimd/core/control/AbstractSolver.h)属于 `core/`。各实现自行解析专用参数并管理状态。注册方式见[模块分工](../../modules/pimd/doc_design/architecture-zh.md)。`psipimd` 支持[四种并行布局](../../modules/pimd/doc_guide/startup.md#choose-a-layout)和[经典 MD](../../modules/pimd/doc_guide/md.md)。[MD 文件](../../modules/pimd/doc_design/md-files.md)按轨迹选择格式。普通定盒模拟使用版本 3，NPT 模拟以及固定其导入晶胞的模拟使用版本 4。每个轨迹组的组根独立读写串行 HDF5。
+[势能接口](../../../src/pimd/core/evaluation/AbstractModel.h)和[求解器执行接口](../../../src/pimd/core/control/AbstractSolver.h)属于 `core/`。各实现自行解析专用参数并管理状态。注册方式见[模块分工](../../modules/pimd/doc_design/architecture-zh.md)，可运行的模型与方法见[迁移进度](../../modules/pimd/doc_design/migration-zh.md)。`psipimd` 支持[四种并行布局](../../modules/pimd/doc_guide/startup.md#choose-a-layout)和[经典 MD](../../modules/pimd/doc_guide/md.md)。[MD 文件](../../modules/pimd/doc_design/md-files.md)按轨迹选择格式。普通定盒模拟使用版本 3，NPT 模拟以及固定其导入晶胞的模拟使用版本 4。每个轨迹组的组根独立读写串行 HDF5。
 
 ### PIMD 的构建目标
 

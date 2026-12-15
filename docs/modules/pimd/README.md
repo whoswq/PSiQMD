@@ -1,6 +1,8 @@
 # Path integral molecular dynamics (PIMD)
 
-The `psipimd` executable runs classical MD for isolated molecules, analytic potentials, periodic fluids and GeneralFF systems. It also checks a parallel layout. Ring-polymer dynamics remains pending. For an [opendf input](doc_guide/startup.md#check-an-opendf-input), it preserves the scientific fields and stops before constructing a model or solver.
+The `psipimd` executable runs classical MD for isolated molecules, analytic potentials, periodic fluids and GeneralFF systems. Ring-polymer propagation is still pending. With a [legacy opendf input](doc_guide/startup.md#check-an-opendf-input), the executable checks the parallel layout and writes a snapshot and log.
+
+The [opendf migration status (Chinese)](doc_design/migration-zh.md) lists runnable calculations, library interfaces, validation results and remaining work.
 
 ## User guides
 

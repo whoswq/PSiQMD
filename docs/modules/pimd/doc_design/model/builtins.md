@@ -36,8 +36,7 @@ Density panels own disjoint coefficient rows. Gradient blocks own disjoint sites
 
 At fixed composition and physical cutoff the homogeneous tail assumes unit pair distribution outside the cutoff. For a dispersion term $a_p/r^p$ its integral is
 
-$$U_p=\frac{2\pi N_s^2 a_p r_c^{3-p}}{(p-3)V},\qquad
-\mathbf D_p=-U_p\mathbf I.$$
+$$ U_p=\frac{2\pi N_s^2 a_p r_c^{3-p}}{(p-3)V},\qquad \mathbf D_p=-U_p\mathbf I. $$
 
 Here $N_s$ counts interacting sites, which means oxygen atoms for water. The mechanical pressure integral uses $-r u'(r)/3$ and therefore contributes $pU_p/(3V)$. The affine derivative already contributes $U_p/V$. The [hard LJ tail](../../../../../src/pimd/model/pair/LennardJones.h) stores the remaining coefficient $C=V(U_6+3U_{12})$. Omit the repulsive term if requested. SG uses $C=VU_6$. Switched LJ, disabled tails, Ne and reference potentials have $C=0$.
 

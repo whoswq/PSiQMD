@@ -30,13 +30,7 @@ All numbers below are absolute differences. Energy and the configurational affin
 
 OpenMM supplies energy and forces. The tensor reference combines the direct force group with a separately calculated reciprocal derivative. For whole molecules the direct term is $-\sum_i r_i\otimes F_i^{\rm direct}$ plus $\sum_{i<j}s_{ij}\otimes F_{ij}$ for ordinary pairs crossing the boundary. Here $s_{ij}$ is the raw separation minus its minimum image. At fixed fractional coordinates each reciprocal phase stays constant. Differentiating the reciprocal weights with respect to affine strain gives
 
-$$
-D_{\rm rec}=\sum_{k\ne0} w_k
-\left[\left(\frac{2}{k^2}+\frac{1}{2\alpha^2}\right)kk^T-I\right],
-\qquad
-w_k=\frac{2\pi C}{V}\frac{\exp[-k^2/(4\alpha^2)]}{k^2}
-\left|\sum_i q_i e^{i k\cdot r_i}\right|^2 .
-$$
+$$ D_{\rm rec}=\sum_{k\ne0} w_k \left[\left(\frac{2}{k^2}+\frac{1}{2\alpha^2}\right)kk^T-I\right], \qquad w_k=\frac{2\pi C}{V}\frac{\exp[-k^2/(4\alpha^2)]}{k^2} \left|\sum_i q_i e^{i k\cdot r_i}\right|^2 . $$
 
 A second check scales each edge and the matching coordinates together in one OpenMM context. Central differences at strains 2e−5 and 1e−5 with Richardson extrapolation agree with the three diagonals to 5.44e−7 kJ/mol or better, within the 2e−6 limit. This check does not strain a triclinic cell.
 

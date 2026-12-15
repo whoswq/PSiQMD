@@ -57,7 +57,7 @@ Each bath runs when the number of completed steps in this run (`run.next_step - 
 
 Before propagation the [solver](../../../../../src/pimd/solver/md/MdSolver.cpp) checks the target cell and the piston and force inputs it uses. Every `control.check_interval` steps and before each sample or checkpoint, it checks both piston arrays and the pressure tensor, including its [trace](../../../../../src/pimd/core/math/Matrix3.h) against the scalar pressure. Zero disables only the scheduled checks. Each check covers the latest kick, so an earlier pressure record may already have been overwritten.
 
-The solver checks volume, box restrictions and [model geometry](../../../../../src/pimd/core/evaluation/AbstractModel.h) immediately after each `C`, including the final one. GeneralFF and the finite-cutoff fluids require a shortest nonzero lattice vector strictly longer than twice the fixed cutoff. A failed geometry or force ends the trajectory through the [group execution path](../runtime.md#evaluation-service). No sample or checkpoint for that step is committed.
+The solver checks volume, box restrictions and [model geometry](../../../../../src/pimd/core/evaluation/AbstractModel.h) immediately after each `C`, including the final one. GeneralFF, LJ, SG and liquid Ne require the shortest nonzero lattice vector to exceed twice the cutoff. [Flexible water](../model/builtins.md#flexible-water) also allows equality in an orthorhombic cell. A failed geometry or force ends the trajectory through the [group execution path](../runtime.md#evaluation-service). No sample or checkpoint for that step is committed.
 
 ## Verification
 

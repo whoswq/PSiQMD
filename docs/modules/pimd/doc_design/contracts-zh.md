@@ -33,15 +33,17 @@
 | `system` | `dimension` 为正整数，显式体系用 `physical_mass` 按分量给出正的有限质量，或用 `isotopes` 按原子给出标签。内置小分子可用 `reader=smallmol` 并指定 `isotopes`。质量与坐标的[单位和同位素规则](units.md)在初始化时生效。可给出每个原子的 `atom_types` 和从零编号的 `bonds` 索引对 |
 | `model` | 可执行程序读取一个模型。`type=smallmol` 配合 `species` 选择分子。`type=generalff` 配合 `system.reader=generalff` 读取拓扑、质量和参考构型。[内置势](../doc_guide/builtins.md)用与 `model.type` 同名的 `system.reader` 选择默认体系。环聚合物的输入测试还允许用 `parameters` 声明有限标量参数 |
 | `initialization` | 单个实空间构型的 `position`，可附 `momentum` 和 `cell`，均为按行展开的数组。仅导入位置时可单独初始化动量。内置模型支持参考构型、零动量和热抽样。新建定盒轨迹时，`cell` 须与参考晶胞一致。NPT 可另给满足几何约束的初始晶胞，坐标按原值使用 |
-| `solver` | `method=md` 要求 `nbead=1` 和 `representation=cartesian`。对于 `method=pimd`，可声明 `primitive`、`staging` 或 `normal_mode`。还需给出 `action`、`integrator` 和正的 `dt`。NPT 可省略 `integrator`，默认采用 `OACDB`。数值时间步按原子单位解释，字符串接受 `au`、`fs`、`ps` 或 `ns`。按 [CODATA 2022](units.md#codata-2022) 换算，1 fs 约为 41.34137333517015 个原子时间单位 |
+| `solver` | `psipimd` 只接受 `method=md`、`nbead=1`、`representation=cartesian` 和 `action=classical`。定盒计算须指定 `integrator`。所有计算均要求正的 `dt`。NPT 可省略 `integrator`，默认采用 `OACDB`。数值时间步按原子单位解释，字符串接受 `au`、`fs`、`ps` 或 `ns`。按 [CODATA 2022](units.md#codata-2022) 换算，1 fs 约为 41.34137333517015 个原子时间单位 |
 | `thermostat` | Langevin 的 `gamma` 接受逆原子时间、`fs^-1` 或 `ps^-1`。热浴与初始化的 `temperature` 可用 K 或[热能单位](../doc_guide/md.md#units-and-isotopes) |
 | `barostat` | [NPT 输入](../doc_guide/md.md#run-at-constant-pressure)指定外压、标量活塞质量和活塞热浴。`type` 可选 `isotropic` 或 `flexible`。柔性晶胞可选 `Diag` 或 `Upper`，仅 `Upper` 可指定 `MTK` 或 `QR` 测度。两种热浴共用目标温度，各自的 `interval` 默认为 1 |
-| `control` | 选择 `type=time_evolution` 或 `md_mc`，给出正的 `ntraj` 与终止步 `nstep`。后者须为下一步留出整数范围。`md_mc` 需要正的 `block_length`，普通推进时该值为零 |
+| `control` | 经典 MD 要求 `type=time_evolution`，`block_length` 省略或为零。给出正的 `ntraj` 与终止步 `nstep`。后者须为下一步留出整数范围 |
 | `estimators`、`output` | `control.initial_sample` 默认为假，`control.check_interval`、`control.sample_interval`、`output.checkpoint_interval` 默认为零，关闭周期操作，末态仍保存。定盒采样时需列出估计量名称。NPT 默认记录三项能量，并在所有采样点记录晶胞、压力及其求值阶段。经典 MD 的 `output.frame_fields` 缺省或为空时关闭轨迹帧。选定字段后 `output.frame_interval` 默认等于采样间隔，可指定为采样间隔的正整数倍 |
 | `random`、`parallel` | `random.seed` 为无符号 64 位整数。经典 MD 可省略种子。混合并行用 `parallel.ranks_per_trajectory`，启动时结合实际进程数检查 |
 | `restart` | `file` 提供位置和动量等初态。仅 `restore_rng` 可选，默认为假。详见[文件约定](md-files.md#recovery) |
 
-各模型和求解器在构造时检查专用参数，求值器检查每个模型的导数能力。输入不能重排子步。经典 MD 只支持单珠笛卡尔时间演化。BAOAB 和 OBABO 每步都要施加 Langevin 热浴，velocity Verlet 不能设置热浴。NPT 要求三维周期体系、每个原子一个标量物理质量、完整仿射维里，以及分别作用于粒子和活塞的 Langevin 热浴。路径积分传播和固定批量后端尚无实现。
+各模型和求解器在构造时检查专用参数，求值器检查每个模型的导数能力。输入不能重排子步。经典 MD 只支持单珠笛卡尔时间演化。BAOAB 和 OBABO 每步都要施加 Langevin 热浴，velocity Verlet 不能设置热浴。NPT 要求三维周期体系、每个原子一个标量物理质量、完整仿射维里，以及分别作用于粒子和活塞的 Langevin 热浴。
+
+[环聚合物输入解析器](../../../../src/pimd/solver/ring_polymer/RingPolymerInput.cpp)可在库中读取 `method=pimd` 及 `primitive`、`staging` 或 `normal_mode` 表示。[控制流程测试](../../../../tests/pimd/core/control.cpp)还用 `md_mc` 和正的 `block_length` 检查交换调度。这些输入只用于接口验证。路径积分传播和固定批量后端尚无实现。
 
 ## 数据与力计算
 

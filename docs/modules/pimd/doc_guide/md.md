@@ -57,7 +57,7 @@ The example starts at 300 K with a 1 bar external load. It selects `U_Middle`, `
 
 Omitting `solver.integrator` in NPT selects `OACDB`. The other choices are `OABCD`, `OCDAB`, `ODABC`, `OADBC`, `OABDC`, `U_Middle`, `GROMACS_vv` and `GROMACS_vv_avek`. `U_BCOCB` is an alias for `U_Middle`. See the [operation table](../doc_design/solvers/npt.md#complete-steps) for the force counts and the [finite-step checks](../doc_proposals/solvers/flexible-sampling.md) before comparing pressure or cell-shape fluctuations. Repeat a run with smaller time steps at the same physical duration to check for sampling bias.
 
-The model supplies the initial cell by default. To change it for NPT, give `initialization.cell` as nine row-major entries in bohr, with the lattice vectors in columns. Positions remain Cartesian and must already correspond to this cell. A fresh fixed-cell run requires the reference cell. Keep the shortest nonzero lattice vector strictly longer than twice `model.r_cutoff` throughout the run. The solver stops on a violation, including a final cell update after the last force evaluation.
+The model supplies the initial cell by default. To change it for NPT, give `initialization.cell` as nine row-major entries in bohr, with the lattice vectors in columns. Positions remain Cartesian and must already correspond to this cell. A fresh fixed-cell run requires the reference cell. For GeneralFF keep the shortest nonzero lattice vector strictly longer than twice `model.r_cutoff` throughout the run. For other fluids follow the [model-specific cutoff rules](builtins.md#convert-an-opendf-input). The solver stops on a violation, including a final cell update after the last force evaluation.
 
 Check the published rows with h5py and NumPy.
 
