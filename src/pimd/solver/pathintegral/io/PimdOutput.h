@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "core/io/hdf5_io.h"
-#include "solver/TrajectoryFile.h"
+#include "solver/io/NptSampleWriter.h"
 #include "solver/pathintegral/io/PimdIO.h"
 
 namespace psiqmd::pimd::pathintegral {
@@ -34,9 +34,9 @@ struct PimdIO::Output {
     std::optional<h5::ScalarSeries<Real>> volume;       ///< [samples] bohr^3 for NPT
     /// Selected estimators in Sample order, one scalar per sample.
     std::array<std::optional<h5::ScalarSeries<Real>>, std::tuple_size_v<Sample>> values;
-    std::optional<h5::VectorSeries>                 cells;     ///< [samples,9] row-major, bohr
-    std::optional<trajectory_file::PressureSamples> pressure;  ///< NPT stages only
-    std::vector<h5::Series<Real, 3>>                frames;    ///< [frames,P,D] per selected field, D contiguous
+    std::optional<h5::VectorSeries>  cells;     ///< [samples,9] row-major, bohr
+    std::optional<NptSampleWriter>   pressure;  ///< NPT stages only
+    std::vector<h5::Series<Real, 3>> frames;    ///< [frames,P,D] per selected field, D contiguous
 };
 
 }  // namespace psiqmd::pimd::pathintegral

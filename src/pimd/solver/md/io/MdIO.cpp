@@ -1,10 +1,9 @@
 #include "solver/md/io/MdIO.h"
 
 #include <array>
-#include <iomanip>
+#include <filesystem>
 #include <iterator>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -12,19 +11,20 @@
 #include "core/math/Matrix3.h"
 #include "core/math/constants.h"
 #include "core/math/random.h"
+#include "solver/io/TrajectoryFileFormat.h"
 #include "solver/md/io/MdOutput.h"
 
 namespace psiqmd::pimd {
 
 namespace fs = std::filesystem;
+using namespace trajectory_format;
 using input::Json;
 namespace {
-using namespace trajectory_file;
 void write_header(h5::File& file, const char* kind, Step id, const std::string& definition, Step version) {
     h5::write_attribute(file, "format_version", version);
     h5::write_attribute(file, "kind", std::string(kind));
     h5::write_attribute(file, "trajectory_id", id);
-    h5::write_attribute(file, "units", std::string(version == cell_version ? cell_units : units_label));
+    h5::write_attribute(file, "units", std::string(version == cell_version ? cell_units : fixed_units));
     h5::write_attribute(file, "physical_constants", std::string(units::constants_version));
     h5::write_attribute(file, "definition", definition);
 }
@@ -231,7 +231,7 @@ void MdIO::read_initial_state(const Initialization& start, MdTrajectory& traject
     auto       file    = h5::open_file_readonly(path);
     const auto version = h5::read_attribute<Step>(file, "format_version");
     if ((version != fixed_version && version != cell_version) ||
-        h5::read_attribute<std::string>(file, "units") != (version == cell_version ? cell_units : units_label)) {
+        h5::read_attribute<std::string>(file, "units") != (version == cell_version ? cell_units : fixed_units)) {
         throw std::invalid_argument("unsupported MD file version or units, expected version 3 or 4");
     }
     const auto kind      = h5::read_attribute<std::string>(file, "kind");

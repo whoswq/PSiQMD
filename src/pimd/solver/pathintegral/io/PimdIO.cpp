@@ -2,21 +2,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <tuple>
 
 #include "core/math/constants.h"
+#include "solver/io/TrajectoryFileFormat.h"
 #include "solver/pathintegral/Action.h"
 #include "solver/pathintegral/io/PimdOutput.h"
 
 namespace psiqmd::pimd::pathintegral {
 
-using namespace trajectory_file;
+namespace fs = std::filesystem;
+using namespace trajectory_format;
 using input::Json;
 namespace {
-constexpr Step version = 5;
-constexpr char path_units[] =
-    "atomic units: Cartesian bead positions (bohr), propagation momenta, positive gradients, energies (hartree), "
-    "pressure (hartree/bohr^3)";
 using PathSeries = h5::Series<Real, 3>;
 
 bool weighted_modes(Representation basis, ConstView links) {
@@ -32,7 +31,7 @@ void header(h5::File& file, const char* kind, const PimdTrajectory& t, const Pim
     };
     if (!in.start.restore_rng) { def["random"]["seed"] = t.run.run_seed; }
     if (!t.state.cell.empty()) { def["cell"] = t.state.cell; }
-    h5::write_attribute(file, "format_version", version);
+    h5::write_attribute(file, "format_version", path_version);
     h5::write_attribute(file, "kind", std::string(kind));
     h5::write_attribute(file, "trajectory_id", t.run.trajectory_id);
     h5::write_attribute(file, "units", std::string(path_units));
@@ -189,13 +188,13 @@ void PimdIO::read_initial_state(PimdTrajectory& t) const {
     const auto kind  = h5::read_attribute<std::string>(file, "kind");
     const bool frame = kind == "trajectory" && !directory;
     if (!frame && kind != "checkpoint") { throw std::invalid_argument("unsupported restart file kind"); }
-    if ((v != version || label != path_units) && (v != fixed_version || label != units_label) &&
+    if ((v != path_version || label != path_units) && (v != fixed_version || label != fixed_units) &&
         (v != cell_version || label != cell_units)) {
         throw std::invalid_argument("unsupported path import version or units");
     }
     const auto  def    = input::read_json(h5::read_attribute<std::string>(file, "definition"));
     const auto& solver = def.at("solver");
-    const bool  multi  = v == version;
+    const bool  multi  = v == path_version;
     if (solver.at("method") != (multi ? "pimd" : "md") ||
         input::count(solver.at("nbead"), "solver.nbead") != (multi ? p.beads : 1)) {
         throw std::invalid_argument("incompatible restart method or bead count");

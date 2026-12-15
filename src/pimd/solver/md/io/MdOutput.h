@@ -11,7 +11,7 @@
 #include <string>
 
 #include "core/io/hdf5_io.h"
-#include "solver/TrajectoryFile.h"
+#include "solver/io/NptSampleWriter.h"
 #include "solver/md/io/MdIO.h"
 
 namespace psiqmd::pimd {
@@ -23,10 +23,10 @@ struct MdIO::Output {
         CellSamples(h5::File& file, Step rows, const MdState& state, const MdOutputOptions& options);
         void record(Step row, const MdState& state);
 
-        h5::VectorSeries                                cell;               ///< [samples,9] row-major, bohr
-        h5::ScalarSeries<Real>                          volume;             ///< [samples] bohr^3
-        std::optional<trajectory_file::PressureSamples> pressure;           ///< NPT stages only
-        Real                                            frozen_volume = 0;  ///< Constant for this trajectory, bohr^3
+        h5::VectorSeries               cell;               ///< [samples,9] row-major, bohr
+        h5::ScalarSeries<Real>         volume;             ///< [samples] bohr^3
+        std::optional<NptSampleWriter> pressure;           ///< NPT stages only
+        Real                           frozen_volume = 0;  ///< Constant for this trajectory, bohr^3
     };
 
     /// Particle series use the frame grid independently of the sample grid.

@@ -8,8 +8,8 @@
 #include <string>
 #include <vector>
 
-#include "solver/TrajectoryFile.h"
 #include "solver/barostat/Barostat.h"
+#include "solver/io/NptSampleWriter.h"
 #include "solver/thermostat/Langevin.h"
 
 namespace psiqmd::pimd {
@@ -63,7 +63,7 @@ std::vector<std::string> read_estimators(const Json& root, const MdParameters& p
     // Preserve the requested order, then append only missing mandatory NPT fields.
     std::vector<std::string> required;
     if (params.barostat) {
-        required                = trajectory_file::pressure_fields(*params.barostat);
+        required                = required_npt_fields(*params.barostat);
         options.cutoff_pressure = params.barostat->cutoff_coefficient != 0;
     }
     std::set<std::string> seen;

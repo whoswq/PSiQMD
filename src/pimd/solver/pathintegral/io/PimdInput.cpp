@@ -5,8 +5,8 @@
 #include <limits>
 #include <set>
 
-#include "solver/TrajectoryFile.h"
 #include "solver/barostat/Barostat.h"
+#include "solver/io/NptSampleWriter.h"
 #include "solver/thermostat/Langevin.h"
 
 namespace psiqmd::pimd::pathintegral {
@@ -165,7 +165,7 @@ PimdInput::PimdInput(const Json& root, const System& system, const AbstractModel
     if (!std::isfinite(p.dt * schedule.nstep)) { throw std::invalid_argument("nonfinite terminal time"); }
     std::vector<std::string> columns(energies.begin(), energies.end());
     if (root.contains("estimators")) { columns = names(root.at("estimators"), "estimators"); }
-    const auto required = p.barostat ? trajectory_file::pressure_fields(*p.barostat) : std::vector<std::string>{};
+    const auto required        = p.barostat ? required_npt_fields(*p.barostat) : std::vector<std::string>{};
     const auto fields_by_index = estimator_fields(p);
     seen.clear();
     for (const auto& key : columns) {

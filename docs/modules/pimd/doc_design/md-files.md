@@ -1,6 +1,6 @@
 # Classical trajectory files
 
-Each group leader writes one trajectory and one independent checkpoint per global ID. Both use the [MD header](../../../../src/pimd/solver/md/io/MdIO.cpp) with attributes `format_version`, `kind`, `trajectory_id`, `units`, `physical_constants` and `definition`. The JSON definition records effective masses and atom order, model parameters, integrator, optional thermostat, schedule, estimators, frame selection and random stream provenance. Scientific values use atomic units. The original spelling of units and [isotope labels](units.md#mass-selection) stays in the input snapshot.
+Each group leader writes one trajectory and one independent checkpoint per global ID. MD and PIMD share [file names, format versions and unit labels](../../../../src/pimd/solver/io/TrajectoryFileFormat.h). Both classical files use the [MD header](../../../../src/pimd/solver/md/io/MdIO.cpp) with attributes `format_version`, `kind`, `trajectory_id`, `units`, `physical_constants` and `definition`. The JSON definition records effective masses and atom order, model parameters, integrator, optional thermostat, schedule, estimators, frame selection and random stream provenance. Scientific values use atomic units. The original spelling of units and [isotope labels](units.md#mass-selection) stays in the input snapshot.
 
 Ordinary NVE and NVT files retain version 3. For [periodic GeneralFF](model/generalff.md) and [built-in periodic models](model/builtins.md), `definition.cell` holds the fixed cell. Fixed-cell propagation leaves positions unwrapped. Isolated files omit the cell. NPT and the fixed-cell runs derived from its cells use version 4 with `definition.cell_mode` equal to `npt` or `frozen`. Their `definition.cell` gives the actual starting cell of this trajectory. All cells are row-major in bohr with lattice vectors in columns. Restart uses the model files specified by the target run.
 
@@ -23,7 +23,7 @@ A checkpoint holds a committed `step` attribute, two vectors of length D named `
 
 ## Variable cell records
 
-All version 4 trajectory files include `cell` and `volume`. The remaining fields in the table apply to NPT. They use the sample grid even if no frames are requested. The [version 4 writer](../../../../src/pimd/solver/md/io/MdIO.cpp) stores each matrix as nine row-major entries. Pressure means the internal pressure at the most recent piston kick. No additional force or momentum update occurs during output.
+The [version 4 writer](../../../../src/pimd/solver/md/io/MdIO.cpp) records `cell` and `volume` for every trajectory. For NPT, the [shared pressure writer](../../../../src/pimd/solver/io/NptSampleWriter.h) records the remaining fields in the table. All use the sample grid even if no frames are requested. Each matrix occupies nine row-major entries. Pressure means the internal pressure at the most recent piston kick. No additional force or momentum update occurs during output.
 
 | Trajectory dataset | Dimensions | Interpretation |
 | --- | --- | --- |

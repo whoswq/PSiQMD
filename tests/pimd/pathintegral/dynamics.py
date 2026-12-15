@@ -56,6 +56,19 @@ def same_endpoint(first, second):
             assert_array_equal(a[key][:], b[key][:], err_msg=key)
 
 
+def verify_sg_pressure_fields(md, pimd):
+    # The isotropic SG runs share the NPT layout even though their sample counts differ.
+    required = ["pressure", "volume", "cell", "piston_momentum", "virial", "force_cell",
+                "pressure_volume", "pressure_virial", "pressure_cutoff_correction"]
+    for f in (md, pimd):
+        columns = json.loads(f.attrs["definition"])["estimators"]
+        assert [key for key in columns if key in required] == required
+        assert "pressure_tensor" not in f
+    for key in required + ["force_stage", "pressure_stage", "pressure_force_stage"]:
+        assert md[key].shape[1:] == pimd[key].shape[1:], key
+        assert md[key].dtype == pimd[key].dtype, key
+
+
 def imports(root):
     base = example("water-pimd")
     run(base, root / "base")
@@ -117,6 +130,8 @@ def imports(root):
             if version == 4:
                 for key in ("cell", "piston_momentum"):
                     assert_array_equal(a[key][:], b[key][0])
+                with h5py.File(path / TRAJECTORY) as classical:
+                    verify_sg_pressure_fields(classical, b)
 
 
 def periodic(root):
