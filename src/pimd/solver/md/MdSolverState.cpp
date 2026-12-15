@@ -1,14 +1,11 @@
 #include "solver/md/MdSolverState.h"
 
-#include <algorithm>
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 
-#include "core/math/Matrix3.h"
 #include "solver/barostat/Pressure.h"
-#include "solver/md/NptIntegrator.h"
-#include "solver/md/NvtIntegrator.h"
+#include "solver/md/MdNptIntegrator.h"
+#include "solver/md/MdNvtIntegrator.h"
 
 namespace psiqmd::pimd {
 
@@ -30,11 +27,6 @@ std::optional<Langevin> make_particle_bath(ConstView mass, Real dt, const std::o
     return std::nullopt;
 }
 
-void check_tensor(const Matrix3& tensor) {
-    for (Real x : tensor) {
-        if (!std::isfinite(x)) { throw std::invalid_argument("nonfinite NPT tensor"); }
-    }
-}
 }  // namespace
 
 MdParameters::MdParameters(ConstView masses, Real time_step, const std::string& method,
@@ -80,30 +72,7 @@ void validate_md_values(const MdState& state) {
 }
 
 void validate_npt_state(const BarostatParameters& params, const MdState& state) {
-    const auto& npt = state.npt.value();
-    validate_piston(params.mode, npt.piston_momentum);
-    validate_piston(params.mode, npt.propagation_piston);
-    if (params.mode == CellMode::Isotropic && npt.propagation_piston != npt.piston_momentum) {
-        throw std::invalid_argument("inconsistent isotropic propagation piston");
-    }
-    if (validated_volume(params.mode, state.cell.cell) != npt.volume) {
-        throw std::invalid_argument("NPT volume differs from current cell");
-    }
-    validated_volume(params.mode, npt.force_cell);
-    check_tensor(npt.virial);
-    check_tensor(npt.pressure_virial);
-    check_tensor(npt.pressure_tensor);
-    // Reassociation and multiply-by-reciprocal can change the last bits.
-    // Scale the roundoff bound by the operands even when the trace cancels.
-    const auto& tensor    = npt.pressure_tensor;
-    const Real  mean      = trace(tensor) / 3;
-    const Real  scale     = std::max({std::abs(tensor[0]), std::abs(tensor[4]), std::abs(tensor[8])});
-    const Real  tolerance = 8 * std::numeric_limits<Real>::epsilon() * scale;
-    if (!(npt.pressure_volume > 0 && std::isfinite(npt.pressure_volume)) ||
-        !std::isfinite(npt.pressure_cutoff_correction) || !std::isfinite(npt.int_pressure) || !std::isfinite(mean) ||
-        std::abs(npt.int_pressure - mean) > tolerance) {
-        throw std::invalid_argument("invalid NPT pressure or pressure volume");
-    }
+    validate_npt_state(params, state.cell.cell, state.npt.value());
 }
 
 void initialize_npt(const MdParameters& params, MdState& state, Evaluation& evaluation) {

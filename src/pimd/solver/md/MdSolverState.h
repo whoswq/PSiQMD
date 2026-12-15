@@ -19,6 +19,8 @@
 #include "core/types/array.h"
 #include "core/types/scalar.h"
 #include "solver/barostat/Barostat.h"
+#include "solver/integrator/NptSplitting.h"
+#include "solver/integrator/NvtSplitting.h"
 #include "solver/thermostat/Langevin.h"
 
 namespace psiqmd::pimd {
@@ -55,32 +57,13 @@ enum class NptEvent {
 };
 using NptObserver = std::function<void(NptEvent)>;
 
+struct NvtOperations;
 class NptOperations;
 
 /// Immutable settings for one run. The system must keep the borrowed masses alive.
 struct MdParameters {
-    /// A fixed-cell NVT step and the duration used to prepare its Langevin bath.
-    struct NvtSplit {
-        const char* name;               ///< Canonical integrator name
-        Real        particle_fraction;  ///< Duration of each particle bath call divided by dt
-
-        /// Advance one step using the prepared bath and the trajectory's random stream.
-        void (*advance)(const MdParameters& params, MdTrajectory& trajectory, Evaluation& evaluation);
-    };
-
-    /// One NPT step, its bath durations and the stages described in version 4 output.
-    struct NptSplit {
-        const char* name;               ///< Canonical integrator name
-        Real        particle_fraction;  ///< Duration of each particle bath call divided by dt
-        Real        piston_fraction;    ///< Duration of each piston bath call divided by dt
-
-        /// Advance the step with one set of cell operations and a shared random stream.
-        void (*advance)(NptOperations& operations);
-
-        Step force_calls;             ///< Number of force evaluations in one full step
-        bool final_cell_change;       ///< The cell changes after the last force evaluation
-        bool pressure_at_end_volume;  ///< The last piston kick uses the final volume
-    };
+    using NvtSplit = integrator::NvtSplit<NvtOperations>;
+    using NptSplit = integrator::NptSplit<NptOperations>;
 
     MdParameters(ConstView masses, Real time_step, const std::string& method,
                  std::optional<LangevinInput>      thermostat_input = std::nullopt,

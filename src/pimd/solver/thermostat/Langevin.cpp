@@ -46,19 +46,33 @@ void Langevin::apply(View momentum, RandomEngine& rng) const {
     }
 }
 
-LangevinInput read_langevin(const input::Json& section) {
-    input::fields(section, "thermostat", {"type", "temperature", "gamma"});
-    if (section.at("type") != "langevin") { throw std::invalid_argument("expected thermostat.type langevin"); }
-    return {input::quantity(section.at("temperature"), "thermostat.temperature", units::Quantity::temperature),
-            input::quantity(section.at("gamma"), "thermostat.gamma", units::Quantity::friction)};
+Step bath_interval(const input::Json& section, const char* key) {
+    const auto period = section.contains("interval") ? input::integer(section.at("interval"), key) : 1;
+    if (!period) { throw std::invalid_argument(std::string(key) + " must be positive"); }
+    return period;
 }
 
-input::Json encode_langevin(LangevinInput bath) {
-    return {
+LangevinInput read_langevin(const input::Json& section, BathSchedule schedule) {
+    Step period = 1;
+    if (schedule == BathSchedule::Configurable) {
+        period = bath_interval(section, "thermostat.interval");
+        input::fields(section, "thermostat", {"type", "temperature", "gamma", "interval"});
+    } else {
+        input::fields(section, "thermostat", {"type", "temperature", "gamma"});
+    }
+    if (section.at("type") != "langevin") { throw std::invalid_argument("expected thermostat.type langevin"); }
+    return {input::quantity(section.at("temperature"), "thermostat.temperature", units::Quantity::temperature),
+            input::quantity(section.at("gamma"), "thermostat.gamma", units::Quantity::friction), period};
+}
+
+input::Json encode_langevin(LangevinInput bath, BathSchedule schedule) {
+    input::Json result = {
         {"type",        "langevin"      },
         {"temperature", bath.temperature},
         {"gamma",       bath.gamma      }
     };
+    if (schedule == BathSchedule::Configurable) { result["interval"] = bath.interval; }
+    return result;
 }
 
 }  // namespace psiqmd::pimd

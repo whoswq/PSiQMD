@@ -92,9 +92,13 @@ LayoutCounts read_layout(const Json& root, InputMode mode) {
         if (!trajectories) { throw std::invalid_argument("run input requires control.ntraj"); }
         if (!beads) { throw std::invalid_argument("run input requires solver.nbead"); }
     }
+    constexpr const char* method_fields[] = {
+        "integrator",         "action",    "representation", "normal_mode_convention",
+        "ppi_estimator_mode", "fd_eps1st", "fd_eps2nd",      "sc_a",
+        "sc_fd_eps",          "split_t",   "split_v",        "split_c"};
     const auto scientific_solver =
-        root.contains("solver") && (root.at("solver").contains("integrator") || root.at("solver").contains("action") ||
-                                    root.at("solver").contains("representation"));
+        root.contains("solver") && std::any_of(std::begin(method_fields), std::end(method_fields),
+                                               [&](const auto* key) { return root.at("solver").contains(key); });
     const bool calculation =
         (root.contains("solver") && root.at("solver").contains("method")) ||
         (!root.contains("solver_parm") &&

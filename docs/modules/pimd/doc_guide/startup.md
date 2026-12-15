@@ -1,10 +1,12 @@
 # Start psipimd and inspect a parallel layout
 
-Use `psipimd` to check an input and see which MPI ranks would own each trajectory and bead. A layout probe writes an input snapshot and a startup log, releases MPI resources and exits. For a calculation with forces, HDF5 output and restart, follow the [classical MD guide](md.md).
+Use `psipimd` to check an input and see which MPI ranks would own each trajectory and bead. A layout probe writes an input snapshot and a startup log, releases MPI resources and exits. For a calculation with forces, HDF5 output and restart, follow the [classical MD guide](md.md) or [PIMD guide](pimd.md).
 
 ## Build and install
 
 Use CMake 3.22 or newer for the bundled glog, C, C++17 and Fortran compilers, the HDF5 C library (serial suffices), Python 3 and an MPI installation with its matching launcher. Run these commands from the repository root. The `pimd` install component installs the executable and the bundled JSON and HighFive licenses. Set `-DHDF5_ROOT=/prefix` if CMake cannot find the HDF5 installation. Building the `psipimd` target suffices.
+
+For frequent checkpoints or many short trajectories, see the [HDF5 version note](../doc_design/md-files.md). Serial HDF5 1.14.4-3 kept memory stable in the repeated file tests.
 
 ```sh
 git submodule update --init --recursive
@@ -16,7 +18,7 @@ exe="$PWD/build/stage/bin/psipimd"
 "$exe" --help
 ```
 
-The build-tree executable is `build/psipimd`. To configure a separate PIMD-only tree, add `-DPSINAD_BUILD_CXX_BACKENDS=OFF -DPSINAD_BUILD_SHARED_LIB=OFF` with the default static NAD library option left off. The PIMD executable requires the `thirdpart/gflags` and `thirdpart/glog` submodules. The full PIMD test suite also needs `thirdpart/Eigen`, NumPy and h5py. The JSON header and license are in the repository. Set `-DPSIPIMD_BUILD=OFF` to omit PIMD from an NAD build.
+The build-tree executable is `build/psipimd`. To configure a separate PIMD-only tree, add `-DPSINAD_BUILD_CXX_BACKENDS=OFF -DPSINAD_BUILD_SHARED_LIB=OFF` with the default static NAD library option left off. The PIMD executable requires the `thirdpart/gflags` and `thirdpart/glog` submodules. The solver uses the bundled `thirdpart/Eigen` headers. The full test suite also needs NumPy and h5py. The JSON header and license are in the repository. Set `-DPSIPIMD_BUILD=OFF` to omit PIMD from an NAD build.
 
 [GeneralFF](../doc_design/model/generalff.md) and [flexible water](builtins.md#supply-water-data) include direct Ewald in every PIMD build. To enable compressed PME, install the double-precision FFTW library and headers and use an OpenMP-capable C++ compiler. Add `-DPSIPIMD_ENABLE_HELPME=ON` to the CMake configure command. This build also installs the helPME license. Select `"electrostatics_backend": "pme"` under `model` to use it. The [constant-pressure example](md.md#run-at-constant-pressure) uses direct Ewald and runs in either build. For tilted cells both backends use the current lattice with fixed reciprocal settings. Check [mesh convergence](../doc_design/model/generalff.md#verification) before using this backend for quantitative comparisons.
 
@@ -81,7 +83,7 @@ Supply `ranks_per_trajectory` only in hybrid mode. The program chooses the singl
 ## Read the output
 
 - `-p` selects the input file. `input.json` preserves the original bytes, including any model, solver and nested fields. The effective defaults appear in the log.
-- `-d` selects the output directory. An existing directory requires `-w`. MD requires an empty destination even with `-w`. For probes, reuse updates the snapshot and points `psipimd.INFO` to a new timestamped log ending in `.<pid>.log`. Keep separate directories for independent runs.
+- `-d` selects the output directory. An existing directory requires `-w`. A calculation requires an empty destination even with `-w`. For probes, reuse updates the snapshot and points `psipimd.INFO` to a new timestamped log ending in `.<pid>.log`. Keep separate directories for independent runs.
 - `-verbose` adds each WORLD rank, group, group-local rank, leader status and half-open bead interval. `-timing` reports elapsed startup time on rank zero in seconds.
 - `--version` and `--help` need no input. Configure scientific output, restart and seed in JSON. The flags `-s`, `-r` and `-read_seed` are unavailable.
 

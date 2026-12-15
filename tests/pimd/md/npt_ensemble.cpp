@@ -11,7 +11,7 @@
 #include "../check.h"
 #include "TestEvaluation.h"
 #include "solver/md/MdSolverState.h"
-#include "solver/md/NptIntegrator.h"
+#include "solver/md/MdNptIntegrator.h"
 
 namespace {
 using namespace psiqmd::pimd;

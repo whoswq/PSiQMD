@@ -1,7 +1,7 @@
 #pragma once
 
 /**
- * @file NvtIntegrator.h
+ * @file MdNvtIntegrator.h
  * @brief Fixed-cell Cartesian steps for Langevin NVT and bath-free NVE.
  *
  * The caller supplies validated storage and the initial positive gradient.
@@ -15,6 +15,21 @@
 #include "solver/md/MdSolverState.h"
 
 namespace psiqmd::pimd {
+
+/// Cartesian particle operations on one prepared, fixed-cell trajectory.
+struct NvtOperations {
+    static constexpr bool has_springs = false;
+    const MdParameters&   params;      ///< Borrowed step settings and prepared baths
+    MdTrajectory&         trajectory;  ///< Live particle state and random stream
+    Evaluation&           evaluation;  ///< Bound to the current particle state
+
+    Real dt() const;
+    Real half_dt() const;
+    void kick();
+    void drift(Real duration);
+    void particle_bath();
+    void force();
+};
 
 /// Resolve a canonical name once. The returned descriptor has static lifetime.
 const MdParameters::NvtSplit& select_nvt_split(const std::string& name);

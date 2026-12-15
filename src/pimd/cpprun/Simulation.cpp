@@ -265,7 +265,7 @@ bool Simulation::finalize(bool success) {
     return on_root(MPI_COMM_WORLD, "log completion", [&] {
         // Announce success on the terminal only after verifying the final file write.
         const char* message = !solvers_.empty() ? solvers_.front()->completion_message()
-                                                : "Runtime initialization completed.\nPIMD solver integration pending.";
+                                                : "Runtime initialization completed.\nLayout check only.";
         google::SetStderrLogging(google::GLOG_ERROR);
         LOG(INFO) << message;
         log_->flush();

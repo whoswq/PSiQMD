@@ -11,6 +11,9 @@ using namespace psiqmd::pimd;
 
 void fixed_state_checks() {
     const Array masses{1, 2};
+    for (const auto* method : {"BCOCB", "OBCBO"}) {
+        reject("integrator", [&] { MdParameters(masses, 0.1, method, LangevinInput{1, 1}); });
+    }
     reject("integrator", [&] { MdParameters(masses, 0.1, "unknown"); });
     reject("thermostat", [&] { MdParameters(masses, 0.1, "velocity_verlet", LangevinInput{1, 1}); });
 

@@ -1,10 +1,12 @@
 # Path integral molecular dynamics (PIMD)
 
-The `psipimd` executable runs classical MD for isolated molecules, analytic potentials, periodic fluids and GeneralFF systems. Ring-polymer propagation is still pending. With a [legacy opendf input](doc_guide/startup.md#check-an-opendf-input), the executable checks the parallel layout and writes a snapshot and log.
+The `psipimd` executable runs classical MD and closed-path PIMD for isolated molecules, analytic potentials, periodic fluids and GeneralFF systems. With a [legacy opendf input](doc_guide/startup.md#check-an-opendf-input), the executable checks the parallel layout and writes a snapshot and log.
 
 The [opendf migration status (Chinese)](doc_design/migration-zh.md) lists runnable calculations, library interfaces, validation results and remaining work.
 
 ## User guides
+
+Use the [PIMD guide](doc_guide/pimd.md) to run [NVT water](doc_guide/examples/water-pimd.json) and [NPT liquid water](doc_guide/examples/qspcfw-pimd-npt.json), choose a representation and read PPI fields.
 
 Use the [classical MD guide](doc_guide/md.md) to run the [water example](doc_guide/examples/water-md.json), select NVE, NVT or [periodic NPT](doc_guide/md.md#run-at-constant-pressure) and start a new simulation from a checkpoint.
 
@@ -34,11 +36,15 @@ The [GeneralFF contract](doc_design/model/generalff.md) covers AMBER and GROMACS
 
 ### Solvers
 
+The [closed-path solver and v5 files](doc_design/solvers/pathintegral.md) cover NVT, NPT, pressure stages, high-order actions, PPI measurements and momentum conversion at import.
+
 The [classical MD contract](doc_design/solvers/md.md) covers velocity Verlet, BAOAB, OBABO, kinetic energy and harmonic checks. The [NPT contract](doc_design/solvers/npt.md) describes cell choices, the nine splitting sequences and the force and pressure stages carried between steps.
 
-[MdSolver](../../../src/pimd/solver/md/MdSolver.h) owns the [parameters and trajectory](../../../src/pimd/solver/md/MdSolverState.h). [Preparation](../../../src/pimd/solver/md/MdSolverState.cpp) checks the settings and constructs the baths. The [fixed-cell](../../../src/pimd/solver/md/NvtIntegrator.h) and [NPT](../../../src/pimd/solver/md/NptIntegrator.h) steps define their own substeps and evaluation points. [AbstractSolver](../../../src/pimd/core/control/AbstractSolver.h) uses the [schedule](../../../src/pimd/core/control/Schedule.h) to coordinate checks, sampling, exchange and checkpoints. New methods need independent checks of update order, retained state and physical and spring contributions.
+[MdSolver](../../../src/pimd/solver/md/MdSolver.h) owns the [parameters and trajectory](../../../src/pimd/solver/md/MdSolverState.h). [Preparation](../../../src/pimd/solver/md/MdSolverState.cpp) checks the settings and constructs the baths. The [fixed-cell](../../../src/pimd/solver/md/MdNvtIntegrator.h) and [NPT](../../../src/pimd/solver/md/MdNptIntegrator.h) integrators implement Cartesian substeps. MD and PIMD share the [NVT](../../../src/pimd/solver/integrator/NvtSplitting.h) and [NPT](../../../src/pimd/solver/integrator/NptSplitting.h) sequences that order substeps and force evaluations. [AbstractSolver](../../../src/pimd/core/control/AbstractSolver.h) uses the [schedule](../../../src/pimd/core/control/Schedule.h) to coordinate checks, sampling, exchange and checkpoints. New methods need independent checks of update order, retained state and physical and spring contributions.
 
 ## Theory
+
+The [path measure and estimators](doc_develop/theory/pathintegral.md) give the spring normalization, pressure corrections and finite differences used in closed-path sampling.
 
 The [classical NPT derivation](doc_develop/theory/classical-npt.md) gives the pressure drives, the two upper triangular measures and analytic distribution tests.
 

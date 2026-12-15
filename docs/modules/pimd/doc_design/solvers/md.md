@@ -1,6 +1,6 @@
 # Classical molecular dynamics
 
-[MdSolver](../../../../../src/pimd/solver/md/MdSolver.cpp) selects [NPT](npt.md) when `barostat` is present. At fixed volume it calls `integrate_nve_step` for velocity Verlet or `integrate_nvt_step` for BAOAB and OBABO. The [fixed-cell steps](../../../../../src/pimd/solver/md/NvtIntegrator.cpp) propagate one unconstrained Cartesian bead with diagonal physical masses and canonical momenta. Coordinates remain unwrapped. A periodic trajectory retains its cell from [GeneralFF](../model/generalff.md) or a [built-in model](../model/builtins.md), including a cell frozen by [import](../md-files.md#recovery). All quantities use atomic units.
+[MdSolver](../../../../../src/pimd/solver/md/MdSolver.cpp) selects [NPT](npt.md) when `barostat` is present. At fixed volume it calls `integrate_nve_step` for velocity Verlet or `integrate_nvt_step` for BAOAB and OBABO. The [shared NVT sequences](../../../../../src/pimd/solver/integrator/NvtSplitting.h) select the bath duration and force point for each Langevin step. The [fixed-cell steps](../../../../../src/pimd/solver/md/MdNvtIntegrator.cpp) propagate one unconstrained Cartesian bead with diagonal physical masses and canonical momenta. Coordinates remain unwrapped. A periodic trajectory retains its cell from [GeneralFF](../model/generalff.md) or a [built-in model](../model/builtins.md), including a cell frozen by [import](../md-files.md#recovery). All quantities use atomic units.
 
 ## Complete steps
 

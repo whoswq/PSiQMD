@@ -8,7 +8,7 @@
 #include "core/io/hdf5_io.h"
 #include "cpprun/Simulation.h"
 #include "solver/md/MdSolver.h"
-#include "solver/md/NptIntegrator.h"
+#include "solver/md/MdNptIntegrator.h"
 #include "solver/md/io/MdInput.h"
 
 namespace {

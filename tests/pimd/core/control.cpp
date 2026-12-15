@@ -3,14 +3,15 @@
 #include <limits>
 
 #include "../check.h"
+#include "FixtureInput.h"
+#include "FixtureState.h"
 #include "core/control/AbstractSolver.h"
 #include "core/evaluation/Evaluation.h"
-#include "solver/ring_polymer/RingPolymerInput.h"
-#include "solver/ring_polymer/RingPolymerState.h"
+#include "solver/pathintegral/PimdSolverState.h"
 
 namespace {
 using namespace psiqmd::pimd;
-using namespace psiqmd::pimd::ring;
+using namespace psiqmd::pimd::pathintegral;
 
 const std::string initial    = R"("initialization":{"position":[2e-2],"momentum":[0e-1]})";
 const std::string input_text = R"({
@@ -260,7 +261,7 @@ class TraceSolver final : public AbstractSolver {
     const Real        initial_position_;
     const bool        first_;
     const Evaluation& evaluator_;
-    RingPolymerState  polymer_{2, 1};
+    PathIntegralState polymer_{2, 1};
     ForceFrame        frame_{2, 1};
 };
 

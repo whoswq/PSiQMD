@@ -12,26 +12,14 @@
 #include "core/math/Matrix3.h"
 #include "core/math/constants.h"
 #include "core/math/random.h"
+#include "solver/md/io/MdOutput.h"
 
 namespace psiqmd::pimd {
 
 namespace fs = std::filesystem;
 using input::Json;
 namespace {
-constexpr Step fixed_version = 3;
-constexpr Step cell_version  = 4;
-constexpr char units_label[] =
-    "atomic units: time, position (bohr), canonical momentum, energy (hartree), positive gradient";
-constexpr char cell_units[] =
-    "atomic units: time, position and cell (bohr), canonical and strain momentum, energy and affine virial (hartree), "
-    "positive gradient, volume (bohr^3), pressure (hartree/bohr^3)";
-
-fs::path file_path(const fs::path& directory, const char* kind, Step id) {
-    std::ostringstream name;
-    name << kind << '_' << std::setw(6) << std::setfill('0') << id << ".h5";
-    return directory / name.str();
-}
-
+using namespace trajectory_file;
 void write_header(h5::File& file, const char* kind, Step id, const std::string& definition, Step version) {
     h5::write_attribute(file, "format_version", version);
     h5::write_attribute(file, "kind", std::string(kind));
@@ -81,139 +69,62 @@ void read_last_frame(const h5::File& file, MdState& state, bool read_cell, bool 
     }
 }
 
-// Dense time series for the last force and pressure stages of each sampled step.
-struct PressureSamples {
-    PressureSamples(h5::File& file, Step rows, bool flexible, bool cutoff_pressure)
-        : pressure(h5::create_scalar_series<Real>(file, "pressure", rows)),
-          pressure_volume(h5::create_scalar_series<Real>(file, "pressure_volume", rows)),
-          piston(h5::create_vector_series(file, "piston_momentum", rows, flexible ? 9 : 1)),
-          virial(h5::create_vector_series(file, "virial", rows, 9)),
-          pressure_virial(h5::create_vector_series(file, "pressure_virial", rows, 9)),
-          force_cell(h5::create_vector_series(file, "force_cell", rows, 9)),
-          force_stage(h5::create_scalar_series<Step>(file, "force_stage", rows)),
-          pressure_stage(h5::create_scalar_series<Step>(file, "pressure_stage", rows)),
-          pressure_force_stage(h5::create_scalar_series<Step>(file, "pressure_force_stage", rows)) {
-        if (cutoff_pressure) {
-            cutoff.emplace(h5::create_scalar_series<Real>(file, "pressure_cutoff_correction", rows));
-        }
-        if (flexible) { tensor.emplace(h5::create_vector_series(file, "pressure_tensor", rows, 9)); }
-    }
 
-    void record(Step row, const NptState& state) {
-        h5::write_scalar(pressure, row, state.int_pressure);
-        h5::write_scalar(pressure_volume, row, state.pressure_volume);
-        h5::write_vector(piston, row, state.piston_momentum);
-        h5::write_vector(virial, row, state.virial);
-        h5::write_vector(pressure_virial, row, state.pressure_virial);
-        h5::write_vector(force_cell, row, state.force_cell);
-        if (cutoff) { h5::write_scalar(*cutoff, row, state.pressure_cutoff_correction); }
-        if (tensor) { h5::write_vector(*tensor, row, state.pressure_tensor); }
-        h5::write_scalar(force_stage, row, state.force_stage);
-        h5::write_scalar(pressure_stage, row, state.pressure_stage);
-        h5::write_scalar(pressure_force_stage, row, state.pressure_force_stage);
-    }
-
-    h5::ScalarSeries<Real>                pressure;              // [samples] hartree/bohr^3
-    h5::ScalarSeries<Real>                pressure_volume;       // [samples] bohr^3
-    h5::VectorSeries                      piston;                // [samples,1 or 9] atomic strain momentum
-    h5::VectorSeries                      virial;                // [samples,9] last affine derivative, hartree
-    h5::VectorSeries                      pressure_virial;       // [samples,9] derivative used in pressure, hartree
-    h5::VectorSeries                      force_cell;            // [samples,9] bohr
-    std::optional<h5::ScalarSeries<Real>> cutoff;                ///< [samples] hartree/bohr^3
-    std::optional<h5::VectorSeries>       tensor;                // [samples,9] hartree/bohr^3 for flexible cells
-    h5::ScalarSeries<Step>                force_stage;           // [samples] last evaluation ordinal
-    h5::ScalarSeries<Step>                pressure_stage;        // [samples] last pressure kick ordinal
-    h5::ScalarSeries<Step>                pressure_force_stage;  // [samples] virial ordinal used in pressure
-};
-
-// Version 4 always records the endpoint cell, even for frozen fixed-cell runs.
-struct CellSamples {
-    CellSamples(h5::File& file, Step rows, const MdState& state, const MdOutputOptions& options)
-        : cell(h5::create_vector_series(file, "cell", rows, 9)),
-          volume(h5::create_scalar_series<Real>(file, "volume", rows)) {
-        if (options.piston) {
-            pressure.emplace(file, rows, *options.piston != CellMode::Isotropic, options.cutoff_pressure);
-        } else {
-            frozen_volume = determinant(matrix3(state.cell.cell));
-        }
-    }
-
-    void record(Step row, const MdState& state) {
-        h5::write_vector(cell, row, state.cell.cell);
-        h5::write_scalar(volume, row, pressure ? state.npt.value().volume : frozen_volume);
-        if (pressure) { pressure->record(row, state.npt.value()); }
-    }
-
-    h5::VectorSeries               cell;    ///< [samples,9] row-major, bohr
-    h5::ScalarSeries<Real>         volume;  ///< [samples] bohr^3
-    std::optional<PressureSamples> pressure;
-    Real                           frozen_volume = 0;  ///< Constant for this trajectory, bohr^3
-};
-
-struct FrameSamples {
-    FrameSamples(h5::File& file, Step rows, const MdOutputOptions& options)
-        : steps(h5::create_scalar_series<Step>(file, "frame_step", rows)),
-          times(h5::create_scalar_series<Real>(file, "frame_time", rows)) {
-        for (std::size_t i = 0; i < vectors.size(); ++i) {
-            if (options.frames[i]) {
-                vectors[i].emplace(h5::create_vector_series(file, options.frame_names[i], rows, options.ndof));
-            }
-        }
-    }
-
-    void record(Step row, Step step, Real time, const MdState& state) {
-        h5::write_scalar(steps, row, step);
-        h5::write_scalar(times, row, time);
-        const ConstView fields[]{state.particles.position, state.particles.momentum, state.force.gradient};
-        static_assert(std::size(fields) == MdOutputOptions::frame_names.size());
-        for (std::size_t i = 0; i < vectors.size(); ++i) {
-            if (vectors[i]) { h5::write_vector(*vectors[i], row, fields[i]); }
-        }
-    }
-
-    h5::ScalarSeries<Step> steps;
-    h5::ScalarSeries<Real> times;
-
-    std::array<std::optional<h5::VectorSeries>, MdOutputOptions::frame_names.size()> vectors;
-};
 }  // namespace
 
-// Dataset handles are opened once and released before the file is closed.
-struct MdIO::Output {
-    Output(const fs::path& directory, const MdTrajectory& trajectory, const Json& definition,
-           const MdOutputOptions& options)
-        : version(trajectory.state.npt || trajectory.state.frozen_cell ? cell_version : fixed_version),
-          encoded(definition.dump()),
-          file(h5::create_file(file_path(directory, "trajectory", trajectory.run.trajectory_id))),
-          steps(h5::create_scalar_series<Step>(file, "sample_step", options.sample_capacity)),
-          times(h5::create_scalar_series<Real>(file, "time", options.sample_capacity)) {
-        write_header(file, "trajectory", trajectory.run.trajectory_id, encoded, version);
-        if (version == cell_version) { cells.emplace(file, options.sample_capacity, trajectory.state, options); }
-        for (std::size_t i = 0; i < energies.size(); ++i) {
-            if (options.energies[i]) {
-                energies[i].emplace(
-                    h5::create_scalar_series<Real>(file, options.energy_names[i], options.sample_capacity));
-            }
-        }
-        if (options.frame_capacity) { frames.emplace(file, *options.frame_capacity, options); }
+MdIO::Output::CellSamples::CellSamples(h5::File& file, Step rows, const MdState& state, const MdOutputOptions& options)
+    : cell(h5::create_vector_series(file, "cell", rows, 9)),
+      volume(h5::create_scalar_series<Real>(file, "volume", rows)) {
+    if (options.piston) {
+        pressure.emplace(file, rows, *options.piston != CellMode::Isotropic, options.cutoff_pressure);
+    } else {
+        frozen_volume = determinant(matrix3(state.cell.cell));
     }
+}
 
-    Step          version;
-    std::string   encoded;
-    h5::File      file;
-    h5::Attribute valid_samples = h5::write_attribute(file, "valid_sample_count", Step{0});
-    h5::Attribute valid_frames  = h5::write_attribute(file, "valid_frame_count", Step{0});
-    h5::Attribute last_sample   = h5::write_attribute(file, "last_sample_step", Step{0});
-    h5::Attribute last_frame    = h5::write_attribute(file, "last_frame_step", Step{0});
+void MdIO::Output::CellSamples::record(Step row, const MdState& state) {
+    h5::write_vector(cell, row, state.cell.cell);
+    h5::write_scalar(volume, row, pressure ? state.npt.value().volume : frozen_volume);
+    if (pressure) { pressure->record(row, state.npt.value()); }
+}
 
-    h5::ScalarSeries<Step> steps;
-    h5::ScalarSeries<Real> times;
+MdIO::Output::FrameSamples::FrameSamples(h5::File& file, Step rows, const MdOutputOptions& options)
+    : steps(h5::create_scalar_series<Step>(file, "frame_step", rows)),
+      times(h5::create_scalar_series<Real>(file, "frame_time", rows)) {
+    for (std::size_t i = 0; i < vectors.size(); ++i) {
+        if (options.frames[i]) {
+            vectors[i].emplace(h5::create_vector_series(file, options.frame_names[i], rows, options.ndof));
+        }
+    }
+}
 
-    std::array<std::optional<h5::ScalarSeries<Real>>, MdOutputOptions::energy_names.size()> energies;
+void MdIO::Output::FrameSamples::record(Step row, Step step, Real time, const MdState& state) {
+    h5::write_scalar(steps, row, step);
+    h5::write_scalar(times, row, time);
+    const ConstView fields[]{state.particles.position, state.particles.momentum, state.force.gradient};
+    static_assert(std::size(fields) == MdOutputOptions::frame_names.size());
+    for (std::size_t i = 0; i < vectors.size(); ++i) {
+        if (vectors[i]) { h5::write_vector(*vectors[i], row, fields[i]); }
+    }
+}
 
-    std::optional<CellSamples>  cells;
-    std::optional<FrameSamples> frames;
-};
+MdIO::Output::Output(const fs::path& directory, const MdTrajectory& trajectory, const Json& definition,
+                     const MdOutputOptions& options)
+    : version(trajectory.state.npt || trajectory.state.frozen_cell ? cell_version : fixed_version),
+      encoded(definition.dump()),
+      file(h5::create_file(file_path(directory, "trajectory", trajectory.run.trajectory_id))),
+      steps(h5::create_scalar_series<Step>(file, "sample_step", options.sample_capacity)),
+      times(h5::create_scalar_series<Real>(file, "time", options.sample_capacity)) {
+    write_header(file, "trajectory", trajectory.run.trajectory_id, encoded, version);
+    if (version == cell_version) { cells.emplace(file, options.sample_capacity, trajectory.state, options); }
+    for (std::size_t i = 0; i < energies.size(); ++i) {
+        if (options.energies[i]) {
+            energies[i].emplace(h5::create_scalar_series<Real>(file, options.energy_names[i], options.sample_capacity));
+        }
+    }
+    if (options.frame_capacity) { frames.emplace(file, *options.frame_capacity, options); }
+}
+
 
 MdIO::MdIO(MdOutputOptions options, fs::path directory)
     : options_(std::move(options)), directory_(std::move(directory)) {}

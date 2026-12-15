@@ -1,8 +1,8 @@
-#include "solver/ring_polymer/RingPolymerInput.h"
+#include "FixtureInput.h"
 
 #include "solver/thermostat/Langevin.h"
 
-namespace psiqmd::pimd::ring {
+namespace psiqmd::pimd::pathintegral {
 
 using namespace input;
 
@@ -83,4 +83,4 @@ RunInput parse_run_input(const std::string& snapshot) {
     }
 }
 
-}  // namespace psiqmd::pimd::ring
+}  // namespace psiqmd::pimd::pathintegral

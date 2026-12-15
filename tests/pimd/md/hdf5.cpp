@@ -26,7 +26,9 @@ const auto input = R"({
 void primitives(const fs::path& path) {
     auto        file = h5::create_file(path);
     const Array values{1.25, -2.5};
-    h5::write_attribute(file, "kind", std::string("test"));
+    // A JSON definition can exceed the 64 KiB compact attribute limit for fixed strings.
+    const auto definition = std::string(R"({"label":"Å","note":")") + std::string(65536, 'x') + R"("})";
+    h5::write_attribute(file, "definition", definition);
     {
         auto scalar = h5::create_scalar_series<Step>(file, "step", 2);
         auto vector = h5::create_vector_series(file, "pair", 2, 2);
@@ -37,8 +39,10 @@ void primitives(const fs::path& path) {
     }
     h5::write_dataset(file, "all", {1, 2}, values);
     file.close();
-    auto source = h5::open_file_readonly(path);
-    check(h5::read_attribute<std::string>(source, "kind") == "test", "attribute");
+    auto       source = h5::open_file_readonly(path);
+    const auto type   = source.getAttribute("definition").getDataType();
+    check(type.isVariableStr() && H5Tget_cset(type.getId()) == H5T_CSET_UTF8, "expected variable-length UTF-8");
+    check(h5::read_attribute<std::string>(source, "definition") == definition, "truncated JSON definition");
     const auto scalar = h5::open_scalar_series<Step>(source, "step", 2);
     const auto vector = h5::open_vector_series(source, "pair", 2);
     check(vector.extent(0) == 2, "inferred vector rows");

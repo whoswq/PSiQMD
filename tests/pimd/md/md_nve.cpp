@@ -5,7 +5,7 @@
 
 #include "../check.h"
 #include "TestEvaluation.h"
-#include "solver/md/NvtIntegrator.h"
+#include "solver/md/MdNvtIntegrator.h"
 
 namespace {
 using namespace psiqmd::pimd;

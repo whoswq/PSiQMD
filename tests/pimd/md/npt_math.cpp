@@ -5,9 +5,8 @@
 
 #include "../check.h"
 #include "TestEvaluation.h"
-#include "solver/barostat/Flexible.h"
-#include "solver/barostat/Isotropic.h"
-#include "solver/md/NptIntegrator.h"
+#include "solver/barostat/CellUpdate.h"
+#include "solver/md/MdNptIntegrator.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -29,8 +28,16 @@ void isotropic_source(Real z) {
 
     ParticleState atom(3);
     atom.momentum[0] = 1;
-    isotropic_drift(atom, Array(3, 1), z, 1);
-    isotropic_kick(atom.momentum, Array{0, 1, 0}, z, 1);
+    const BarostatParameters baro{
+        CellMode::Isotropic, CellMeasure::MTK, PressureDrive::Ek, 0, 1, {1, 1}
+    };
+    NptState   npt(baro.mode);
+    CellUpdate update(baro, npt, 1, 3);
+    npt.propagation_piston[0] = z;
+    update.drift(atom.position, atom.momentum, Array(3, 1), 1);
+    // The kinetic correction gives a momentum exponent of -2 eta for one atom.
+    npt.propagation_piston[0] = -.5 * z;
+    update.kick(atom.momentum, Array{0, 1, 0});
 
     // With a wider reference, resolve the final rounding near one in the Taylor branch.
     // Allow for library and division errors outside it and for a same-precision reference.
@@ -70,11 +77,17 @@ void shear() {
     ParticleState atom(3);
     atom.position = {2, -1, 3};
     atom.momentum = {4, 8, 2};
-    flexible_drift(atom, mass, position_evolution(piston, .25), .5);
+    const BarostatParameters baro{
+        CellMode::Upper, CellMeasure::MTK, PressureDrive::Ek, 0, 2, {1, 1}
+    };
+    NptState npt(baro.mode);
+    npt.propagation_piston.assign(piston.begin(), piston.end());
+    CellUpdate update(baro, npt, .5, 3);
+    update.drift(atom.position, atom.momentum, mass, .5);
     near(atom.position[0], 2 - 1.5 + 1 + 1.5);
     near(atom.position[1], 1);
     near(atom.position[2], 3.5);
-    flexible_kick(atom.momentum, Array{2, 4, -1}, momentum_evolution(piston, .25, 3), .5);
+    update.kick(atom.momentum, Array{2, 4, -1});
     near(atom.momentum[0], 4 - 12 - 1 + 1.5);
     near(atom.momentum[1], 6);
     near(atom.momentum[2], 2.5);

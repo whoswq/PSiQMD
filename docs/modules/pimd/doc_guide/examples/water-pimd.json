@@ -1,0 +1,47 @@
+{
+    "system": {
+        "reader": "smallmol"
+    },
+    "model": {
+        "type": "smallmol",
+        "species": "#h2o"
+    },
+    "initialization": {
+        "position": "reference",
+        "momentum": "thermal"
+    },
+    "solver": {
+        "method": "pimd",
+        "nbead": 4,
+        "representation": "staging",
+        "action": "trotter",
+        "integrator": "BCOCB",
+        "dt": "0.1 fs",
+        "ppi_estimator_mode": "full"
+    },
+    "thermostat": {
+        "type": "langevin",
+        "temperature": "300 K",
+        "gamma": "0.01 fs^-1"
+    },
+    "control": {
+        "type": "time_evolution",
+        "ntraj": 1,
+        "nstep": 4,
+        "initial_sample": true,
+        "sample_interval": 1
+    },
+    "random": {
+        "seed": 2026
+    },
+    "output": {
+        "frame_fields": [
+            "position",
+            "momentum",
+            "gradient",
+            "sampling_gradient"
+        ],
+        "frame_interval": 1,
+        "checkpoint_interval": 4
+    }
+}

@@ -44,6 +44,7 @@ def verify(directory, ndof, index=0):
         assert attrs["kind"] == "trajectory" and "positive gradient" in attrs["units"]
         assert attrs["physical_constants"] == "CODATA 2022"
         d = json.loads(attrs["definition"])
+        assert "interval" not in d["thermostat"]
         np.testing.assert_allclose(d["solver"]["dt"], 0.1 / 0.024188843265864, rtol=1e-15)
         np.testing.assert_allclose(d["thermostat"]["temperature"], 300 / 315775.0248039871, rtol=1e-15)
         np.testing.assert_allclose(d["thermostat"]["gamma"], 0.01 * 0.024188843265864, rtol=1e-15)
@@ -201,6 +202,7 @@ def cli(case, root):
         ("model", "species", "#none", "species"), ("solver", "method", "other", "solver.method"),
         ("solver", "action", "spring", "classical"), ("solver", "integrator", "velocity_verlet", "thermostat"),
         ("solver", "nbead", 2, "nbead"), ("thermostat", "gamma", "1 fs", "gamma"),
+        ("thermostat", "interval", 1, "unsupported field"),
         ("output", "frame_interval", 3, "multiple"), ("initialization", "cell", [1] * 9, "cell"),
         ("output", "frame_interval", 0, "frame_interval"), ("control", "sample_interval", 0, "frame_interval"),
         ("output", "frame_fields", ["position", "position"], "frame_fields"),

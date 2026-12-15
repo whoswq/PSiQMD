@@ -1,6 +1,6 @@
 # Physical units and isotope masses
 
-The [JSON reader](../../../../src/pimd/core/io/input.cpp) converts inputs once during setup. MD and ring-polymer setup use the same conversions. The [MD guide](../doc_guide/md.md#units-and-isotopes) lists the accepted JSON forms. Time steps, thermal energies, masses and frictions must be positive and finite. Positions and external pressure may have either sign or be zero. Unknown units, malformed numbers, extra tokens and nonfinite results fail before propagation.
+The [JSON reader](../../../../src/pimd/core/io/input.cpp) converts inputs once during setup. MD and PIMD setup use the same conversions. The [MD guide](../doc_guide/md.md#units-and-isotopes) lists the accepted JSON forms. Time steps, thermal energies, masses and frictions must be positive and finite. Positions and external pressure may have either sign or be zero. Unknown units, malformed numbers, extra tokens and nonfinite results fail before propagation.
 
 ## Unit conversions
 

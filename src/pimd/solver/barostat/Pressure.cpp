@@ -25,7 +25,8 @@ Matrix3 kinetic_flux(ConstView mass, ConstView momentum) {
 }
 }  // namespace
 
-void update_piston(const BarostatParameters& params, ConstView mass, ConstView momentum, NptState& state, Real dt) {
+void update_piston(const BarostatParameters& params, ConstView mass, ConstView momentum, NptState& state, Real dt,
+                   const Matrix3& path_virial) {
     const Real    kT  = params.thermostat.temperature;
     const Real    nkT = (mass.size() / 3) * kT;
     const Matrix3 flux =
@@ -33,11 +34,11 @@ void update_piston(const BarostatParameters& params, ConstView mass, ConstView m
 
     // D includes the tail energy derivative. The mean hard-cutoff surface
     // term uses the last force cell, even when this kick has a different volume.
-    state.pressure_volume      = state.volume;
-    state.pressure_virial      = state.virial;
+    state.pressure_volume = state.volume;
+    for (int i = 0; i < 9; ++i) { state.pressure_virial[i] = state.virial[i] + path_virial[i]; }
     state.pressure_force_stage = state.force_stage;
     auto& tensor               = state.pressure_tensor;
-    for (int i = 0; i < 9; ++i) { tensor[i] = (flux[i] - state.virial[i]) / state.volume; }
+    for (int i = 0; i < 9; ++i) { tensor[i] = (flux[i] - state.pressure_virial[i]) / state.volume; }
     state.pressure_cutoff_correction = state.cutoff_impulse / state.volume;
     for (int i : {0, 4, 8}) { tensor[i] += state.pressure_cutoff_correction; }
     state.int_pressure = trace(tensor) / 3;

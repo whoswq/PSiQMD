@@ -2,7 +2,7 @@
 
 **让可以独立改变的科学选择在代码中也能独立改变。** 选势能面、选坐标表示、选系综、选积分器和分配 MPI 进程，分别回答不同的问题。如果换一种并行布局就得改积分公式，或者增加一个估计量就得改力场的继承关系，应当先检查这些职责在哪里混到了一起。
 
-[接口与验证范围](contracts-zh.md)列出了实现入口和验证依据。[经典 MD](solvers/md.md) 支持[孤立小分子](model/smallmol.md)和周期性 [GeneralFF](model/generalff.md) 体系。周期体系可固定晶胞，也可用[经典 NPT](solvers/npt.md) 控制外压。环聚合物支持参数解析和状态存储，文中的路径积分传播仅作设计示例。
+[接口与验证范围](contracts-zh.md)列出了实现入口和验证依据。[经典 MD](solvers/md.md) 支持[孤立小分子](model/smallmol.md)和周期性 [GeneralFF](model/generalff.md) 体系。周期体系可固定晶胞，也可用[经典 NPT](solvers/npt.md) 控制外压。[闭合路径 PIMD](solvers/pathintegral.md) 支持定温和恒温恒压采样。
 
 ## 核心目录与依赖
 
@@ -20,7 +20,7 @@
 
 通用线性代数和傅里叶变换归 `math/`。力场、周期几何和压浴共用 [Vector3](../../../../src/pimd/core/math/Vector3.h) 表示三维向量，计算点积、叉积和范数。粒子坐标和动量仍按 `xyz` 顺序连续存储，`load_vector3` 从指定位置读取三个分量。[Matrix3](../../../../src/pimd/core/math/Matrix3.h) 负责矩阵与向量相乘、矩阵指数及相关函数。
 
-简正模和 Staging 变换取决于路径表示，归 `solver/`。热浴、压浴、MT-PIMD 质量张量及其分解工作区由使用它们的方法管理。经典 NPT 的压力估计和活塞更新放在 [barostat](../../../../src/pimd/solver/barostat/)。力场的[最近像搜索](../../../../src/pimd/model/support/PeriodicCell.cpp)和邻居表归 `model/`。
+简正模和 Staging 变换取决于路径表示，归 `solver/`。热浴、压浴、MT-PIMD 质量张量及其分解工作区由使用它们的方法管理。经典 MD 和路径积分共用[压力估计与活塞更新](../../../../src/pimd/solver/barostat/Pressure.cpp)及[晶胞与粒子的耦合更新](../../../../src/pimd/solver/barostat/CellUpdate.cpp)。[热浴](../../../../src/pimd/solver/thermostat/Langevin.cpp)和[压浴](../../../../src/pimd/solver/barostat/Barostat.cpp)各自解析参数，压力输出列由[轨迹文件接口](../../../../src/pimd/solver/TrajectoryFile.h)统一定义。力场的[最近像搜索](../../../../src/pimd/model/support/PeriodicCell.cpp)和邻居表归 `model/`。
 
 ## 从入口读到积分器
 
@@ -34,12 +34,16 @@
 | --- | --- |
 | [MdSolver](../../../../src/pimd/solver/md/MdSolver.cpp) | 持有运行参数，初始化每条轨迹，绑定求值器，选择完整步，按调度检查状态和输出 |
 | [MdSolverState](../../../../src/pimd/solver/md/MdSolverState.h) | `MdParameters` 定义两种分裂的参数和整步函数类型。`MdTrajectory` 组合 `MdState` 与运行进度。[构造与校验](../../../../src/pimd/solver/md/MdSolverState.cpp)供求解器与独立测试共用 |
-| [NvtIntegrator](../../../../src/pimd/solver/md/NvtIntegrator.cpp) | 定胞 NVE 与 NVT 共用动量和坐标更新。NVE 无热浴，BAOAB 在中点做一次整步热浴，OBABO 在两端各做一次半步热浴 |
-| [NptIntegrator](../../../../src/pimd/solver/md/NptIntegrator.cpp) | [九种 NPT 分裂](solvers/npt.md#complete-steps)用函数规定子步次序。[`NptOperations`](../../../../src/pimd/solver/md/NptIntegrator.h)在一步内共用轨迹、求值接口、随机引擎和矩阵缓存。分裂表给出热浴时长和输出阶段 |
+| [MdNvtIntegrator](../../../../src/pimd/solver/md/MdNvtIntegrator.cpp) | 定胞 NVE 与 NVT 共用动量和坐标更新。NVE 无热浴，BAOAB 在中点做一次整步热浴，OBABO 在两端各做一次半步热浴 |
+| [MdNptIntegrator](../../../../src/pimd/solver/md/MdNptIntegrator.cpp) | [九种 NPT 分裂](solvers/npt.md#complete-steps)用函数规定子步次序。[`NptOperations`](../../../../src/pimd/solver/md/MdNptIntegrator.h) 在一步内共用轨迹、求值接口、随机引擎和矩阵缓存。分裂表给出热浴时长和输出阶段 |
 | [MdInput](../../../../src/pimd/solver/md/io/MdInput.cpp) | 解析参数、初态和调度，确定各输出列与容量，生成文件头模板 |
 | [MdIO](../../../../src/pimd/solver/md/io/MdIO.cpp) | 根据每条轨迹的实际晶胞和随机流补全[文件头](md-files.md)，按控制层给出的行号写入采样和帧。重启时读取物理初态及可选的随机流，求解器重新求力并初始化压力 |
 
-未来 PIMD 可沿用这一分工。定胞和变胞共用[环聚合物状态](../../../../src/pimd/solver/ring_polymer/RingPolymerState.h)和求值流程。坐标变换、采样质量、弹簧传播、压力估计及哪些自由度随晶胞缩放由具体方法定义。不能将 `[B,D]` 展平后直接套用[经典压力公式](../../../../src/pimd/solver/barostat/Pressure.cpp)，否则会把珠子计入物理粒子数。
+[PimdSolver](../../../../src/pimd/solver/pathintegral/PimdSolver.cpp) 按相同分工组织定胞和变胞传播。两者共用[路径状态](../../../../src/pimd/solver/pathintegral/PimdSolverState.h)、表示变换、作用量和估计量。[定胞积分器](../../../../src/pimd/solver/pathintegral/PimdNvtIntegrator.cpp)提供 Cayley 半步和模式热浴，[变胞积分器](../../../../src/pimd/solver/pathintegral/PimdNptIntegrator.cpp)复用这两项操作，并根据耦合行数和表示计算弹簧或内部位移对压力的贡献。
+
+[共享 NVT 分裂](../../../../src/pimd/solver/integrator/NvtSplitting.h)和[共享 NPT 分裂](../../../../src/pimd/solver/integrator/NptSplitting.h)用模板函数规定完整步序。构造参数时选定整步函数和热浴时长。新增步序时，在这里规定求力次数与位置，并由各方法的积分器实现子步。新增作用量时，修改[虚时间分段、权重与传播力](../../../../src/pimd/solver/pathintegral/Action.cpp)，对应的测量公式和输出字段由[估计量](../../../../src/pimd/solver/pathintegral/Estimator.cpp)维护。
+
+MD 和 PIMD 各自在对应的积分器头文件中定义 `NvtOperations` 和 `NptOperations`，在同名源文件中实现子步。[MdOutput.h](../../../../src/pimd/solver/md/io/MdOutput.h) 和 [PimdOutput.h](../../../../src/pimd/solver/pathintegral/io/PimdOutput.h) 定义写入器私有的文件和数据集句柄。求解器通过 `MdIO.h` 和 `PimdIO.h` 使用写入器，无需包含 HDF5 头文件。
 
 ## 新增求解器
 

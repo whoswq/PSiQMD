@@ -39,6 +39,18 @@ int main() {
             {"species", "#unknown"}
         });
     });
+    root["solver"] = {
+        {"method", "pimd"  },
+        {"dt",     "0.1 fs"},
+        {"nbead",  4u      }
+    };
+    root["thermostat"] = {
+        {"type",        "langevin"  },
+        {"temperature", "300 K"     },
+        {"gamma",       "0.01 fs^-1"}
+    };
+    solver = create_solver(root, system, *model, "", 2026);
+    check(std::string_view(solver->completion_message()) == "PIMD completed.", "registered PIMD solver");
     root["solver"]["method"] = "unknown";
     reject("solver.method", [&] { create_solver(root, system, *model, "", 2026); });
 }

@@ -3,7 +3,7 @@
 
 #include "core/math/constants.h"
 #include "reference.h"
-#include "solver/md/NvtIntegrator.h"
+#include "solver/md/MdNvtIntegrator.h"
 
 
 extern "C" {

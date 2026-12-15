@@ -40,7 +40,7 @@ def check_output(directory, data, mode, ranges, *, ntraj=1, nbead=1, batches=1,
     log = info.read_text()
     assert "PSiQMD - Path Integral Molecular Dynamics" in log
     assert log.count("Runtime initialization completed.") == 1
-    assert "PIMD solver integration pending." in log
+    assert "Layout check only." in log
     groups = len(ranges)
     size = len(ranges[0])
     fields = {
@@ -118,6 +118,7 @@ def serial(work):
     reject(work, '{"extra":[{"x":1,"x":2}]}', "duplicate input key x")
     reject(work, '{"extra":1e400}', "number overflow")
     reject(work, '{"control":{"ntraj":false}}', "control.ntraj")
+    reject(work, '{"solver":{"nbead":4,"ppi_estimator_mode":"full"}}', "control.ntraj")
     reject(work, '{"solver":{"nbead":2e0}}', "solver.nbead")
     reject(work, '{"parallel":{"ranks_per_trajectory":0}}', "parallel.ranks_per_trajectory")
     reject(work, '{"solver_parm":{"nbead":18446744073709551617}}', "nbead")

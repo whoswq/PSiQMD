@@ -44,7 +44,7 @@ The [legacy startup check](startup.md#check-an-opendf-input) leaves old JSON unc
 | `mass`, `sigma`, `epsilon`, `soft_cutoff`, `r_cutoff`, `hard_cutoff`, `tail_correction` | Keep the supported keys in `model`. For hard LJ use `hard_cutoff_include_repulsive_tail=false` to retain only the attractive tail. The default includes both terms. |
 | Neighbor options | LJ, SG and Ne accept `model.neighbor_skin` in length units. Ne defaults to 0.4 bohr and SG to 1 bohr. Zero rebuilds on movement. Omit legacy adaptive and scheduled rebuild controls. Water reads `skin` from its parameter file. |
 | `input_xyz`, `input_parm`, `electrostatics_backend` | Keep these keys under `model`. Paths are relative to the working directory. All ranks must have access, including on restart. |
-| `solver`, `solver_parm.nbead`, `NPTintegrator`, `dt` | Use `solver.method="md"`, `nbead=1`, `representation="cartesian"`, `action="classical"`, `integrator` and `dt`. A many-bead simulation has different physics. |
+| `solver`, `solver_parm.nbead`, `NPTintegrator`, `dt` | Use `solver.method="md"`, `nbead=1`, `representation="cartesian"`, `action="classical"`, `integrator` and `dt`. For multiple beads, preserve the path settings with [solver.method=pimd](pimd.md). |
 | `thermostat_parm.temp`, `gammal`, `nthstp` | Use `thermostat.temperature`, `gamma` and the NPT `interval` with `type="langevin"`. |
 | `barostat_parm.baro_mass`, `pressure`, nested bath | Use `barostat.mass`, `pressure` and `thermostat`. Choose `isotropic` or `flexible` with `Diag` or `Upper`. |
 | `ntraj`, `tend`, `sstep` | Set `control.ntraj`, integer `control.nstep` for the desired duration and `control.sample_interval`. Set frame and checkpoint intervals in `output`. |

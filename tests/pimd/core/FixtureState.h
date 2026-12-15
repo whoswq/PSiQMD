@@ -1,17 +1,9 @@
-// Ring-polymer phase space and staged gradients. The method owns the representation.
 #pragma once
 
+// Staged force test double for the storage and control fixtures.
 #include "core/state/PhaseSpace.h"
 
 namespace psiqmd::pimd {
-
-// The method fixes the representation, normalization and sampling masses at setup.
-// These are the propagated variables, with coordinate index contiguous in each row.
-struct RingPolymerState {
-    RingPolymerState(std::size_t beads, std::size_t ndof) : q(phase_size(beads, ndof)), p(q.size()) {}
-    Array q;  // [B,D] bead, staging or normal-mode coordinates in atomic units
-    Array p;  // [B,D] conjugate momenta in the same representation
-};
 
 // Path coordinates for estimators, retained across action and bias corrections.
 struct PhysicalFrame : PhysicalResults {

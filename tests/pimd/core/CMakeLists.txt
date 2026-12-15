@@ -1,4 +1,5 @@
 foreach(case IN ITEMS evaluation data restart math element)
     pimd_test(${case} pimd_core)
 endforeach()
-pimd_test(control pimd_core pimd_ring_input)
+pimd_test(control pimd_core pimd_initialization pimd_thermostat pimd_models)
+target_sources(test_pimd_control PRIVATE FixtureInput.cpp)

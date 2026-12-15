@@ -1,16 +1,14 @@
 #pragma once
 
 /**
- * @file NptIntegrator.h
+ * @file MdNptIntegrator.h
  * @brief Classical NPT splittings and the force and pressure stages they retain.
  */
 
-#include <optional>
 #include <string>
 
 #include "core/evaluation/Evaluation.h"
-#include "core/math/Matrix3.h"
-#include "solver/barostat/Barostat.h"
+#include "solver/barostat/CellUpdate.h"
 #include "solver/md/MdSolverState.h"
 
 namespace psiqmd::pimd {
@@ -20,11 +18,13 @@ namespace psiqmd::pimd {
 /// use half a step. Each bath uses the duration prepared for this splitting.
 class NptOperations {
    public:
+    static constexpr bool has_springs = false;
+
     NptOperations(const MdParameters& params, MdTrajectory& trajectory, Evaluation& evaluation,
                   const NptObserver& observe);
 
-    Real dt() const { return params_.dt; }
-    Real half_dt() const { return params_.half_dt; }
+    Real dt() const;
+    Real half_dt() const;
 
     void kick();
     void drift(Real duration);  ///< Particle drift for the given duration in atomic time
@@ -41,13 +41,8 @@ class NptOperations {
     void position_scale();
 
    private:
-    void                   emit(NptEvent event) const;
-    void                   physical_kick();
-    Real                   position_exponent(Real dt) const;
-    Real                   momentum_exponent() const;
-    const MatrixEvolution& position_map(Real duration);
-    MatrixEvolution        momentum_map() const;
-
+    void                      emit(NptEvent event) const;
+    void                      physical_kick();
     const MdParameters&       params_;    ///< Masses, time step and prepared baths
     const BarostatParameters& barostat_;  ///< Pressure drive and cell constraints
     MdState&                  state_;     ///< Particles, cell and force buffers
@@ -57,11 +52,9 @@ class NptOperations {
     Evaluation&        evaluation_;  ///< Overwrites energy, gradient and virial in the bound state
     const NptObserver& observe_;     ///< Optional substep observer
 
-    // A flexible piston bath leaves the snapshot unchanged. A piston kick replaces it.
-    std::optional<MatrixEvolution> position_map_;      ///< [3,3] exponential and phi1 of the scaled strain rate
-    Real                           map_duration_ = 0;  ///< Cached duration in atomic time
-    Step                           force_count_  = 0;  ///< Completed force evaluations in this step
-    Step                           piston_count_ = 0;  ///< Completed piston kicks in this step
+    CellUpdate cell_update_;       ///< Affine flows for the current piston snapshot
+    Step       force_count_  = 0;  ///< Completed force evaluations in this step
+    Step       piston_count_ = 0;  ///< Completed piston kicks in this step
 };
 
 /// Resolve a canonical name once. The returned descriptor has static lifetime.

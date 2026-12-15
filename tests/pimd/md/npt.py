@@ -39,12 +39,13 @@ def run(case, directory, mode="no_para", error=None):
     command.extend(["-p", str(path), "-d", str(directory), "-para_flag=" + mode])
     result = subprocess.run(command, cwd=ROOT, text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=60)
+    completed = "PIMD completed" if data["solver"]["method"] == "pimd" else "Classical MD completed"
     if error:
         assert result.returncode > 0 and error.lower() in result.stdout.lower(), (command, error, result.stdout)
-        assert "Classical MD completed" not in result.stdout
+        assert completed not in result.stdout
         assert not list(directory.glob("checkpoint_*.h5*"))
         return
-    assert result.returncode == 0 and "Classical MD completed" in result.stdout, (command, result.stdout)
+    assert result.returncode == 0 and completed in result.stdout, (command, result.stdout)
     for prefix in ("trajectory", "checkpoint"):
         assert len(list(directory.glob(prefix + "_*.h5"))) == data["control"]["ntraj"]
     assert not list(directory.glob("*.tmp"))

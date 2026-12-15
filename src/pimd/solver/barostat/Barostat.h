@@ -2,14 +2,15 @@
 
 /**
  * @file Barostat.h
- * @brief Classical NPT pressure control for a Cartesian trajectory.
+ * @brief Shared NPT pressure control for Cartesian and path coordinates.
  *
  * The input supplies the external pressure. Each piston kick records the
  * internal pressure for sampling. All matrices are row-major.
  */
 
+#include "core/io/input.h"
 #include "core/math/Matrix3.h"
-#include "core/state/PhaseSpace.h"
+#include "core/types/array.h"
 #include "solver/thermostat/Langevin.h"
 
 namespace psiqmd::pimd {
@@ -62,13 +63,18 @@ struct NptState {
     Step    pressure_stage       = 0;        ///< Piston kick number within the step, 0 at initialization
 };
 
+/// Parse the cell constraints and piston bath at the particle temperature.
+BarostatParameters read_barostat(const input::Json& section, Real temperature);
+/// Store normalized barostat settings in atomic units in the trajectory definition.
+input::Json encode_barostat(const BarostatParameters& params);
+
 /// Check geometry and return the volume in bohr^3. Model limits apply separately.
 Real validated_volume(CellMode mode, ConstView cell);
 void validate_barostat(const BarostatParameters& params, ConstView masses, LangevinInput particles);
 void validate_piston(CellMode mode, ConstView piston);
 
-/// Center every atom in the current primitive parallelepiped at a designated position stage.
-void wrap_positions(ConstView cell, View position);
+/// Validate the live cell, both piston arrays and the last force and pressure stages.
+void validate_npt_state(const BarostatParameters& params, ConstView cell, const NptState& state);
 
 /// Use one or nine independent OU draws in row-major order and project after the update.
 void thermostat_piston(CellMode mode, const Langevin& bath, NptState& state, RandomEngine& rng);

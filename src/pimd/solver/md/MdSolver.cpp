@@ -5,8 +5,8 @@
 #include <stdexcept>
 #include <utility>
 
-#include "solver/md/NptIntegrator.h"
-#include "solver/md/NvtIntegrator.h"
+#include "solver/md/MdNptIntegrator.h"
+#include "solver/md/MdNvtIntegrator.h"
 
 namespace psiqmd::pimd {
 

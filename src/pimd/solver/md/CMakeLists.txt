@@ -1,4 +1,4 @@
-add_library(pimd_md_dynamics STATIC MdSolverState.cpp NvtIntegrator.cpp NptIntegrator.cpp)
+add_library(pimd_md_dynamics STATIC MdSolverState.cpp MdNvtIntegrator.cpp MdNptIntegrator.cpp)
 target_link_libraries(pimd_md_dynamics PUBLIC pimd_barostat)
 
 add_library(pimd_md_io STATIC io/MdInput.cpp io/MdIO.cpp)

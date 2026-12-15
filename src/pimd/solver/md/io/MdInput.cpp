@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "solver/TrajectoryFile.h"
+#include "solver/barostat/Barostat.h"
 #include "solver/thermostat/Langevin.h"
 
 namespace psiqmd::pimd {
@@ -15,76 +17,6 @@ namespace psiqmd::pimd {
 using namespace input;
 
 namespace {
-Step bath_interval(const Json& section, const char* key) {
-    const auto period = section.contains("interval") ? integer(section.at("interval"), key) : 1;
-    if (!period) { throw std::invalid_argument(std::string(key) + " must be positive"); }
-    return period;
-}
-
-LangevinInput particle_thermostat(const Json& section) {
-    // Keep the fixed-cell thermostat schema unchanged.
-    auto       values = section;
-    const Step period = bath_interval(section, "thermostat.interval");
-    if (section.is_object()) { values.erase("interval"); }
-    auto bath     = read_langevin(values);
-    bath.interval = period;
-    return bath;
-}
-
-BarostatParameters read_barostat(const Json& section, Real temperature) {
-    fields(section, "barostat", {"type", "constraint", "measure", "pressure", "mass", "pin_type", "thermostat"});
-    const auto type = name(section.at("type"), "barostat.type");
-    CellMode   mode = CellMode::Isotropic;
-    if (type == "flexible") {
-        const auto constraint = section.value("constraint", "Upper");
-        if (constraint == "Diag") {
-            mode = CellMode::Diag;
-        } else if (constraint == "Upper") {
-            mode = CellMode::Upper;
-        } else {
-            throw std::invalid_argument("barostat.constraint must be Diag or Upper");
-        }
-    } else if (type != "isotropic" || section.contains("constraint")) {
-        throw std::invalid_argument("barostat.type must be isotropic without constraint, or flexible");
-    }
-    if (mode != CellMode::Upper && section.contains("measure")) {
-        throw std::invalid_argument("barostat.measure requires Upper");
-    }
-    const auto measure = section.value("measure", "MTK");
-    if (measure != "MTK" && measure != "QR") { throw std::invalid_argument("barostat.measure must be MTK or QR"); }
-    const auto drive = section.value("pin_type", "Ek");
-    if (drive != "Ek" && drive != "kT") { throw std::invalid_argument("barostat.pin_type must be Ek or kT"); }
-
-    const auto& bath = section.at("thermostat");
-    fields(bath, "barostat.thermostat", {"type", "gamma", "interval"});
-    if (bath.at("type") != "langevin") { throw std::invalid_argument("barostat.thermostat.type must be langevin"); }
-    const auto gamma = quantity(bath.at("gamma"), "barostat.thermostat.gamma", units::Quantity::friction);
-    const auto mass  = number(section.at("mass"), "barostat.mass");
-    if (!(mass > 0)) { throw std::invalid_argument("barostat.mass must be positive"); }
-    return {
-        mode,
-        measure == "MTK" ? CellMeasure::MTK : CellMeasure::QR,
-        drive == "Ek" ? PressureDrive::Ek : PressureDrive::kT,
-        quantity(section.at("pressure"), "barostat.pressure", units::Quantity::pressure),
-        mass,
-        {temperature, gamma, bath_interval(bath, "barostat.thermostat.interval")}
-    };
-}
-
-Json encode_barostat(const BarostatParameters& input) {
-    Json result = {
-        {"type",       input.mode == CellMode::Isotropic ? "isotropic" : "flexible"                        },
-        {"pin_type",   input.pin_type == PressureDrive::Ek ? "Ek" : "kT"                                   },
-        {"pressure",   input.ext_pressure                                                                  },
-        {"mass",       input.mass                                                                          },
-        {"thermostat",
-         {{"type", "langevin"}, {"gamma", input.thermostat.gamma}, {"interval", input.thermostat.interval}}}
-    };
-    if (input.mode != CellMode::Isotropic) { result["constraint"] = input.mode == CellMode::Diag ? "Diag" : "Upper"; }
-    if (input.mode == CellMode::Upper) { result["measure"] = input.measure == CellMeasure::MTK ? "MTK" : "QR"; }
-    return result;
-}
-
 input::Json npt_stages(const MdParameters::NptSplit& split) {
     return {
         {"potential_energy",         "last_force"                                },
@@ -131,13 +63,8 @@ std::vector<std::string> read_estimators(const Json& root, const MdParameters& p
     // Preserve the requested order, then append only missing mandatory NPT fields.
     std::vector<std::string> required;
     if (params.barostat) {
-        required = {"pressure",   "volume",          "cell",           "piston_momentum", "virial",
-                    "force_cell", "pressure_volume", "pressure_virial"};
-        if (params.barostat->cutoff_coefficient != 0) {
-            options.cutoff_pressure = true;
-            required.emplace_back("pressure_cutoff_correction");
-        }
-        if (params.barostat->mode != CellMode::Isotropic) { required.emplace_back("pressure_tensor"); }
+        required                = trajectory_file::pressure_fields(*params.barostat);
+        options.cutoff_pressure = params.barostat->cutoff_coefficient != 0;
     }
     std::set<std::string> seen;
     for (const auto& key : estimators) {
@@ -171,7 +98,7 @@ MdParameters read_md_parameters(const Json& root, const System& system, Real cut
     if (root.contains("barostat")) {
         if (system.dimension != 3) { throw std::invalid_argument("NPT requires three spatial dimensions"); }
         if (!root.contains("thermostat")) { throw std::invalid_argument("NPT requires a Langevin thermostat"); }
-        const auto bath             = particle_thermostat(root.at("thermostat"));
+        const auto bath             = read_langevin(root.at("thermostat"), BathSchedule::Configurable);
         auto       barostat         = read_barostat(root.at("barostat"), bath.temperature);
         barostat.cutoff_coefficient = cutoff_coefficient;
         const auto method =
@@ -243,11 +170,13 @@ MdInput::MdInput(const Json& root, const System& system, const AbstractModel& mo
         {"frame_fields",        frames                      },
         {"checkpoint_interval", schedule.checkpoint_interval}
     };
-    if (params.thermostat) { definition["thermostat"] = encode_langevin(*params.thermostat); }
+    if (params.thermostat) {
+        const auto schedule      = params.barostat ? BathSchedule::Configurable : BathSchedule::EveryStep;
+        definition["thermostat"] = encode_langevin(*params.thermostat, schedule);
+    }
     if (params.barostat) {
-        definition["thermostat"]["interval"] = params.thermostat->interval;
-        definition["barostat"]               = encode_barostat(*params.barostat);
-        definition["stages"]                 = npt_stages(*params.npt_split);
+        definition["barostat"] = encode_barostat(*params.barostat);
+        definition["stages"]   = npt_stages(*params.npt_split);
         if (output.cutoff_pressure) {
             definition["model"]["cutoff_pressure_coefficient"] = params.barostat->cutoff_coefficient;
             definition["stages"]["pressure_cutoff_correction"] = "last_piston_kick";

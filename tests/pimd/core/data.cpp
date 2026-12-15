@@ -4,12 +4,14 @@
 #include <type_traits>
 
 #include "../check.h"
+#include "FixtureState.h"
 #include "core/control/TrialMove.h"
 #include "core/state/System.h"
-#include "solver/ring_polymer/RingPolymerState.h"
+#include "solver/pathintegral/PimdSolverState.h"
 
 namespace {
 using namespace psiqmd::pimd;
+using psiqmd::pimd::pathintegral::PathIntegralState;
 
 template <class Frame, class = void>
 constexpr bool can_borrow_gradient = false;
@@ -27,7 +29,7 @@ void views_and_owners() {
 
     ParticleState particles(4);
     check(particles.position.size() == 4 && particles.momentum.size() == 4, "classical storage");
-    RingPolymerState polymer(3, 4);
+    PathIntegralState polymer(3, 4);
     check(polymer.q.size() == 12 && polymer.p.size() == 12, "propagation storage");
     View      q      = polymer.q;
     ConstView beads  = q;
@@ -41,8 +43,8 @@ void views_and_owners() {
           "last bead and empty slices");
 
     const auto maximum = std::numeric_limits<std::size_t>::max();
-    reject("positive", [] { RingPolymerState(0, 4); });
-    reject<std::overflow_error>("shape", [&] { RingPolymerState(maximum, 3); });
+    reject("positive", [] { PathIntegralState(0, 4); });
+    reject<std::overflow_error>("shape", [&] { PathIntegralState(maximum, 3); });
     reject<std::overflow_error>("shape", [&] { ForceFrame(maximum, 2); });
 }
 

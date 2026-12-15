@@ -25,7 +25,7 @@
 | [cpprun/](../../../src/pimd/cpprun/psipimd.cpp) | 主程序解析命令行并创建 MPI 会话。Simulation 负责初始化、执行和结束计算 |
 | [core/](../../../src/pimd/core/) | 提供布局校验、并行运行、体系、状态、输入、求值、轨迹控制、随机流和文件读写接口 |
 | [model/](../../../src/pimd/model/ModelFactory.cpp) | 绑定六种小分子势、GeneralFF、周期对势、柔性水、解析势和参考势，按需计算导数 |
-| [solver/](../../../src/pimd/solver/SolverFactory.cpp) | 组装单珠经典 MD 轨迹，实现 NVE、NVT 和 NPT 更新。环聚合物目前只有输入和状态接口 |
+| [solver/](../../../src/pimd/solver/SolverFactory.cpp) | 组装单珠经典 MD 轨迹，实现 NVE、NVT 和 NPT 更新。闭合路径支持 NVT 和 NPT，与经典 MD 共用调度、热浴、压浴和 [NVT](../../../src/pimd/solver/integrator/NvtSplitting.h)、[NPT](../../../src/pimd/solver/integrator/NptSplitting.h) 分裂模板 |
 
 [势能接口](../../../src/pimd/core/evaluation/AbstractModel.h)和[求解器执行接口](../../../src/pimd/core/control/AbstractSolver.h)属于 `core/`。各实现自行解析专用参数并管理状态。注册方式见[模块分工](../../modules/pimd/doc_design/architecture-zh.md)，可运行的模型与方法见[迁移进度](../../modules/pimd/doc_design/migration-zh.md)。`psipimd` 支持[四种并行布局](../../modules/pimd/doc_guide/startup.md#choose-a-layout)和[经典 MD](../../modules/pimd/doc_guide/md.md)。[MD 文件](../../modules/pimd/doc_design/md-files.md)按轨迹选择格式。普通定盒模拟使用版本 3，NPT 模拟以及固定其导入晶胞的模拟使用版本 4。每个轨迹组的组根独立读写串行 HDF5。
 
@@ -42,7 +42,9 @@
 | `pimd_md_dynamics` | [MD 参数与轨迹状态](../../../src/pimd/solver/md/MdSolverState.h)的准备和检查，velocity Verlet、BAOAB、OBABO 和[经典 NPT](../../modules/pimd/doc_design/solvers/npt.md) 整步更新 | `pimd_barostat` |
 | `pimd_barostat` | 压力估计、活塞、晶胞与粒子的耦合传播 | `pimd_thermostat` |
 | `pimd_initialization`、`pimd_thermostat` | 笛卡尔初态与调度参数、Langevin 参数与动量更新 | `pimd_core` |
-| `pimd_ring_input` | 解析环聚合物输入，供库接口验证 | `pimd_initialization`、`pimd_thermostat`、`pimd_models` |
+| `pimd_pathintegral` | 组装[闭合路径轨迹](../../modules/pimd/doc_design/solvers/pathintegral.md) | `pimd_pathintegral_io` |
+| `pimd_pathintegral_io` | 解析路径积分参数，导入初态并写出版本 5 文件 | `pimd_pathintegral_dynamics`、`pimd_initialization`，私有依赖 `pimd_io` |
+| `pimd_pathintegral_dynamics` | 路径表示、作用量、积分器、压力与估计量 | `pimd_barostat`，非均匀简正模使用仓库内 Eigen |
 | `pimd_pair`、`pimd_water` | [周期对势、双盒 LJ 和柔性水](../../modules/pimd/doc_design/model/builtins.md) | `pimd_core`、`pimd_periodic`，水还使用 `pimd_electrostatics` |
 | `pimd_analytic` | 一维多项式势、余弦势和 OHO 势 | `pimd_core` |
 | `pimd_generalff` | [GeneralFF](../../modules/pimd/doc_design/model/generalff.md) 拓扑读取、成键项与非键项 | `pimd_core`、`pimd_periodic`、`pimd_electrostatics` |

@@ -10,6 +10,11 @@ if(NOT HDF5_FOUND)
     endif()
     find_package(HDF5 REQUIRED COMPONENTS C)
 endif()
+if(HDF5_VERSION VERSION_EQUAL "1.14.3")
+    message(WARNING "Repeated checkpoint I/O retained memory with HDF5 1.14.3 in PSiQMD tests. "
+                    "For frequent checkpoints or many trajectories, consider HDF5 1.14.4-3. "
+                    "See docs/modules/pimd/doc_design/md-files.md.")
+endif()
 add_library(pimd_highfive INTERFACE)
 target_include_directories(pimd_highfive SYSTEM INTERFACE "${PROJECT_SOURCE_DIR}/thirdpart/HighFive/include" ${HDF5_INCLUDE_DIRS})
 set(pimd_hdf5_libraries ${HDF5_C_LIBRARIES})

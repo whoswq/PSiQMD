@@ -1,13 +1,14 @@
-// Typed ring-polymer inputs for layout and parameter validation. No production propagator yet.
+// Declarative fixture for testing control with unregistered models and integrators.
 #pragma once
 
 #include "model/ModelFactory.h"
+#include "solver/pathintegral/Representation.h"
 #include "solver/Initialization.h"
 #include "solver/thermostat/Langevin.h"
 
-namespace psiqmd::pimd::ring {
+namespace psiqmd::pimd::pathintegral {
 
-enum class Representation { primitive, staging, normal_mode };
+
 
 // Coordinate representation and propagation options for the whole path.
 struct SolverInput {
@@ -31,7 +32,7 @@ struct RunDefinition {
     std::optional<LangevinInput> thermostat;
 };
 
-// Initial data and batch layout for one parsed ring-polymer input.
+// Initial data and batch layout for one parsed path integral fixture.
 struct RunInput : Initialization {
     RunDefinition      definition;
     int                ntraj;
@@ -40,4 +41,4 @@ struct RunInput : Initialization {
 };
 RunInput parse_run_input(const std::string& snapshot);
 
-}  // namespace psiqmd::pimd::ring
+}  // namespace psiqmd::pimd::pathintegral
