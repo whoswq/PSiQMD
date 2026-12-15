@@ -78,7 +78,7 @@ MdIO::Output::CellSamples::CellSamples(h5::File& file, Step rows, const MdState&
     if (options.piston) {
         pressure.emplace(file, rows, *options.piston != CellMode::Isotropic, options.cutoff_pressure);
     } else {
-        frozen_volume = determinant(matrix3(state.cell.cell));
+        frozen_volume = matrix3::determinant(matrix3::from_view(state.cell.cell));
     }
 }
 

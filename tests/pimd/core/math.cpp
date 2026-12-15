@@ -7,6 +7,7 @@
 #include "core/math/constants.h"
 #include "core/math/physics.h"
 #include "core/math/random.h"
+#include "core/types/array.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -14,16 +15,34 @@ using namespace units;
 
 void vector_operations() {
     Real       packed[]{0, 0, 0, 1, 2, -2};
-    const auto x = load_vector3(packed + 3);
+    const auto x = vector3::load(packed + 3);
     packed[3]    = 0;
     check(x == Vector3{1, 2, -2}, "owned xyz triple from a flat buffer");
     const Vector3 y{4, -1, 2};
-    check(dot(x, y) == -2 && squared_norm(x) == 9 && norm(x) == 3, "dot product and Euclidean norm");
-    check(cross(x, y) == Vector3{2, -10, -9} && cross(y, x) == Vector3{-2, 10, 9}, "right-handed cross product");
-    check(cross(x, x) == Vector3{} && norm(Vector3{}) == 0, "collinear cross product and zero length");
-    const Matrix3 h{1, 2, 3, 4, 5, 6, 7, 8, 10};
-    check(trace(h) == 16, "matrix trace uses only the diagonal");
-    check(transform(h, x) == Vector3{-1, 2, 3}, "row-major matrix times column vector");
+    check(vector3::dot(x, y) == -2 && vector3::squared_norm(x) == 9 && vector3::norm(x) == 3,
+          "dot product and Euclidean norm");
+    check(vector3::cross(x, y) == Vector3{2, -10, -9} && vector3::cross(y, x) == Vector3{-2, 10, 9},
+          "right-handed cross product");
+    check(vector3::cross(x, x) == Vector3{} && vector3::norm(Vector3{}) == 0,
+          "collinear cross product and zero length");
+}
+
+void matrix_operations() {
+    constexpr Matrix3 h{1, 2, 3, 4, 5, 6, 7, 8, 10};
+    static_assert(matrix3::trace(h) == 16, "matrix trace sums the three diagonal entries");
+    Array      packed(h.begin(), h.end());
+    const auto copy = matrix3::from_view(packed);
+    packed[0]       = 0;
+    check(copy == h, "own the nine row-major entries");
+    reject("3 by 3", [&] { matrix3::from_view(ConstView(packed).first(8)); });
+
+    check(matrix3::determinant(h) == -3, "signed determinant");
+    check(matrix3::transpose(h) == Matrix3{1, 4, 7, 2, 5, 8, 3, 6, 10}, "transpose a nonsymmetric matrix");
+    check(matrix3::multiply(h, matrix3::transpose(h)) == Matrix3{14, 32, 53, 32, 77, 128, 53, 128, 213},
+          "row-major matrix product");
+    check(matrix3::transform(h, {1, 2, -2}) == Vector3{-1, 2, 3}, "row-major matrix times column vector");
+    check(matrix3::inverse({1, 2, 3, 0, 1, 4, 5, 6, 0}) == Matrix3{-24, 18, 5, 20, -15, -4, -5, 4, 1},
+          "exact inverse of an integer matrix with determinant one");
 }
 
 void conversions() {
@@ -81,6 +100,7 @@ void conversions() {
 
 int main() {
     vector_operations();
+    matrix_operations();
     conversions();
     using namespace psiqmd::pimd;
     using namespace units;

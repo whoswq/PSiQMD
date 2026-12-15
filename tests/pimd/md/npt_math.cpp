@@ -52,7 +52,7 @@ void isotropic_source(Real z) {
 // The phi1 coefficients are integrals of s^k exp(rs) on the unit interval.
 void jordan(Real r, Real x, Real y) {
     const Matrix3     z{r, x, 0, 0, r, y, 0, 0, r};
-    const auto        map = matrix_evolution(z);
+    const auto        map = matrix3::evolution(z);
     const long double e   = std::exp(static_cast<long double>(r));
     const long double i0  = r == 0 ? 1 : (e - 1) / r;
     const long double i1  = r == 0 ? .5L : (e - i0) / r;
@@ -191,14 +191,14 @@ int main() {
         shear_step(method);
     }
     const Matrix3 z{1e-15, 0, 0, 0, -1e-15, 0, 0, 0, -40};
-    const auto    map = matrix_evolution(z);
+    const auto    map = matrix3::evolution(z);
     for (int i : {0, 4, 8}) {
         near(map.exponential[i], std::exp(z[i]));
         near(map.phi1[i], std::expm1(z[i]) / z[i]);
     }
-    reject("nonfinite", [] { matrix_evolution({std::numeric_limits<Real>::infinity()}); });
-    reject("nonfinite", [] { matrix_evolution({1024}); });
-    reject("singular", [] { inverse({1, 0, 0, 0, 0, 0, 0, 0, 1}); });
+    reject("nonfinite", [] { matrix3::evolution({std::numeric_limits<Real>::infinity()}); });
+    reject("nonfinite", [] { matrix3::evolution({1024}); });
+    reject("singular", [] { matrix3::inverse({1, 0, 0, 0, 0, 0, 0, 0, 1}); });
     reject("positive volume", [] { validated_volume(CellMode::Isotropic, Matrix3{-1, 0, 0, 0, 1, 0, 0, 0, 1}); });
     reject("positive diagonal", [] { validated_volume(CellMode::Upper, Matrix3{-1, 0, 0, 0, -1, 0, 0, 0, 1}); });
     reject("upper triangular", [] { validated_volume(CellMode::Upper, Matrix3{1, 0, 0, 1e-15, 1, 0, 0, 0, 1}); });

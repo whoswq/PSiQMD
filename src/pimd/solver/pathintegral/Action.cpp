@@ -147,7 +147,7 @@ Real volume_correction(const PimdParameters& p, PimdState& s, Evaluation& probes
     auto& work = s.work;
     for (int sign : {1, -1}) {
         const Real factor = std::exp(sign * p.sc_fd_eps / 3);
-        auto       cell   = matrix3(s.cell);
+        auto       cell   = matrix3::from_view(s.cell);
         for (auto& h : cell) { h *= factor; }
         for (std::size_t i = 0; i < s.q.size(); ++i) { work.displaced[i] = factor * s.position[i]; }
         probe(work, probes, cell, sign > 0 ? work.plus : work.minus);

@@ -70,7 +70,7 @@ void FlexibleWaterModel::validate_layout(const EvaluationLayout& layout) const {
 
 PeriodicCell FlexibleWaterModel::checked_cell(ConstView cell) const {
     if (cell.size() != 9) { throw std::invalid_argument("water requires nine cell entries"); }
-    PeriodicCell geometry(matrix3(cell));
+    PeriodicCell geometry(matrix3::from_view(cell));
     // The real-space sphere is open. A pair exactly halfway across
     // a 20 angstrom orthorhombic SPC/Fw box contributes neither image.
     const Real diameter = 2 * parameters_.cutoff;

@@ -22,7 +22,7 @@ NptState::NptState(CellMode mode)
     : piston_momentum(mode == CellMode::Isotropic ? 1 : 9), propagation_piston(piston_momentum.size()) {}
 
 void NptState::record_force(ConstView cell, Step stage, Real coefficient) {
-    force_cell     = matrix3(cell);
+    force_cell     = matrix3::from_view(cell);
     force_stage    = stage;
     cutoff_impulse = coefficient / volume;
     if (!std::isfinite(cutoff_impulse)) { throw std::domain_error("nonfinite cutoff impulse"); }
@@ -48,8 +48,8 @@ void validate_barostat(const BarostatParameters& params, ConstView masses, Lange
 }
 
 Real validated_volume(CellMode mode, ConstView cell) {
-    const Matrix3 h      = matrix3(cell);
-    const Real    volume = determinant(h);
+    const Matrix3 h      = matrix3::from_view(cell);
+    const Real    volume = matrix3::determinant(h);
     if (!(volume > 0 && std::isfinite(volume))) {
         throw std::invalid_argument("NPT cell requires finite positive volume");
     }
@@ -91,7 +91,7 @@ void validate_npt_state(const BarostatParameters& params, ConstView cell, const 
     // Reassociation and multiply-by-reciprocal can change the last bits.
     // Scale the roundoff bound by the operands even when the trace cancels.
     const auto& tensor    = npt.pressure_tensor;
-    const Real  mean      = trace(tensor) / 3;
+    const Real  mean      = matrix3::trace(tensor) / 3;
     const Real  scale     = std::max({std::abs(tensor[0]), std::abs(tensor[4]), std::abs(tensor[8])});
     const Real  tolerance = 8 * std::numeric_limits<Real>::epsilon() * scale;
     if (!(npt.pressure_volume > 0 && std::isfinite(npt.pressure_volume)) ||

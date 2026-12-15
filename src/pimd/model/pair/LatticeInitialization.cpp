@@ -61,7 +61,7 @@ Array LennardJones::lattice(int count, const Matrix3& cell) {
     Array      positions(3 * count);
     for (int i = 1; i <= count; ++i) {
         const Vector3 s{(i / (side * side)) * step, ((i / side) % side) * step, (i % side) * step};
-        const auto    r = transform(cell, s);
+        const auto    r = matrix3::transform(cell, s);
         std::copy(r.begin(), r.end(), positions.begin() + 3 * (i - 1));
     }
     return positions;
@@ -93,7 +93,7 @@ Array SilveraGoldman::lattice(int count, const Matrix3& cell) {
         const int     column = i / shape[2];
         const Vector3 s{(column / shape[1] + .5) / shape[0], (column % shape[1] + .5) / shape[1],
                         (i % shape[2] + .5) / shape[2]};
-        const auto    r = transform(cell, s);
+        const auto    r = matrix3::transform(cell, s);
         std::copy(r.begin(), r.end(), positions.begin() + 3 * i);
     }
     return positions;

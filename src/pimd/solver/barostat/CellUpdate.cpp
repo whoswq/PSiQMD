@@ -48,44 +48,44 @@ void isotropic_kick(View momentum, ConstView gradient, Real z, Real dt) {
 }
 
 // Exact maps for diagonal and upper triangular cells at fixed piston momentum.
-MatrixEvolution position_evolution(ConstView snapshot, Real dt_over_mass) {
-    auto z = matrix3(snapshot);
+matrix3::Evolution position_evolution(ConstView snapshot, Real dt_over_mass) {
+    auto z = matrix3::from_view(snapshot);
     for (Real& x : z) { x *= dt_over_mass; }
-    return matrix_evolution(z);
+    return matrix3::evolution(z);
 }
 
-MatrixEvolution momentum_evolution(ConstView snapshot, Real dt_over_mass, std::size_t ndof) {
-    auto       z           = matrix3(snapshot);
-    const Real trace_shift = trace(z) / ndof;
+matrix3::Evolution momentum_evolution(ConstView snapshot, Real dt_over_mass, std::size_t ndof) {
+    auto       z           = matrix3::from_view(snapshot);
+    const Real trace_shift = matrix3::trace(z) / ndof;
     for (int i : {0, 4, 8}) { z[i] += trace_shift; }
     for (Real& x : z) { x *= -dt_over_mass; }
-    return matrix_evolution(z);
+    return matrix3::evolution(z);
 }
 
 void flexible_scale(View values, const Matrix3& map) {
     for (std::size_t i = 0; i < values.size(); i += 3) {
-        const auto result = transform(map, load_vector3(values.data() + i));
+        const auto result = matrix3::transform(map, vector3::load(values.data() + i));
         std::copy(result.begin(), result.end(), values.data() + i);
     }
 }
 
-void flexible_drift(View position, ConstView momentum, ConstView mass, const MatrixEvolution& map, Real dt) {
+void flexible_drift(View position, ConstView momentum, ConstView mass, const matrix3::Evolution& map, Real dt) {
     Real* __restrict__ r       = position.data();
     const Real* __restrict__ p = momentum.data();
     for (std::size_t i = 0; i < mass.size(); i += 3) {
-        const auto scaled = transform(map.exponential, load_vector3(r + i));
-        const auto travel = transform(map.phi1, load_vector3(p + i));
+        const auto scaled = matrix3::transform(map.exponential, vector3::load(r + i));
+        const auto travel = matrix3::transform(map.phi1, vector3::load(p + i));
         const Real factor = dt / mass[i];
         for (int j = 0; j < 3; ++j) { r[i + j] = scaled[j] + factor * travel[j]; }
     }
 }
 
-void flexible_kick(View momentum, ConstView gradient, const MatrixEvolution& map, Real dt) {
+void flexible_kick(View momentum, ConstView gradient, const matrix3::Evolution& map, Real dt) {
     Real* __restrict__ p       = momentum.data();
     const Real* __restrict__ g = gradient.data();
     for (std::size_t i = 0; i < momentum.size(); i += 3) {
-        const auto scaled  = transform(map.exponential, load_vector3(p + i));
-        const auto impulse = transform(map.phi1, load_vector3(g + i));
+        const auto scaled  = matrix3::transform(map.exponential, vector3::load(p + i));
+        const auto impulse = matrix3::transform(map.phi1, vector3::load(g + i));
         for (int j = 0; j < 3; ++j) { p[i + j] = scaled[j] - dt * impulse[j]; }
     }
 }
@@ -93,12 +93,12 @@ void flexible_kick(View momentum, ConstView gradient, const MatrixEvolution& map
 }  // namespace
 
 void wrap_positions(ConstView cell, View position) {
-    const auto h          = matrix3(cell);
-    const auto reciprocal = inverse(h);
+    const auto h          = matrix3::from_view(cell);
+    const auto reciprocal = matrix3::inverse(h);
     for (std::size_t i = 0; i < position.size(); i += 3) {
-        auto fractional = transform(reciprocal, load_vector3(position.data() + i));
+        auto fractional = matrix3::transform(reciprocal, vector3::load(position.data() + i));
         for (Real& x : fractional) { x -= std::round(x); }
-        const auto wrapped = transform(h, fractional);
+        const auto wrapped = matrix3::transform(h, fractional);
         std::copy(wrapped.begin(), wrapped.end(), position.data() + i);
     }
 }
@@ -107,7 +107,7 @@ Real CellUpdate::position_exponent(Real dt) const { return dt * state_.propagati
 
 Real CellUpdate::momentum_exponent() const { return -(1 + 3. / coupled_) * position_exponent(half_dt_); }
 
-const MatrixEvolution& CellUpdate::position_map(Real duration) {
+const matrix3::Evolution& CellUpdate::position_map(Real duration) {
     if (!position_map_ || map_duration_ != duration) {
         position_map_ = position_evolution(state_.propagation_piston, duration / params_.mass);
         map_duration_ = duration;
@@ -115,7 +115,7 @@ const MatrixEvolution& CellUpdate::position_map(Real duration) {
     return *position_map_;
 }
 
-MatrixEvolution CellUpdate::momentum_map() const {
+matrix3::Evolution CellUpdate::momentum_map() const {
     return momentum_evolution(state_.propagation_piston, half_dt_ / params_.mass, coupled_);
 }
 
@@ -141,7 +141,7 @@ void CellUpdate::advance_cell(View cell) {
     if (params_.mode == CellMode::Isotropic) {
         isotropic_scale(cell, position_exponent(half_dt_));
     } else {
-        const auto changed = multiply(position_map(half_dt_).exponential, matrix3(cell));
+        const auto changed = matrix3::multiply(position_map(half_dt_).exponential, matrix3::from_view(cell));
         std::copy(changed.begin(), changed.end(), cell.begin());
     }
     state_.volume = validated_volume(params_.mode, cell);

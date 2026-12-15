@@ -2,8 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
-namespace psiqmd::pimd {
+namespace psiqmd::pimd::matrix3 {
 
 namespace {
 constexpr Matrix3 identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -15,7 +16,7 @@ void require_finite(const Matrix3& a) {
 }
 }  // namespace
 
-Matrix3 matrix3(ConstView values) {
+Matrix3 from_view(ConstView values) {
     if (values.size() != 9) { throw std::invalid_argument("expected a 3 by 3 matrix"); }
     Matrix3 result;
     std::copy_n(values.data(), 9, result.data());
@@ -47,7 +48,7 @@ Matrix3 multiply(const Matrix3& a, const Matrix3& b) {
     return result;
 }
 
-MatrixEvolution matrix_evolution(const Matrix3& z) {
+Evolution evolution(const Matrix3& z) {
     require_finite(z);
     Real largest = 0;
     for (Real x : z) { largest = std::max(largest, std::abs(x)); }
@@ -89,4 +90,4 @@ MatrixEvolution matrix_evolution(const Matrix3& z) {
     return {exponential, phi};
 }
 
-}  // namespace psiqmd::pimd
+}  // namespace psiqmd::pimd::matrix3

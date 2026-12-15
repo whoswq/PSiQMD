@@ -33,8 +33,8 @@ void compare(ConstView actual, ConstView reference, const char* field) {
 class Model final : public AbstractModel {
    public:
     ModelCapabilities capabilities() const override { return {1, true, true, false, true, CellVariation::Triclinic}; }
-    void              validate_cell(ConstView h) const override { check(determinant(matrix3(h)) > 0, "volume"); }
-    void              evaluate(ConfigurationView cfg, ModelResult out) override {
+    void validate_cell(ConstView h) const override { check(matrix3::determinant(matrix3::from_view(h)) > 0, "volume"); }
+    void evaluate(ConfigurationView cfg, ModelResult out) override {
         ++calls;
         const auto x = cfg.position;
         out.energy   = .2 * cfg.cell[3];
@@ -281,7 +281,7 @@ void two_beads(pi::Settings options, std::string_view order) {
     near(s.npt->piston_momentum[0], piston, "two-bead piston");
     near(s.npt->volume, volume, "two-bead volume");
     near(s.npt->int_pressure, pressure, "two-bead pressure");
-    near(determinant(s.npt->force_cell), force_volume, "two-bead force volume");
+    near(matrix3::determinant(s.npt->force_cell), force_volume, "two-bead force volume");
 }
 
 }  // namespace

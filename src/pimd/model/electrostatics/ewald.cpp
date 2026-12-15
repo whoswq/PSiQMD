@@ -40,7 +40,7 @@ void DirectEwald::configure(const Cell& cell, const EwaldConfig& config) {
         // Preserve the original division order in fixed, axis-aligned boxes.
         for (int i : {0, 4, 8}) { reciprocal[i] = units::two_pi / cell[i]; }
     } else {
-        reciprocal = transpose(inverse(cell));
+        reciprocal = matrix3::transpose(matrix3::inverse(cell));
         for (auto& entry : reciprocal) { entry *= units::two_pi; }
     }
 
@@ -63,8 +63,8 @@ void DirectEwald::configure(const Cell& cell, const EwaldConfig& config) {
                     if (n1 == 0 && (n2 < 0 || (n2 == 0 && n3 <= 0))) { continue; }
 
                     const Vector3 indices{static_cast<Real>(n1), static_cast<Real>(n2), static_cast<Real>(n3)};
-                    const auto    k  = transform(reciprocal, indices);
-                    const Real    k2 = squared_norm(k);
+                    const auto    k  = matrix3::transform(reciprocal, indices);
+                    const Real    k2 = vector3::squared_norm(k);
                     if (!(k2 > 0 && std::isfinite(k2))) { throw std::invalid_argument("invalid Ewald wave vector"); }
                     modes_.push_back(
                         {k, (4 * psiqmd::pimd::units::pi / volume) * std::exp(-k2 / (4 * alpha2)) / k2 * config.coulomb,
@@ -218,7 +218,7 @@ void DirectEwald::factored_sum(SitesView sites, DirectExecution execution) {
     const int  pitch      = (width + panel_rows - 1) / panel_rows * panel_rows;
     const int  block_size = 6 * width * site_lanes;
     const auto blocks     = (n - 1) / site_lanes + 1;
-    const auto basis      = transpose(reciprocal_);
+    const auto basis      = matrix3::transpose(reciprocal_);
     harmonics_.resize(checked_product(blocks, block_size));
     if (n % site_lanes) { std::fill_n(harmonics_.end() - block_size, block_size, 0.); }
     packed_.resize(checked_product(n, width + pitch + stride));
@@ -227,7 +227,7 @@ void DirectEwald::factored_sum(SitesView sites, DirectExecution execution) {
     Real* z = y + pitch * n;
     std::fill(y + width * n, z, 0.);
     for (std::size_t i = 0; i < n; ++i) {
-        const auto angle = transform(basis, load_vector3(sites.coordinates + 3 * i));
+        const auto angle = matrix3::transform(basis, vector3::load(sites.coordinates + 3 * i));
         auto*      h     = harmonics_.data() + (i / site_lanes) * block_size + i % site_lanes;
         for (int a = 0; a < 3; ++a) {
             auto* values = h + a * width * site_lanes;
@@ -258,7 +258,7 @@ void DirectEwald::factored_sum(SitesView sites, DirectExecution execution) {
         const auto count = std::min<std::size_t>(site_lanes, n - first);
         for (std::size_t j = 0; j < count; ++j) {
             const auto i = first + j;
-            const auto g = transform(reciprocal_, {dx[j], dy[j], dz[j]});
+            const auto g = matrix3::transform(reciprocal_, {dx[j], dy[j], dz[j]});
             for (int a = 0; a < 3; ++a) { result_.gradient[3 * i + a] = 2 * sites.charges[i] * g[a]; }
         }
     }
@@ -274,7 +274,7 @@ void DirectEwald::direct_sum(SitesView sites, bool charge_derivatives, DirectExe
         Real        re = 0;
         Real        im = 0;
         for (std::size_t i = 0; i < sites.size; ++i) {
-            const Real phase = dot(k, load_vector3(sites.coordinates + 3 * i));
+            const Real phase = vector3::dot(k, vector3::load(sites.coordinates + 3 * i));
             re += sites.charges[i] * std::cos(phase);
             im += sites.charges[i] * std::sin(phase);
         }
@@ -285,7 +285,7 @@ void DirectEwald::direct_sum(SitesView sites, bool charge_derivatives, DirectExe
     // gradient has the opposite sign to the accumulated force.
 #pragma omp parallel for if (execution.parallel_sites)
     for (std::size_t i = 0; i < sites.size; ++i) {
-        const auto position = load_vector3(sites.coordinates + 3 * i);
+        const auto position = vector3::load(sites.coordinates + 3 * i);
         Real       fx       = 0;
         Real       fy       = 0;
         Real       fz       = 0;
@@ -293,7 +293,7 @@ void DirectEwald::direct_sum(SitesView sites, bool charge_derivatives, DirectExe
         for (std::size_t m = 0; m < modes_.size(); ++m) {
             const auto& mode   = modes_[m];
             const auto& k      = mode.k;
-            const Real  phase  = dot(k, position);
+            const Real  phase  = vector3::dot(k, position);
             const Real  c      = std::cos(phase);
             const Real  s      = std::sin(phase);
             const Real  factor = 2 * mode.factor * sites.charges[i] * (s * density_[m].real() - c * density_[m].imag());

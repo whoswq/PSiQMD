@@ -41,10 +41,10 @@ void update_piston(const BarostatParameters& params, ConstView mass, ConstView m
     for (int i = 0; i < 9; ++i) { tensor[i] = (flux[i] - state.pressure_virial[i]) / state.volume; }
     state.pressure_cutoff_correction = state.cutoff_impulse / state.volume;
     for (int i : {0, 4, 8}) { tensor[i] += state.pressure_cutoff_correction; }
-    state.int_pressure = trace(tensor) / 3;
+    state.int_pressure = matrix3::trace(tensor) / 3;
 
     // See classical-npt.md. The isotropic force is the trace of the flexible driving term.
-    const Real correction = trace(flux) / mass.size();
+    const Real correction = matrix3::trace(flux) / mass.size();
     auto&      p          = state.piston_momentum;
     if (params.mode == CellMode::Isotropic) {
         p[0] += dt * 3 * (state.volume * (state.int_pressure - params.ext_pressure) + correction);

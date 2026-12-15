@@ -17,8 +17,8 @@ Vector3 oh(const Real* xyz, int offset, const PeriodicCell& cell) {
 // Derivatives with respect to the two O-H vectors include both stretches and their common bend.
 Real bonded(const Parameters& p, const Vector3& a, const Vector3& b, Real max_length, std::size_t molecule,
             Real* gradient, View virial) {
-    const Real ra      = norm(a);
-    const Real rb      = norm(b);
+    const Real ra      = vector3::norm(a);
+    const Real rb      = vector3::norm(b);
     const Real minimum = (p.qtip ? 1e-8 : 1e-4) / units::au_2_ang;
     const bool valid   = p.intramolecular_only
                              ? ra >= minimum && rb >= minimum
@@ -30,7 +30,7 @@ Real bonded(const Parameters& p, const Vector3& a, const Vector3& b, Real max_le
     Real       cosine  = 0;
     Real       angular = 0;
     if (p.bend > 0 || p.intramolecular_only) {
-        cosine           = std::clamp(dot(a, b) / (ra * rb), Real(-1), Real(1));
+        cosine           = std::clamp(vector3::dot(a, b) / (ra * rb), Real(-1), Real(1));
         const Real theta = std::acos(cosine);
         const Real sine  = std::sin(theta);
         if (!(sine > 1e-8) || (p.intramolecular_only && 1 - cosine * cosine <= 1e-12)) {

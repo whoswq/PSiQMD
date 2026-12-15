@@ -140,7 +140,7 @@ std::uint32_t NeighborList::triclinic_lane_mask(int ic, int jc, const PeriodicCe
             Vector3 raw{};
             for (int d = 0; d < 3; ++d) { raw[d] = last_pos_[3 * a + d] - last_pos_[3 * b + d]; }
             const auto dr = cell.displacement(raw);
-            if (squared_norm(dr) < radius2) { mask |= 1u << (i * kClusterSize + j); }
+            if (vector3::squared_norm(dr) < radius2) { mask |= 1u << (i * kClusterSize + j); }
         }
     }
     return mask;

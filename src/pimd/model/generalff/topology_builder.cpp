@@ -156,7 +156,7 @@ bool validate_topology(const Topology& topo, std::string* err) {
     }
 
     if (topo.has_box) {
-        const Real volume = determinant(matrix3(topo.box_tensor));
+        const Real volume = matrix3::determinant(matrix3::from_view(topo.box_tensor));
         if (!(volume > 0 && std::isfinite(volume))) { return fail(err, "cell requires positive finite volume"); }
     }
     for (Real x : topo.coords) {

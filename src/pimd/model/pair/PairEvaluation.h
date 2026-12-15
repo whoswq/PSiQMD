@@ -74,7 +74,9 @@ class PairModel final : public AbstractModel {
         if (!params_.symbol.empty()) { system.atom_types.assign(params_.count, params_.symbol); }
         return system;
     }
-    Array reference_position() const override { return Kernel::lattice(params_.count, matrix3(params_.cell)); }
+    Array reference_position() const override {
+        return Kernel::lattice(params_.count, matrix3::from_view(params_.cell));
+    }
     Array reference_cell() const override { return params_.cell; }
 
    private:

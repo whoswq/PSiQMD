@@ -7,6 +7,7 @@
 
 #include <optional>
 
+#include "core/math/Matrix3.h"
 #include "solver/barostat/Barostat.h"
 
 namespace psiqmd::pimd {
@@ -33,16 +34,16 @@ class CellUpdate {
     void invalidate_position_map() { position_map_.reset(); }
 
    private:
-    Real                   position_exponent(Real dt) const;
-    Real                   momentum_exponent() const;
-    const MatrixEvolution& position_map(Real duration);
-    MatrixEvolution        momentum_map() const;
+    Real                      position_exponent(Real dt) const;
+    Real                      momentum_exponent() const;
+    const matrix3::Evolution& position_map(Real duration);
+    matrix3::Evolution        momentum_map() const;
 
-    const BarostatParameters&      params_;            ///< Borrowed for the full step
-    NptState&                      state_;             ///< Live cell volume and propagation piston
-    Real                           half_dt_;           ///< Half step duration
-    std::size_t                    coupled_;           ///< Coordinate count in the kinetic trace correction
-    std::optional<MatrixEvolution> position_map_;      ///< Matrix exponential and phi1
-    Real                           map_duration_ = 0;  ///< Cached duration
+    const BarostatParameters&         params_;            ///< Borrowed for the full step
+    NptState&                         state_;             ///< Live cell volume and propagation piston
+    Real                              half_dt_;           ///< Half step duration
+    std::size_t                       coupled_;           ///< Coordinate count in the kinetic trace correction
+    std::optional<matrix3::Evolution> position_map_;      ///< Matrix exponential and phi1
+    Real                              map_duration_ = 0;  ///< Cached duration
 };
 }  // namespace psiqmd::pimd

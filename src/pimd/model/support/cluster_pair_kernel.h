@@ -39,7 +39,7 @@ struct alignas(64) Row {
                 const int  site = j[k];
                 const auto d =
                     box.displacement({x - positions[0][site], y - positions[1][site], z - positions[2][site]});
-                r2[k] = squared_norm(d);
+                r2[k] = vector3::squared_norm(d);
                 dx[k] = d[0];
                 dy[k] = d[1];
                 dz[k] = d[2];

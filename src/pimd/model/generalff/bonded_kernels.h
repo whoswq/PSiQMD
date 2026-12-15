@@ -57,7 +57,7 @@ template <class Delta>
 inline void accumulate_harmonic_pair(int ai, int aj, Real k, Real r0, Real& V, Real* dV, Real* vir,
                                      const Delta& delta) {
     const auto d = delta(ai, aj);
-    accumulate_harmonic_pair(ai, aj, k, r0, V, dV, vir, d, norm(d));
+    accumulate_harmonic_pair(ai, aj, k, r0, V, dV, vir, d, vector3::norm(d));
 }
 
 template <class Delta>
@@ -105,10 +105,10 @@ template <class Delta>
 inline void accumulate_angle(const AngleTerm& t, Real& V, Real* dV, Real* vir, const Delta& delta) {
     const auto a  = delta(t.i, t.j);
     const auto b  = delta(t.k, t.j);
-    const Real ra = norm(a);
-    const Real rb = norm(b);
+    const Real ra = vector3::norm(a);
+    const Real rb = vector3::norm(b);
     if (!(ra > 0 && rb > 0)) { throw std::domain_error("GeneralFF undefined angle"); }
-    accumulate_angle(t, V, dV, vir, delta, a, b, ra, rb, dot(a, b) / (ra * rb));
+    accumulate_angle(t, V, dV, vir, delta, a, b, ra, rb, vector3::dot(a, b) / (ra * rb));
 }
 
 template <class Delta>
@@ -120,15 +120,15 @@ inline void accumulate_dihedral(const DihedralTerm& t, Real& V, Real* dV, Real* 
     const auto rij    = delta(t.i, t.j);
     const auto rkj    = delta(t.k, t.j);
     const auto rkl    = delta(t.k, t.l);
-    const auto m      = cross(rij, rkj);
-    const auto n      = cross(rkj, rkl);
-    const Real m2     = squared_norm(m);
-    const Real n2     = squared_norm(n);
-    const Real rkjlen = norm(rkj);
+    const auto m      = vector3::cross(rij, rkj);
+    const auto n      = vector3::cross(rkj, rkl);
+    const Real m2     = vector3::squared_norm(m);
+    const Real n2     = vector3::squared_norm(n);
+    const Real rkjlen = vector3::norm(rkj);
 
     if (!(m2 > 0 && n2 > 0)) { throw std::domain_error("GeneralFF undefined dihedral"); }
-    const Real orientation = dot(rij, n);
-    const Real dot_normals = dot(m, n);
+    const Real orientation = vector3::dot(rij, n);
+    const Real dot_normals = vector3::dot(m, n);
     const Real cosphi      = dot_normals / std::sqrt(m2 * n2);
     // Keep the existing acos arithmetic away from coplanarity. Near zero
     // or pi it amplifies roundoff after a lattice translation. Use sine
@@ -147,8 +147,8 @@ inline void accumulate_dihedral(const DihedralTerm& t, Real& V, Real* dV, Real* 
 
     const Real a = -ddphi * rkjlen / m2;
     const Real b = ddphi * rkjlen / n2;
-    const Real p = dot(rij, rkj) / (rkjlen * rkjlen);
-    const Real q = dot(rkl, rkj) / (rkjlen * rkjlen);
+    const Real p = vector3::dot(rij, rkj) / (rkjlen * rkjlen);
+    const Real q = vector3::dot(rkl, rkj) / (rkjlen * rkjlen);
 
     // Cartesian forces on the four atoms, hartree/bohr.
     Vector3 Fi;

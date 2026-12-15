@@ -297,7 +297,7 @@ const ReciprocalResult& PmeBackend::evaluate(SitesView sites, const Cell& cell) 
 
     const Real volume = cell_volume(cell);
     const auto frame  = align_lattice(cell);
-    const auto q      = transpose(frame.qt);
+    const auto q      = matrix3::transpose(frame.qt);
     for (std::size_t i = 0; i < sites.size; ++i) {
         if (!std::isfinite(sites.charges[i])) { throw std::invalid_argument("nonfinite PME charge"); }
         for (int a = 0; a < 3; ++a) {
@@ -330,7 +330,7 @@ const ReciprocalResult& PmeBackend::evaluate(SitesView sites, const Cell& cell) 
     // helPME accumulates into the force and virial buffers across calls.
     for (std::size_t i = 0; i < sites.size; ++i) {
         work.charges(i, 0)  = sites.charges[i];
-        const auto position = transform(frame.qt, load_vector3(sites.coordinates + 3 * i));
+        const auto position = matrix3::transform(frame.qt, vector3::load(sites.coordinates + 3 * i));
         for (int a = 0; a < 3; ++a) {
             if (!std::isfinite(position[a])) { throw std::invalid_argument("nonfinite rotated PME coordinate"); }
             work.coordinates(i, a) = position[a];
@@ -344,13 +344,13 @@ const ReciprocalResult& PmeBackend::evaluate(SitesView sites, const Cell& cell) 
 
     // Convert forces to gradients. Rotate both indices of W to the input frame.
     for (std::size_t i = 0; i < sites.size; ++i) {
-        const auto force = transform(q, load_vector3(&work.forces(i, 0)));
+        const auto force = matrix3::transform(q, vector3::load(&work.forces(i, 0)));
         for (int a = 0; a < 3; ++a) { out.gradient[3 * i + a] = -force[a]; }
     }
     constexpr int virial_index[9] = {0, 1, 3, 1, 2, 4, 3, 4, 5};
     Matrix3       aligned{};
     for (int a = 0; a < 9; ++a) { aligned[a] = work.virial(0, virial_index[a]); }
-    out.virial = multiply(multiply(q, aligned), frame.qt);
+    out.virial = matrix3::multiply(matrix3::multiply(q, aligned), frame.qt);
     return out;
 #else
     (void) sites;

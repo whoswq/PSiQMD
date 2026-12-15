@@ -158,7 +158,7 @@ void GeneralFFModel::validate_cell(ConstView cell) const { checked_cell(cell); }
 std::optional<PeriodicCell> GeneralFFModel::checked_cell(ConstView cell) const {
     if (!topology_.has_box && cell.empty()) { return std::nullopt; }
     if (!topology_.has_box || cell.size() != 9) { throw std::invalid_argument("generalff cell mismatch"); }
-    PeriodicCell geometry(matrix3(cell));
+    PeriodicCell geometry(matrix3::from_view(cell));
     if (geometry.shortest_vector() <= 2 * r_cutoff_) {
         throw std::invalid_argument("generalff shortest lattice vector must exceed twice r_cutoff");
     }
@@ -262,7 +262,7 @@ struct alignas(64) RealSpaceBlock {
                 dy[k] = d[1];
                 dz[k] = d[2];
             }
-            return squared_norm(d);
+            return vector3::squared_norm(d);
         };
         // Short rows have too little work to amortize a separate SIMD pass.
         int active = 0;
@@ -579,7 +579,7 @@ void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult resul
         for (int i = 0; i < topology_.Natom; ++i) {
             for (int j = i + 1; j < topology_.Natom; ++j) {
                 const auto d   = delta(i, j);
-                const Real r2  = squared_norm(d);
+                const Real r2  = vector3::squared_norm(d);
                 const Real r   = std::sqrt(r2);
                 const Real qq  = ke * atoms[i].charge * atoms[j].charge;
                 Real       E   = 0.0;
@@ -615,7 +615,7 @@ void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult resul
         // the reciprocal-space contribution of every excluded pair is cancelled.
         for (const auto& [i, j] : exclusion_pairs_) {
             const auto d   = delta(i, j);
-            const Real r   = norm(d);
+            const Real r   = vector3::norm(d);
             const Real qq  = ke * atoms[i].charge * atoms[j].charge;
             Real       E   = 0.0;
             Real       dor = 0.0;
@@ -653,7 +653,7 @@ void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult resul
     // reciprocal-space contribution, leaving exactly the scee/r real-space term.
     for (const auto& p : topology_.pairs14) {
         const auto  d      = delta(p.i, p.j);
-        const Real  r2     = squared_norm(d);
+        const Real  r2     = vector3::squared_norm(d);
         const Real  r      = std::sqrt(r2);
         const auto& lj     = topology_.lj.pair14(atoms[p.i].lj_type, atoms[p.j].lj_type);
         const Real  qq     = ke * atoms[p.i].charge * atoms[p.j].charge;

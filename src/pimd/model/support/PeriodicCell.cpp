@@ -73,7 +73,7 @@ Matrix3 reduce_basis(const Matrix3& h, Matrix3& u, LatticeFrame& frame) {
             for (int i = 0; i < 3; ++i) {
                 u[3 * i + k] = checked_shift(u[3 * i + k] - checked_shift(n * u[3 * i + j]));
             }
-            b     = multiply(h, u);
+            b     = matrix3::multiply(h, u);
             frame = align_lattice(b);
         }
 
@@ -87,7 +87,7 @@ Matrix3 reduce_basis(const Matrix3& h, Matrix3& u, LatticeFrame& frame) {
             continue;
         }
         for (int i = 0; i < 3; ++i) { std::swap(u[3 * i + k], u[3 * i + k - 1]); }
-        b     = multiply(h, u);
+        b     = matrix3::multiply(h, u);
         frame = align_lattice(b);
         k     = std::max(1, k - 1);
     }
@@ -97,7 +97,7 @@ Matrix3 reduce_basis(const Matrix3& h, Matrix3& u, LatticeFrame& frame) {
 // Error in I - A B for the computed inverse A, including reconstruction
 // of B from the original lattice and the integer basis change.
 Real inverse_residual(const Matrix3& h, const Matrix3& u, const Matrix3& b, const Matrix3& a) {
-    const auto product        = multiply(a, b);
+    const auto product        = matrix3::multiply(a, b);
     Real       reconstruction = 0;
     Real       bound          = 0;
     for (int i = 0; i < 3; ++i) {
@@ -127,7 +127,7 @@ class ImageSearch {
           r_(frame.upper),
           raw_(raw),
           base_(base),
-          projected_(transform(frame.qt, local)),
+          projected_(matrix3::transform(frame.qt, local)),
           padding_(padding),
           shortest_(shortest) {}
 
@@ -157,7 +157,7 @@ class ImageSearch {
         if (shortest_ && n == Vector3{}) { return; }
         const auto shift   = original_shift(u_, n);
         const auto d       = residual(h_, raw_, shift);
-        const Real squared = squared_norm(d);
+        const Real squared = vector3::squared_norm(d);
         if (!std::isfinite(squared)) { throw std::invalid_argument("periodic displacement overflow"); }
         Real error = 0;
         for (int i = 0; i < 3; ++i) {
@@ -245,7 +245,7 @@ LatticeFrame align_lattice(const Matrix3& h) {
 }
 
 Real cell_volume(const Matrix3& h) {
-    const Real volume = determinant(h);
+    const Real volume = matrix3::determinant(h);
     if (!(volume > 0 && std::isfinite(volume))) {
         throw std::invalid_argument("periodic cell requires positive finite volume");
     }
@@ -267,7 +267,7 @@ PeriodicCell::PeriodicCell(const Matrix3& h) : h_(h), volume_(cell_volume(h)), o
     }
 
     const auto b            = reduce_basis(h, transform_, frame_);
-    inverse_                = inverse(b);
+    inverse_                = matrix3::inverse(b);
     const Real inverse_norm = norm_inf(inverse_);
     residual_               = inverse_residual(h, transform_, b, inverse_);
     if (!(inverse_norm * norm_inf(b) < 1 / grid_budget && residual_ < grid_budget)) {
@@ -275,7 +275,7 @@ PeriodicCell::PeriodicCell(const Matrix3& h) : h_(h), volume_(cell_volume(h)), o
     }
     // Bound ||B^{-1} - A||_inf by the geometric series in I - A B.
     inverse_error_ = residual_ / (1 - residual_) * inverse_norm;
-    shortest_      = norm(search({}, true));
+    shortest_      = vector3::norm(search({}, true));
     if (!(shortest_ > 0)) { throw std::invalid_argument("singular periodic lattice"); }
     // Two distinct images inside this sphere would differ by less than
     // the shortest lattice length. Round the bound inward for near ties.
@@ -291,15 +291,15 @@ Vector3 PeriodicCell::fractional(const Vector3& position) const {
     if (!(error < grid_budget)) {
         throw std::invalid_argument("periodic coordinate has insufficient fractional precision");
     }
-    return transform(inverse_, position);
+    return matrix3::transform(inverse_, position);
 }
 
 Vector3 PeriodicCell::search(const Vector3& raw, bool shortest) const {
-    if (!shortest && squared_norm(raw) < safe_radius2_) { return raw; }
+    if (!shortest && vector3::squared_norm(raw) < safe_radius2_) { return raw; }
     auto base = fractional(raw);
     for (auto& x : base) { x = checked_shift(std::floor(x + .5)); }
     const auto local = residual(h_, raw, original_shift(transform_, base));
-    if (!shortest && squared_norm(local) < safe_radius2_) { return local; }
+    if (!shortest && vector3::squared_norm(local) < safe_radius2_) { return local; }
 
     const Real scale   = norm_inf(frame_.upper) + norm_inf(local);
     const Real padding = 256 * (residual_ + epsilon) * scale * scale +

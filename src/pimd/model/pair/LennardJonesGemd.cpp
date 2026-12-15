@@ -104,7 +104,7 @@ void LennardJonesGemd::accumulate(int index, ConstView position, ConstView xi, c
                 } else {
                     d = box.displacement(d);
                 }
-                const Real square = squared_norm(d);
+                const Real square = vector3::squared_norm(d);
                 if (square >= cutoff * cutoff) { continue; }
                 const Real effective = std::max(square, ghost * ghost);
                 const auto pair = pair::switched_lj(effective, params_.epsilon, params_.sigma * params_.sigma, start,

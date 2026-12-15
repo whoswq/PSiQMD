@@ -74,7 +74,7 @@ Real exclusions(const Parameters& p, const PeriodicCell& cell, ConstView sites, 
                 const Real qq = coulomb * charges[i] * charges[j];
                 if (qq == 0) { continue; }
                 const auto d  = cell.displacement(difference(sites, i, j));
-                const Real r2 = squared_norm(d);
+                const Real r2 = vector3::squared_norm(d);
                 if (!(r2 > 0)) { throw std::domain_error("coincident intramolecular water charge sites"); }
                 const Real r     = std::sqrt(r2);
                 const auto value = r2 < p.cutoff * p.cutoff

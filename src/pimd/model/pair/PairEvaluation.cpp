@@ -12,7 +12,7 @@ namespace psiqmd::pimd::pair {
 
 PeriodicCell Parameters::geometry(ConstView h) const {
     if (h.size() != 9) { throw std::invalid_argument("pair model requires a 3x3 cell"); }
-    PeriodicCell box(matrix3(h));
+    PeriodicCell box(matrix3::from_view(h));
     if (box.shortest_vector() <= 2 * cutoff) {
         throw std::invalid_argument("pair model shortest lattice vector must exceed twice r_cutoff");
     }

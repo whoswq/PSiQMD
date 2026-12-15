@@ -57,7 +57,7 @@ void PeroxideReference::evaluate(ConfigurationView configuration, ModelResult re
     std::fill(g.begin(), g.end(), 0);
     for (int i = 0; i < 3; ++i) {
         const auto d      = delta(i, i + 1);
-        const Real length = norm(d);
+        const Real length = vector3::norm(d);
         if (!(length >= 1e-12 && std::isfinite(length))) throw std::domain_error("undefined peroxide stretch");
         const Real c         = i == 1 ? coo : coh;
         const Real reference = i == 1 ? oo : oh;
@@ -79,9 +79,9 @@ void PeroxideReference::evaluate(ConfigurationView configuration, ModelResult re
         term.theta0       = angle;
         const auto a      = delta(term.i, term.j);
         const auto b      = delta(term.k, term.j);
-        const Real ra     = norm(a);
-        const Real rb     = norm(b);
-        const Real cosine = dot(a, b) / (ra * rb);
+        const Real ra     = vector3::norm(a);
+        const Real rb     = vector3::norm(b);
+        const Real cosine = vector3::dot(a, b) / (ra * rb);
         if (!(1 - cosine * cosine > generalff::bonded::angle_sin_squared_floor)) {
             throw std::domain_error("undefined peroxide bend");
         }

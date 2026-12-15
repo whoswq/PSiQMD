@@ -18,7 +18,9 @@
 | `evaluation/` | [检查模型能力并执行本地求值](../../../../src/pimd/core/evaluation/Evaluation.cpp)，绑定当前轨迹的坐标与输出数组 |
 | `parallel/` | [管理 MPI 会话和通信域](../../../../src/pimd/core/parallel/MpiRuntime.cpp)并划分珠子区间 |
 
-通用线性代数和傅里叶变换归 `math/`。力场、周期几何和压浴共用 [Vector3](../../../../src/pimd/core/math/Vector3.h) 表示三维向量，计算点积、叉积和范数。粒子坐标和动量仍按 `xyz` 顺序连续存储，`load_vector3` 从指定位置读取三个分量。[Matrix3](../../../../src/pimd/core/math/Matrix3.h) 负责矩阵与向量相乘、矩阵指数及相关函数。
+通用线性代数和傅里叶变换归 `math/`。力场、周期几何和压浴共用 [Vector3](../../../../src/pimd/core/math/Vector3.h) 表示三维向量。粒子坐标和动量按 `xyz` 顺序连续存储，`vector3::load` 从指定位置复制三个分量。`vector3::dot` 和 `vector3::cross` 分别计算点积和叉积，`vector3::norm` 和 `vector3::squared_norm` 分别计算欧氏范数及其平方。
+
+[Matrix3](../../../../src/pimd/core/math/Matrix3.h) 按行存储 3×3 矩阵。专用于这一尺寸的运算放在 `matrix3` 命名空间中。`matrix3::from_view` 从视图复制九个元素，`matrix3::trace` 求迹，`matrix3::multiply` 计算矩阵乘积，`matrix3::transform` 将矩阵作用于列向量。压浴通过 [`matrix3::evolution`](../../../../src/pimd/core/math/Matrix3.cpp) 同时计算矩阵指数和 φ₁ 函数。
 
 简正模和 Staging 变换取决于路径表示，归 `solver/`。热浴、压浴、MT-PIMD 质量张量及其分解工作区由使用它们的方法管理。经典 MD 和路径积分共用[压力估计与活塞更新](../../../../src/pimd/solver/barostat/Pressure.cpp)及[晶胞与粒子的耦合更新](../../../../src/pimd/solver/barostat/CellUpdate.cpp)。[热浴](../../../../src/pimd/solver/thermostat/Langevin.cpp)和[压浴](../../../../src/pimd/solver/barostat/Barostat.cpp)各自解析参数。力场的[最近像搜索](../../../../src/pimd/model/support/PeriodicCell.cpp)和邻居表归 `model/`。
 
