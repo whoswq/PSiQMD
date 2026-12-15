@@ -139,27 +139,25 @@ Nonbonded::Nonbonded(const Parameters& p, ConstView cell, std::size_t molecules,
     table_.build(p.alpha, p.cutoff);
 }
 
-void Nonbonded::reset() {
-    oxygen_pairs_.reset();
-    charge_pairs_.reset();
-}
+void Nonbonded::reset() { pairs_.clear(); }
 
 Real Nonbonded::evaluate(const Parameters& p, const PeriodicCell& cell, ConstView oxygen, ConstView sites,
-                         View gradient, View virial) {
-    Real energy = 0;
+                         View gradient, View virial, std::size_t cache_index) {
+    auto& lists  = pairs_[cache_index];
+    Real  energy = 0;
     if (p.epsilon > 0) {
-        energy += oxygen_pairs_.evaluate<9>(OxygenLJ{p.epsilon, p.sigma * p.sigma}, cell, p.cutoff, p.skin, oxygen,
-                                            gradient, virial);
+        energy += lists.oxygen.evaluate<9>(OxygenLJ{p.epsilon, p.sigma * p.sigma}, cell, p.cutoff, p.skin, oxygen,
+                                           gradient, virial, pair_scratch_);
     }
     if (p.hydrogen == 0 && p.negative == 0) { return energy; }
     View       scratch = gradient.empty() ? View{} : View(gradient_);
     const Real factor  = -2 * p.alpha / std::sqrt(units::pi);
     if (cell.orthorhombic()) {
-        energy += charge_pairs_.evaluate(Screened<true>{charges_, table_, p.alpha, factor}, cell, p.cutoff, p.skin,
-                                         sites, scratch, virial);
+        energy += lists.charge.evaluate(Screened<true>{charges_, table_, p.alpha, factor}, cell, p.cutoff, p.skin,
+                                        sites, scratch, virial, pair_scratch_);
     } else {
-        energy += charge_pairs_.evaluate(Screened<false>{charges_, table_, p.alpha, factor}, cell, p.cutoff, p.skin,
-                                         sites, scratch, virial);
+        energy += lists.charge.evaluate(Screened<false>{charges_, table_, p.alpha, factor}, cell, p.cutoff, p.skin,
+                                        sites, scratch, virial, pair_scratch_);
     }
     energy += exclusions(p, cell, sites, charges_, scratch, virial);
     const es::SitesView coordinates{sites.data(), charges_.data(), charges_.size()};

@@ -14,18 +14,23 @@ struct Derivatives {
     bool cell_derivative = false;
 };
 
+// Keep sampling probes independent of propagation, including its force-gradient probes.
+enum class CacheUse { shared, path, probe, measurement };
+
 // Per-configuration shape and requested derivatives, fixed before distributing beads.
 struct EvaluationLayout {
     std::size_t ndof;
     std::size_t dimension;
     bool        has_cell;
     Derivatives request;
+    CacheUse    cache = CacheUse::shared;  ///< Isolate path and probe neighbor lists per global bead.
 };
 
 // Atomic units. D Cartesian coordinates, d spatial dimensions. Borrowed for one call.
 struct ConfigurationView {
-    ConstView position;  // [D] bohr, particle then component
-    ConstView cell;      // [d,d] bohr, row-major with lattice vectors in columns, or empty
+    ConstView   position;         // [D] bohr, particle then component
+    ConstView   cell;             // [d,d] bohr, row-major with lattice vectors in columns, or empty
+    std::size_t cache_index = 0;  ///< Zero for shared evaluations, otherwise stable within a trajectory.
 };
 
 // Overwrite energy and each nonempty, disjoint row-major output. Never retain views.

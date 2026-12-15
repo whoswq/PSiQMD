@@ -62,8 +62,9 @@ void PairEvaluation::evaluate(const Kernel& kernel, const Parameters& params, Co
 
     std::fill(virial.begin(), virial.end(), 0);
     const Real tail   = params.tail.energy / box.volume();
-    const Real energy = tail + workspace_.evaluate(SingleSpecies<Kernel>{kernel}, box, params.cutoff, params.skin,
-                                                   positions, result.gradient, virial);
+    const Real energy = tail + workspaces_[configuration.cache_index].evaluate(SingleSpecies<Kernel>{kernel}, box,
+                                                                               params.cutoff, params.skin, positions,
+                                                                               result.gradient, virial, pair_scratch_);
     if (!virial.empty()) {
         // The piston applies the separate mechanical cutoff correction.
         for (int i : {0, 4, 8}) { virial[i] -= tail; }

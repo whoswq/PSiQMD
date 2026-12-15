@@ -160,10 +160,12 @@ void Evaluation::run(const Arrays& arrays, bool checked) const {
     if (failed_) { *failed_ = false; }
 }
 
-void Evaluation::evaluate_beads(const Arrays& arrays) const {
+void Evaluation::evaluate_beads(const Arrays& arrays, std::size_t first) const {
     const auto& [position, cell, results] = arrays;
     for (std::size_t i = 0; i < results.energy.size(); ++i) {
-        model_.evaluate({position.subspan(i * width_.position, width_.position), cell},
+        const auto key =
+            layout_.cache == CacheUse::shared ? 0 : 3 * (first + i) + static_cast<std::size_t>(layout_.cache);
+        model_.evaluate({position.subspan(i * width_.position, width_.position), cell, key},
                         {results.energy[i], results.gradient.subspan(i * width_.gradient, width_.gradient),
                          results.hessian.subspan(i * width_.hessian, width_.hessian),
                          results.virial.subspan(i * width_.virial, width_.virial),

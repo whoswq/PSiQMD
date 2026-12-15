@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <memory>
 #include <optional>
 
@@ -28,7 +29,12 @@ class GeneralFFModel final : public AbstractModel {
     void validate_layout(const EvaluationLayout& layout) const override;
     void validate_system(const System& system) const override;
     void validate_cell(ConstView cell) const override;
-    void reset_evaluation_cache() override { nb_list_.invalidate(); }
+    void reset_evaluation_cache() override { neighbors_.clear(); }
+    /// Counts since the first use of this bead and purpose in the current trajectory.
+    NeighborListStats neighbor_stats(std::size_t key) const {
+        const auto it = neighbors_.find(key);
+        return it == neighbors_.end() ? NeighborListStats{} : it->second.list.stats();
+    }
     void evaluate(ConfigurationView configuration, ModelResult result) override;
 
     input::Json parameters() const override { return parameters_; }
@@ -49,7 +55,6 @@ class GeneralFFModel final : public AbstractModel {
     bool                            lj_dispersion_correction_;
     Real                            tail_coefficient_ = 0;  // Tail energy times volume, hartree bohr^3
 
-    NeighborList                                nb_list_{NeighborList::ColumnLayout::CompactXYZ};
     std::unique_ptr<electrostatics::PmeBackend> pme_;
     electrostatics::DirectEwald                 direct_ewald_;
     Array                                       gradient_scratch_;  // [3N] hartree/bohr for virial-only requests
@@ -73,20 +78,23 @@ class GeneralFFModel final : public AbstractModel {
     std::vector<Real> cc_fy_;  // [4 * clusters] hartree/bohr
     std::vector<Real> cc_fz_;  // [4 * clusters] hartree/bohr
 
-    // The permutation, parameters and masked half-list survive until the next build.
-    std::vector<Real> cc_q_;              // [4 * clusters] elementary charges
-    std::vector<int>  cc_t_;              // [4 * clusters] LJ type index
-    std::vector<int>  cluster_position_;  // [N] cluster lane for each topology site
-
-    // Each cluster has one contiguous run of tiles. Cache its j IDs with the
-    // exclusion-filtered masks when they fit. Larger lists keep full IDs in nb_list_.
     struct CandidateTile {
         std::uint16_t mask;
         std::uint16_t j_cluster;
     };
-    static constexpr int       kCompactClusters = 1 << 16;
-    std::vector<std::size_t>   tile_offsets_;  // [clusters + 1] offsets in tiles
-    std::vector<CandidateTile> candidates_;    // [tiles] in center-cluster order
+    static constexpr int kCompactClusters = 1 << 16;
+
+    // The permutation, reordered parameters and exclusion masks form one
+    // generation. Retain full cluster IDs in the list above the compact limit.
+    struct NeighborCache {
+        NeighborList               list{NeighborList::ColumnLayout::CompactXYZ};
+        Array                      charges;     ///< [4 * clusters] elementary charges in cluster order
+        std::vector<int>           types;       ///< [4 * clusters] LJ type indices
+        std::vector<std::size_t>   offsets;     ///< [clusters + 1] offsets in tiles
+        std::vector<CandidateTile> candidates;  ///< [tiles] in center-cluster order
+    };
+    std::map<std::size_t, NeighborCache> neighbors_;         ///< Rank-local, keyed by global bead and purpose
+    std::vector<int>                     cluster_position_;  ///< [N] inverse permutation scratch for the current build
 
     // A stamp avoids clearing all j masks for every i cluster.
     struct ExclusionMask {
@@ -97,14 +105,14 @@ class GeneralFFModel final : public AbstractModel {
 
     /// Periodic LJ and screened Coulomb in atomic units. Recheck the cutoff
     /// against current positions even on steps that reuse the Verlet list.
-    void accumulate_real_space_periodic(const Real* R, const PeriodicCell& cell, Real ke, Real* dV, Real* vir,
-                                        Real& energy);
+    void accumulate_real_space_periodic(const NeighborCache& cache, const Real* R, const PeriodicCell& cell, Real ke,
+                                        Real* dV, Real* vir, Real& energy);
 
     template <bool Derivatives, bool Adjacent, bool Triclinic = false>
-    void evaluate_rows(const PeriodicCell& cell, Real ke, Real* vir, Real& energy);
+    void evaluate_rows(const NeighborCache& cache, const PeriodicCell& cell, Real ke, Real* vir, Real& energy);
 
     /// Refresh the static data owned by this neighbor-list generation.
-    void rebuild_cluster_exclusion_masks();
+    void rebuild_cluster_exclusion_masks(NeighborCache& cache);
 };
 
 }  // namespace psiqmd::pimd

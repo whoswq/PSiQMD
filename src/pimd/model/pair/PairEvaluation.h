@@ -5,6 +5,7 @@
  * @brief Single-species, three-dimensional periodic pair models in atomic units.
  */
 
+#include <map>
 #include <string>
 
 #include "LennardJones.h"
@@ -40,13 +41,14 @@ struct Parameters {
 /// same image and pair membership as the energy on each call.
 class PairEvaluation {
    public:
-    void reset() { workspace_.reset(); }
+    void reset() { workspaces_.clear(); }
 
     template <class Kernel>
     void evaluate(const Kernel& kernel, const Parameters& params, ConfigurationView configuration, ModelResult result);
 
    private:
-    cluster_rows::Workspace workspace_;
+    cluster_rows::Scratch                          pair_scratch_;
+    std::map<std::size_t, cluster_rows::Workspace> workspaces_;
 };
 
 /// Each specialization binds the radial law at compile time and supplies its

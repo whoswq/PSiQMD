@@ -83,7 +83,7 @@ class Evaluation {
         virtual void dispatch(const Arrays& arrays) = 0;
     };
 
-    void        evaluate_beads(const Arrays& arrays) const;
+    void        evaluate_beads(const Arrays& arrays, std::size_t first = 0) const;
     static void check_results(ResultsView results);
     void        run(const Arrays& arrays, bool checked) const;
     void        begin_request() const;

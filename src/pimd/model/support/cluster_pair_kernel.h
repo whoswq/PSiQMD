@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -26,8 +28,8 @@ struct alignas(64) Row {
     Real                 dz[size];
     Real                 r2[size];  // Squared distance, bohr^2
 
-    template <bool Adjacent, bool Triclinic>
-    void prepare(int i, int count, const int* j, const Axes& positions, const PeriodicCell& box) {
+    template <bool Adjacent, bool Triclinic, class Index>
+    void prepare(int i, int count, const Index* j, const Axes& positions, const PeriodicCell& box) {
         const Real x = positions[0][i];
         const Real y = positions[1][i];
         const Real z = positions[2][i];
@@ -57,8 +59,8 @@ struct alignas(64) Row {
 
     // Distinct j sites in one row permit SIMD updates. Process the rows
     // serially because different centers can share neighbors.
-    template <bool Derivatives, bool Virial, class Kernel>
-    Real reduce(const Kernel& kernel, int i, int count, const int* j, const int* sites, Real cutoff2, Axes& gradient,
+    template <bool Derivatives, bool Virial, class Kernel, class Index>
+    Real reduce(const Kernel& kernel, int i, int count, const Index* j, const int* sites, Real cutoff2, Axes& gradient,
                 View virial) {
         int  invalid          = 0;
         Real total            = 0;
@@ -145,27 +147,39 @@ void expand(const NeighborList& list, Visit visit) {
     }
 }
 
-// Cache only a reused list. Each tile contributes at most sixteen neighbors
-// and eight header entries. Bound the extra storage to 2 MiB per workspace.
-inline void cache_rows(const NeighborList& list, std::vector<int>& rows) {
+// Compact only the optional expanded rows. Larger lists still use full-width
+// indices in expand() and never truncate a site or a padded cluster lane.
+using CachedIndex = std::uint16_t;
+using CachedRows  = std::vector<CachedIndex>;
+inline bool cacheable(std::size_t clusters, std::size_t tiles) {
+    constexpr std::size_t max_lane = std::numeric_limits<CachedIndex>::max();
+    static_assert(Row::size <= max_lane);
     constexpr std::size_t entries = kWidth * (kWidth + 2);
-    constexpr std::size_t limit   = 2 * 1024 * 1024 / sizeof(int) / entries;
-    if (list.cluster_pairs.size() > limit) { return; }
-    rows.reserve(entries * list.cluster_pairs.size());
+    return clusters <= (max_lane + 1) / kWidth && tiles <= 2 * 1024 * 1024 / sizeof(CachedIndex) / entries;
+}
+
+inline void cache_rows(const NeighborList& list, CachedRows& rows) {
+    const std::size_t tiles    = list.cluster_pairs.size();
+    const std::size_t clusters = list.n_cluster();
+    if (!cacheable(clusters, tiles)) { return; }
+    // Each center cluster starts one segment, then another per Row::tiles
+    // tiles at most. Each nonempty lane in a segment needs two header entries.
+    const auto segments = std::min(tiles, clusters + tiles / Row::tiles);
+    rows.reserve(kWidth * (kWidth * tiles + 2 * segments));
     expand(list, [&](int i, int count, const int* indices) {
-        rows.push_back(i);
-        rows.push_back(count);
+        rows.push_back(static_cast<CachedIndex>(i));
+        rows.push_back(static_cast<CachedIndex>(count));
         rows.insert(rows.end(), indices, indices + count);
     });
 }
 
 template <bool Derivatives, bool Virial, bool Adjacent, bool Triclinic, class Kernel>
-Real accumulate(const Kernel& kernel, const PeriodicCell& box, const NeighborList& list, const std::vector<int>& rows,
+Real accumulate(const Kernel& kernel, const PeriodicCell& box, const NeighborList& list, const CachedRows& rows,
                 const Axes& positions, Axes& gradient, View virial) {
     const Real cutoff2 = list.cutoff() * list.cutoff();
     Row        row;
     Real       total = 0;
-    auto       visit = [&](int i, int count, const int* indices) {
+    auto       visit = [&](int i, int count, const auto* indices) {
         row.prepare<Adjacent, Triclinic>(i, count, indices, positions, box);
         total +=
             row.reduce<Derivatives, Virial>(kernel, i, count, indices, list.cluster_site(), cutoff2, gradient, virial);
@@ -183,7 +197,7 @@ Real accumulate(const Kernel& kernel, const PeriodicCell& box, const NeighborLis
 }
 
 template <bool Derivatives, bool Virial, class Kernel>
-Real traverse(const Kernel& kernel, const PeriodicCell& box, const NeighborList& list, const std::vector<int>& rows,
+Real traverse(const Kernel& kernel, const PeriodicCell& box, const NeighborList& list, const CachedRows& rows,
               const Axes& positions, Axes& gradient, View virial) {
     if (!box.orthorhombic()) {
         return accumulate<Derivatives, Virial, false, true>(kernel, box, list, rows, positions, gradient, virial);
@@ -195,7 +209,14 @@ Real traverse(const Kernel& kernel, const PeriodicCell& box, const NeighborList&
 }
 
 
-/// Per-list work buffers. Only indices survive a move. The radial law
+// Sequential evaluations on one model share scratch, including oxygen and
+// charge-site passes. Each pass gathers the current coordinates anew.
+struct Scratch {
+    Axes position;  ///< [axis, cluster lane] in bohr
+    Axes gradient;  ///< [axis, cluster lane] in hartree/bohr
+};
+
+/// Per-list state. Only indices and rebuild references survive a move. The radial law
 /// receives squared distance and the original indices of both real sites.
 class Workspace {
    public:
@@ -208,7 +229,7 @@ class Workspace {
     /// stride 9 to the bonded terms. Add the symmetric affine derivative.
     template <int Stride = 3, class Kernel>
     Real evaluate(const Kernel& kernel, const PeriodicCell& box, Real cutoff, Real skin, ConstView positions,
-                  View gradient, View derivative) {
+                  View gradient, View derivative, Scratch& scratch) {
         static_assert(Stride == 3 || Stride == 9, "expected site triples or water oxygen stride");
         Matrix3 tensor{};
         View    virial = derivative.empty() ? View{} : View(tensor);
@@ -217,17 +238,18 @@ class Workspace {
         } else if (rows_.empty() && box.orthorhombic()) {
             cache_rows(list_, rows_);
         }
-        list_.gather_cluster_xyz_stride3(positions.data(), position_[0], position_[1], position_[2]);
+        list_.gather_cluster_xyz_stride3(positions.data(), scratch.position[0], scratch.position[1],
+                                         scratch.position[2]);
         Real energy = 0;
         if (gradient.empty() && virial.empty()) {
-            energy += traverse<false, false>(kernel, box, list_, rows_, position_, gradient_, virial);
+            energy += traverse<false, false>(kernel, box, list_, rows_, scratch.position, scratch.gradient, virial);
         } else {
             const int lanes = list_.n_cluster() * kWidth;
-            for (auto& axis : gradient_) { axis.assign(lanes, 0); }
+            for (auto& axis : scratch.gradient) { axis.assign(lanes, 0); }
             if (virial.empty()) {
-                energy += traverse<true, false>(kernel, box, list_, rows_, position_, gradient_, virial);
+                energy += traverse<true, false>(kernel, box, list_, rows_, scratch.position, scratch.gradient, virial);
             } else {
-                energy += traverse<true, true>(kernel, box, list_, rows_, position_, gradient_, virial);
+                energy += traverse<true, true>(kernel, box, list_, rows_, scratch.position, scratch.gradient, virial);
             }
 
             if (!gradient.empty()) {
@@ -236,7 +258,7 @@ class Workspace {
                     const int site = sites[lane];
                     if (site < 0) { continue; }
                     for (int d = 0; d < 3; ++d) {
-                        const Real value = gradient_[d][lane];
+                        const Real value = scratch.gradient[d][lane];
                         if (!std::isfinite(value)) { throw std::domain_error("nonfinite pair gradient"); }
                         if constexpr (Stride == 3) {
                             gradient[3 * site + d] = value;
@@ -258,9 +280,7 @@ class Workspace {
     }
 
    private:
-    NeighborList     list_{NeighborList::ColumnLayout::CompactXYZ};
-    std::vector<int> rows_;      ///< Reused segments [center, count, neighbor lanes...] in cluster order
-    Axes             position_;  ///< [axis, cluster lane] in bohr
-    Axes             gradient_;  ///< [axis, cluster lane] in hartree/bohr
+    NeighborList list_{NeighborList::ColumnLayout::CompactXYZ};
+    CachedRows   rows_;  ///< Reused segments [center, count, neighbor lanes...] in cluster order
 };
 }  // namespace psiqmd::pimd::cluster_rows

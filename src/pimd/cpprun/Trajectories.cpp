@@ -19,14 +19,15 @@ int mpi_count(std::size_t count) {
 // before any rank allocates work or enters the service loop.
 bool same_request(MPI_Comm comm, std::size_t beads, const EvaluationLayout& layout) {
     const auto&                        request = layout.request;
-    const std::array<std::uint64_t, 8> local{static_cast<std::uint64_t>(beads),
+    const std::array<std::uint64_t, 9> local{static_cast<std::uint64_t>(beads),
                                              layout.ndof,
                                              layout.dimension,
                                              layout.has_cell,
                                              request.gradient,
                                              request.hessian,
                                              request.virial,
-                                             request.cell_derivative};
+                                             request.cell_derivative,
+                                             static_cast<std::uint64_t>(layout.cache)};
     auto                               leader = local;
     MPI_Bcast(leader.data(), leader.size(), MPI_UINT64_T, 0, comm);
     return local == leader;
@@ -87,7 +88,7 @@ struct Simulation::BeadWork final : Evaluation::Distribution {
                      position.data(), coordinates.counts[rank], MPI_DOUBLE, 0, comm);
         // Never gather partial results. Every rank reaches the same status reduction.
         const bool ok = on_each_rank(comm, "local bead evaluation", [&] {
-            evaluation.evaluate_beads({position, cell, results.view()});
+            evaluation.evaluate_beads({position, cell, results.view()}, beads.offsets[rank]);
             Evaluation::check_results(results.view());
         });
         if (!ok) { return false; }

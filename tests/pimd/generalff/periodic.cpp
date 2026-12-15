@@ -9,6 +9,7 @@
 #include "core/evaluation/Evaluation.h"
 #include "core/math/constants.h"
 #include "model/ModelFactory.h"
+#include "model/generalff/GeneralFFModel.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -39,10 +40,61 @@ struct Result {
     Array virial;
 };
 
-Result evaluate(AbstractModel& model, ConstView position, ConstView cell, bool gradient = true, bool virial = true) {
+Result evaluate(AbstractModel& model, ConstView position, ConstView cell, bool gradient = true, bool virial = true,
+                std::size_t key = 0) {
     Result result{0, Array(gradient ? position.size() : 0), Array(virial ? 9 : 0)};
-    model.evaluate({position, cell}, {result.energy, result.gradient, {}, result.virial, {}});
+    model.evaluate({position, cell, key}, {result.energy, result.gradient, {}, result.virial, {}});
     return result;
+}
+
+void check_bead_lists(Json section) {
+    GeneralFFModel model(section);
+    GeneralFFModel fresh(section);
+    auto           cell   = model.reference_cell();
+    auto           x      = model.reference_position();
+    const auto     verify = [&](std::size_t key, const Array& y, std::size_t builds) {
+        const auto actual = evaluate(model, y, cell, true, true, key);
+        fresh.reset_evaluation_cache();
+        const auto expected = evaluate(fresh, y, cell);
+        close_value(actual.energy, expected.energy, 1e-11, "bead energy");
+        compare(actual.gradient, expected.gradient, 1e-11, "bead gradient");
+        compare(actual.virial, expected.virial, 1e-11, "bead virial");
+        check(model.neighbor_stats(key).rebuild_count == builds, "unexpected bead rebuild");
+    };
+
+    // Interleave two beads with different cluster permutations and two probe purposes.
+    auto y = x;
+    std::rotate(y.begin(), y.begin() + 15, y.end());
+    // Exchange CT and CM so the sorted charges, LJ types and exclusion masks differ.
+    std::swap_ranges(y.begin(), y.begin() + 3, y.begin() + 3);
+    verify(1, x, 1);
+    verify(4, y, 1);
+    verify(2, y, 1);
+    verify(3, y, 1);
+    x[2] += .01;
+    y[7] -= .01;
+    cell[0] *= .9999;
+    verify(1, x, 1);
+    verify(4, y, 1);
+    verify(2, y, 1);
+    verify(3, y, 1);
+    for (std::size_t i = 0; i < x.size(); i += 3) { x[i] += 3; }
+    verify(1, x, 2);
+    verify(4, y, 1);
+    cell[1] += .01;
+    verify(4, y, 2);
+    cell[1] += .01;
+    verify(4, y, 3);
+    model.reset_evaluation_cache();
+    for (auto key : {1, 2, 3, 4}) { check(model.neighbor_stats(key).check_count == 0, "trajectory cache reset"); }
+    verify(4, y, 1);
+
+    section["neighbor_skin"] = 0;
+    GeneralFFModel exact(section);
+    evaluate(exact, x, cell, true, false, 1);
+    x[0] += .001;
+    evaluate(exact, x, cell, true, false, 1);
+    check(exact.neighbor_stats(1).rebuild_count == 2, "zero skin reused after motion");
 }
 
 void check_frozen(Json section, const Json& reference) {
@@ -356,6 +408,7 @@ int main(int argc, char** argv) {
     const auto system = read_model_system(reader, *model);
     check(system.ndof() == 120 && system.bonds.size() == 32 && system.atom_types.size() == 40, "AMBER system");
     check_frozen(section, read(std::string(argv[1]) + "/frozen.json"));
+    check_bead_lists(section);
     check_outputs(*model);
     check_openmm(section, read(base + ".ref.json"));
     check_pme(section);

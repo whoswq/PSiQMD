@@ -5,6 +5,7 @@
  * @brief Water nonbonded interactions at independent O and charge sites.
  */
 
+#include <map>
 #include <memory>
 
 #include "WaterInput.h"
@@ -22,13 +23,17 @@ class Nonbonded {
     void reset();
     /// Add positive O/H/H derivatives and return the nonbonded energy except the homogeneous tail.
     Real evaluate(const Parameters& p, const PeriodicCell& cell, ConstView oxygen, ConstView sites, View gradient,
-                  View virial);
+                  View virial, std::size_t cache_index = 0);
 
    private:
-    Array                                       charges_;   ///< [3N] fixed charge per site, e
-    Array                                       gradient_;  ///< [3N,3] scratch gradient on charge sites, hartree/bohr
-    cluster_rows::Workspace                     oxygen_pairs_;
-    cluster_rows::Workspace                     charge_pairs_;
+    Array charges_;   ///< [3N] fixed charge per site, e
+    Array gradient_;  ///< [3N,3] scratch gradient on charge sites, hartree/bohr
+    struct PairLists {
+        cluster_rows::Workspace oxygen;
+        cluster_rows::Workspace charge;
+    };
+    cluster_rows::Scratch                       pair_scratch_;
+    std::map<std::size_t, PairLists>            pairs_;  ///< Real-space ordering per bead and evaluation purpose.
     ErfcExpTable                                table_;
     electrostatics::DirectExecution             execution_;
     electrostatics::DirectEwald                 direct_;

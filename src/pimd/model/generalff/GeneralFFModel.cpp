@@ -330,29 +330,29 @@ Real evaluate_radial(RealSpaceBlock& block, int count, Real qi, const Real* q, c
 }
 }  // namespace
 
-void GeneralFFModel::rebuild_cluster_exclusion_masks() {
-    const int* sites    = nb_list_.cluster_site();
-    const int  clusters = nb_list_.n_cluster();
+void GeneralFFModel::rebuild_cluster_exclusion_masks(NeighborCache& cache) {
+    const int* sites    = cache.list.cluster_site();
+    const int  clusters = cache.list.n_cluster();
     const int  lanes    = clusters * kWidth;
     cluster_position_.resize(topology_.Natom);
-    cc_q_.resize(lanes);
-    cc_t_.resize(lanes);
+    cache.charges.resize(lanes);
+    cache.types.resize(lanes);
     for (int pos = 0; pos < lanes; ++pos) {
         const int site = sites[pos];
         if (site < 0) { continue; }
         cluster_position_[site] = pos;
-        cc_q_[pos]              = charges_[site];
-        cc_t_[pos]              = topology_.atoms[site].lj_type;
+        cache.charges[pos]      = charges_[site];
+        cache.types[pos]        = topology_.atoms[site].lj_type;
     }
 
-    const auto& tiles = nb_list_.cluster_pairs;
+    const auto& tiles = cache.list.cluster_pairs;
     excluded_.assign(clusters, {});
     const bool compact = clusters <= kCompactClusters;
-    candidates_.resize(tiles.size());
-    tile_offsets_.resize(clusters + 1);
+    cache.candidates.resize(tiles.size());
+    cache.offsets.resize(clusters + 1);
     std::size_t p = 0;
     for (int ic = 0; ic < clusters; ++ic) {
-        tile_offsets_[ic] = p;
+        cache.offsets[ic] = p;
         if (p == tiles.size() || tiles[p].i_cluster != ic) { continue; }
 
         // Visit each exclusion once for the entire group of j clusters.
@@ -370,45 +370,45 @@ void GeneralFFModel::rebuild_cluster_exclusion_masks() {
             const auto&    tile     = tiles[p];
             const auto&    excluded = excluded_[tile.j_cluster];
             const unsigned bits     = excluded.i_cluster == ic ? excluded.bits : 0u;
-            candidates_[p]          = {static_cast<std::uint16_t>(tile.lane_mask & ~bits),
+            cache.candidates[p]     = {static_cast<std::uint16_t>(tile.lane_mask & ~bits),
                                        static_cast<std::uint16_t>(compact ? tile.j_cluster : 0)};
             ++p;
         } while (p < tiles.size() && tiles[p].i_cluster == ic);
     }
     if (p != tiles.size()) { throw std::logic_error("GeneralFF requires tiles ordered by center cluster"); }
-    tile_offsets_[clusters] = p;
+    cache.offsets[clusters] = p;
 }
 
-void GeneralFFModel::accumulate_real_space_periodic(const Real* R, const PeriodicCell& cell, Real ke, Real* dV,
-                                                    Real* vir, Real& energy) {
-    nb_list_.gather_cluster_xyz_stride3(R, cc_x_, cc_y_, cc_z_);
-    const bool adjacent = nb_list_.adjacent_images_only();
+void GeneralFFModel::accumulate_real_space_periodic(const NeighborCache& cache, const Real* R, const PeriodicCell& cell,
+                                                    Real ke, Real* dV, Real* vir, Real& energy) {
+    cache.list.gather_cluster_xyz_stride3(R, cc_x_, cc_y_, cc_z_);
+    const bool adjacent = cache.list.adjacent_images_only();
     if (!dV && !vir) {
         if (!cell.orthorhombic()) {
-            evaluate_rows<false, false, true>(cell, ke, nullptr, energy);
+            evaluate_rows<false, false, true>(cache, cell, ke, nullptr, energy);
         } else if (adjacent) {
-            evaluate_rows<false, true>(cell, ke, nullptr, energy);
+            evaluate_rows<false, true>(cache, cell, ke, nullptr, energy);
         } else {
-            evaluate_rows<false, false>(cell, ke, nullptr, energy);
+            evaluate_rows<false, false>(cache, cell, ke, nullptr, energy);
         }
         return;
     }
 
-    const int lanes = nb_list_.n_cluster() * kWidth;
+    const int lanes = cache.list.n_cluster() * kWidth;
     cc_fx_.assign(lanes, 0.0);
     cc_fy_.assign(lanes, 0.0);
     cc_fz_.assign(lanes, 0.0);
     if (!cell.orthorhombic()) {
-        evaluate_rows<true, false, true>(cell, ke, vir, energy);
+        evaluate_rows<true, false, true>(cache, cell, ke, vir, energy);
     } else if (adjacent) {
-        evaluate_rows<true, true>(cell, ke, vir, energy);
+        evaluate_rows<true, true>(cache, cell, ke, vir, energy);
     } else {
-        evaluate_rows<true, false>(cell, ke, vir, energy);
+        evaluate_rows<true, false>(cache, cell, ke, vir, energy);
     }
 
     // Convert cluster forces to gradients in the caller's site order.
     if (dV) {
-        const int* sites = nb_list_.cluster_site();
+        const int* sites = cache.list.cluster_site();
         for (int pos = 0; pos < lanes; ++pos) {
             const int site = sites[pos];
             if (site < 0) { continue; }
@@ -420,17 +420,18 @@ void GeneralFFModel::accumulate_real_space_periodic(const Real* R, const Periodi
 }
 
 template <bool Derivatives, bool Adjacent, bool Triclinic>
-void GeneralFFModel::evaluate_rows(const PeriodicCell& cell, Real ke, Real* vir, Real& energy) {
+void GeneralFFModel::evaluate_rows(const NeighborCache& cache, const PeriodicCell& cell, Real ke, Real* vir,
+                                   Real& energy) {
     RealSpaceBlock block;
-    const int      clusters      = nb_list_.n_cluster();
+    const int      clusters      = cache.list.n_cluster();
     const bool     compact       = clusters <= kCompactClusters;
-    const auto&    tiles         = nb_list_.cluster_pairs;
+    const auto&    tiles         = cache.list.cluster_pairs;
     const Real     rc2           = r_cutoff_ * r_cutoff_;
     const Real     inv_h         = erfc_table_.inv_h();
     const int      last_interval = erfc_table_.n() - 1;
     const Real*    table         = erfc4_.data();
-    const Real*    q             = cc_q_.data();
-    const int*     types         = cc_t_.data();
+    const Real*    q             = cache.charges.data();
+    const int*     types         = cache.types.data();
     Real* __restrict sx          = cc_fx_.data();
     Real* __restrict sy          = cc_fy_.data();
     Real* __restrict sz          = cc_fz_.data();
@@ -442,14 +443,14 @@ void GeneralFFModel::evaluate_rows(const PeriodicCell& cell, Real ke, Real* vir,
     Real yz                      = 0.0;
     Real zz                      = 0.0;
     for (int ic = 0; ic < clusters; ++ic) {
-        const auto stop = tile_offsets_[ic + 1];
-        for (auto begin = tile_offsets_[ic]; begin < stop;) {
+        const auto stop = cache.offsets[ic + 1];
+        for (auto begin = cache.offsets[ic]; begin < stop;) {
             const auto end = std::min(begin + RealSpaceBlock::kTiles, stop);
             for (int i = 0; i < kWidth; ++i) {
                 int count = 0;
                 for (auto p = begin; p < end; ++p) {
                     // Four free slots per tile cover the full-width LUT write.
-                    const auto& tile = candidates_[p];
+                    const auto& tile = cache.candidates[p];
                     const int   jc   = compact ? tile.j_cluster : tiles[p].j_cluster;
                     count += cluster_rows::append_neighbors(block.neighbors + count, jc, tile.mask, i);
                 }
@@ -595,15 +596,20 @@ void GeneralFFModel::evaluate(ConfigurationView configuration, ModelResult resul
             }
         }
     } else {
-        // Periodic real space uses a Verlet list and screened Coulomb interactions.
-        // A virial can drive the next cell update. Even at unchanged h its
-        // summation order must be independent of a previous trajectory.
+        // Classical virial evaluations retain their history-independent order.
+        // A path owns one list per bead and purpose, reset at each trajectory.
         const Real alpha = ewald_alpha_;
-        const bool rebuilt =
-            nb_list_.update_if_needed(configuration.position, *geometry, r_cutoff_, nb_skin_, virp != nullptr);
-        if (rebuilt) { rebuild_cluster_exclusion_masks(); }
-
-        accumulate_real_space_periodic(R, *geometry, ke, dVp, virp, energy);
+        const bool path  = configuration.cache_index != 0;
+        auto&      cache = neighbors_[configuration.cache_index];
+        if (cache.list.update_if_needed(configuration.position, *geometry, r_cutoff_, nb_skin_, !path && virp, path)) {
+            try {
+                rebuild_cluster_exclusion_masks(cache);
+            } catch (...) {
+                cache.list.invalidate();
+                throw;
+            }
+        }
+        accumulate_real_space_periodic(cache, R, *geometry, ke, dVp, virp, energy);
 
         // Exclusion correction (-erf q_i q_j / r), independent of the cutoff so
         // the reciprocal-space contribution of every excluded pair is cancelled.

@@ -1,6 +1,6 @@
 // Orthorhombic Verlet reuse under simultaneous box and particle motion.
 #include "../check.h"
-#include "model/support/neighbor_list.h"
+#include "model/support/cluster_pair_kernel.h"
 
 namespace {
 using namespace psiqmd::pimd;
@@ -57,6 +57,27 @@ void multiple_images() {
     }
 }
 
+void compact_rows() {
+    using namespace cluster_rows;
+    check(cacheable(65536 / kWidth, 1) && !cacheable(65536 / kWidth + 1, 1), "lane index overflow");
+    check(!cacheable(1, 50000), "expanded row budget");
+    // A dense list with more than one segment per center and a partial final cluster.
+    NeighborList list;
+    Array        x(3 * (Row::size + 7), 0);
+    for (std::size_t i = 0; i < x.size(); i += 3) { x[i] = .001 * i; }
+    check(update(list, x, 10.), "initial dense list");
+    CachedRows rows;
+    cache_rows(list, rows);
+    std::size_t offset = 0;
+    expand(list, [&](int center, int count, const int* indices) {
+        check(offset + 2 + count <= rows.size(), "missing cached row");
+        check(rows[offset] == center && rows[offset + 1] == count, "cached row header");
+        check(std::equal(indices, indices + count, rows.data() + offset + 2), "cached neighbor ordering");
+        offset += 2 + count;
+    });
+    check(offset == rows.size() && offset > 0, "cached row size");
+}
+
 void fixed_positions() {
     NeighborList list;
     const Array  x{0, 0, 0, 7.9, 0, 0};
@@ -76,4 +97,5 @@ int main() {
     dilation();
     multiple_images();
     fixed_positions();
+    compact_rows();
 }

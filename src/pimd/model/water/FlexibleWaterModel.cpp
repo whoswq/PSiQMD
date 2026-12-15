@@ -94,7 +94,8 @@ void FlexibleWaterModel::evaluate(ConfigurationView configuration, ModelResult r
     std::fill(result.virial.begin(), result.virial.end(), 0);
     Real energy = water::prepare_geometry(parameters_, position, cell, oxygen_, sites_, result.gradient, result.virial);
     if (nonbonded_) {
-        energy += nonbonded_->evaluate(parameters_, cell, oxygen_, sites_, result.gradient, result.virial);
+        energy += nonbonded_->evaluate(parameters_, cell, oxygen_, sites_, result.gradient, result.virial,
+                                       configuration.cache_index);
     }
 
     // The homogeneous oxygen tail scales as 1/V. The mechanical cutoff correction is separate.
