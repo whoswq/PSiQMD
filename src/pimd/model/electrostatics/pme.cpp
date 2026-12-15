@@ -21,8 +21,170 @@ namespace psiqmd::pimd::electrostatics {
 #if PSIPIMD_ENABLE_HELPME
 namespace {
 
-using PmeInstance = psiqmd_native_helpme::PMEInstance<double>;
-using Matrix      = psiqmd_native_helpme::Matrix<double>;
+using Matrix = psiqmd_native_helpme::Matrix<Real>;
+
+/// Single-worker compressed PME for point charges. Each site owns its splines.
+/// Use the library's worker partitions when multiple threads share the mesh.
+class PmeInstance final : public psiqmd_native_helpme::PMEInstance<Real> {
+   public:
+    Real evaluate_charges(const Matrix& q, const Matrix& positions, Matrix& forces, Matrix& virial) {
+        if (nThreads_ == 1 && algorithmType_ == AlgorithmType::CompressedPME) {
+            switch (splineOrder_) {
+                case 5: return interpolate<5>(q, positions, forces, virial);
+                case 6: return interpolate<6>(q, positions, forces, virial);
+                case 8: return interpolate<8>(q, positions, forces, virial);
+            }
+        }
+        return computeEFVRec(0, q, positions, forces, virial);
+    }
+
+   private:
+    // Expand a reciprocal axis with helPME's existing matrix of basis values.
+    // Form contiguous output tiles directly, avoiding two in-place transposes
+    // per axis. Grid rows, coefficients and destination occupy disjoint buffers.
+    static void expand(const Real* __restrict__ input, const Real* __restrict__ basis, Real* __restrict__ output,
+                       int rows, int terms, int size) {
+        constexpr int height = 4;
+        constexpr int width  = 8;
+        int           r      = 0;
+        for (; r + height <= rows; r += height) {
+            int x = 0;
+            for (; x + width <= size; x += width) {
+                Real tile[height][width]{};
+                for (int k = 0; k < terms; ++k) {
+                    for (int i = 0; i < height; ++i) {
+#pragma omp simd
+                        for (int j = 0; j < width; ++j) {
+                            tile[i][j] += input[(r + i) * terms + k] * basis[k * size + x + j];
+                        }
+                    }
+                }
+                for (int i = 0; i < height; ++i) { std::copy_n(tile[i], width, output + (r + i) * size + x); }
+            }
+            for (int i = 0; i < height; ++i) {
+                for (int j = x; j < size; ++j) {
+                    Real sum = 0;
+                    for (int k = 0; k < terms; ++k) { sum += input[(r + i) * terms + k] * basis[k * size + j]; }
+                    output[(r + i) * size + j] = sum;
+                }
+            }
+        }
+        for (; r < rows; ++r) {
+            std::fill_n(output + r * size, size, 0.);
+            for (int k = 0; k < terms; ++k) {
+#pragma omp simd
+                for (int j = 0; j < size; ++j) { output[r * size + j] += input[r * terms + k] * basis[k * size + j]; }
+            }
+        }
+    }
+
+    // The two helPME workspaces alternate between each expansion and
+    // permutation. Transform BAC -> CAB -> CBA in the same order as helPME.
+    Real* inverse_grid(Real* input) {
+        const int ka = numKSumTermsA_;
+        const int kb = numKSumTermsB_;
+        const int nb = gridDimensionB_;
+        const int nc = gridDimensionC_;
+        auto* first = reinterpret_cast<Real*>(workSpace1_.data());
+        auto* out   = input == first ? reinterpret_cast<Real*>(workSpace2_.data()) : first;
+        expand(input, compressionCoefficientsC_[0], out, ka * kb, numKSumTermsC_, nc);
+        psiqmd_native_helpme::permuteABCtoCBA(out, kb, ka, nc, input);
+        expand(input, compressionCoefficientsB_[0], out, nc * ka, kb, nb);
+        psiqmd_native_helpme::permuteABCtoACB(out, nc, ka, nb, input);
+        expand(input, compressionCoefficientsA_[0], out, nc * nb, ka, gridDimensionA_);
+        return out;
+    }
+
+    using Entry = psiqmd_native_helpme::SplineCacheEntry<Real>;
+
+    template <int Order>
+    void prepare(const Matrix& positions) {
+        const auto count = positions.nRows();
+        splineCache_.reserve(count);
+        while (splineCache_.size() < count) { splineCache_.emplace_back(Order, 1); }
+        for (std::size_t i = 0; i < count; ++i) {
+            auto& site = splineCache_[i];
+            // Match helPME's fractional shift and wrap, including roundoff to 1.
+            auto update = [&](auto& spline, int axis, int size) {
+                const auto* r = positions[i];
+                const Real s  = r[0] * recVecs_(0, axis) + r[1] * recVecs_(1, axis) +
+                                r[2] * recVecs_(2, axis) - 1.e-6f;
+                if (!std::isfinite(s)) { throw std::invalid_argument("nonfinite fractional PME coordinate"); }
+                Real u = s - std::floor(s);
+                if (u >= 1) { u = 0; }
+                const Real grid  = size * u;
+                const auto start = static_cast<short>(grid);
+                spline.update(start, grid - start, Order, 1);
+            };
+            update(site.aSpline, 0, gridDimensionA_);
+            update(site.bSpline, 1, gridDimensionB_);
+            update(site.cSpline, 2, gridDimensionC_);
+        }
+    }
+
+    // The mesh is stored in CBA order. Reuse each contiguous A row for all
+    // three force components, wrapping at most once since Order <= grid size.
+    template <int Order, bool Probe>
+    Vector3 stencil(const Entry& site, Real charge, Real* grid) const {
+        const int na = gridDimensionA_;
+        const int nb = gridDimensionB_;
+        const int nc = gridDimensionC_;
+        const auto& a = site.aSpline;
+        const auto& b = site.bSpline;
+        const auto& c = site.cSpline;
+        Vector3 field{};
+        for (int k = 0; k < Order; ++k) {
+            int z = c.startingGridPoint() + k;
+            if (z >= nc) { z -= nc; }
+            for (int j = 0; j < Order; ++j) {
+                int y = b.startingGridPoint() + j;
+                if (y >= nb) { y -= nb; }
+                Real*      row   = grid + (z * nb + y) * na;
+                const Real cb    = c[0][k] * b[0][j];
+                Real       value = 0;
+                Real       slope = 0;
+                for (int i = 0; i < Order; ++i) {
+                    int x = a.startingGridPoint() + i;
+                    if (x >= na) { x -= na; }
+                    if constexpr (Probe) {
+                        value += row[x] * a[0][i];
+                        slope += row[x] * a[1][i];
+                    } else {
+                        row[x] += charge * cb * a[0][i];
+                    }
+                }
+                if constexpr (Probe) {
+                    field[0] += cb * slope;
+                    field[1] += c[0][k] * b[1][j] * value;
+                    field[2] += c[1][k] * b[0][j] * value;
+                }
+            }
+        }
+        return field;
+    }
+
+    template <int Order>
+    Real interpolate(const Matrix& q, const Matrix& positions, Matrix& forces, Matrix& virial) {
+        sanityChecks(0, q, positions);
+        prepare<Order>(positions);
+        auto* grid = reinterpret_cast<Real*>(workSpace1_.data());
+        std::fill_n(grid, gridDimensionA_ * gridDimensionB_ * gridDimensionC_, 0.);
+        for (std::size_t i = 0; i < q.nRows(); ++i) { stencil<Order, false>(splineCache_[i], q(i, 0), grid); }
+
+        auto*      density   = compressedForwardTransform(grid);
+        Real*      convolved;
+        const Real energy    = convolveEV(density, convolved, virial);
+        auto*      potential = inverse_grid(convolved);
+        for (std::size_t i = 0; i < q.nRows(); ++i) {
+            const auto field = stencil<Order, true>(splineCache_[i], q(i, 0), potential);
+            for (int a = 0; a < 3; ++a) {
+                forces(i, a) -= q(i, 0) * (scaledRecVecs_(a, 0) * field[0] + scaledRecVecs_(a, 1) * field[1] +
+                                            scaledRecVecs_(a, 2) * field[2]);
+            }
+        }
+        return energy;
+    }
+};
 
 // Return the angle between two columns of h in degrees. atan2 retains
 // precision at small inclinations and through the orthogonal limit.
@@ -39,6 +201,10 @@ void validate(const PmeConfig& config) {
         config.spline_order < 3 || config.kmax < 0 || config.threads < 0 || config.grid[0] < config.spline_order ||
         config.grid[1] < config.spline_order || config.grid[2] < config.spline_order) {
         throw std::invalid_argument("invalid PME configuration");
+    }
+    const Real alpha2 = config.alpha * config.alpha;
+    if (!(alpha2 > 0 && std::isfinite(4 * alpha2) && std::isfinite(1 / (2 * alpha2)))) {
+        throw std::invalid_argument("unrepresentable PME splitting parameter");
     }
     // helPME stores starting grid indices in short and multiplies dimensions as int.
     int points = 1;
@@ -173,7 +339,7 @@ const ReciprocalResult& PmeBackend::evaluate(SitesView sites, const Cell& cell) 
     }
     for (int a = 0; a < 6; ++a) { work.virial(0, a) = 0; }
 
-    out.reciprocal = work.pme->computeEFVRec(0, work.charges, work.coordinates, work.forces, work.virial);
+    out.reciprocal = work.pme->evaluate_charges(work.charges, work.coordinates, work.forces, work.virial);
     out.self       = self_energy(sites, work.config.alpha, work.config.coulomb);
 
     // Convert forces to gradients. Rotate both indices of W to the input frame.

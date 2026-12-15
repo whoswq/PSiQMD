@@ -45,6 +45,7 @@ struct EwaldConfig {
 struct DirectExecution {
     bool parallel_density = false;  // one structure factor per mode
     bool parallel_sites   = false;  // one gradient per site
+    bool factor_phases    = false;  // reuse axis harmonics for fixed charges
 };
 
 // Parameters that determine when the compressed PME plans must be rebuilt.

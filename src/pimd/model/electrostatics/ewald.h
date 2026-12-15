@@ -29,15 +29,23 @@ class DirectEwald {
         Real    outer;   // coefficient of k_a k_b in the virial, in bohr^2
     };
 
+    void weight_moments(int pitch, int stride);
+    void factored_sum(SitesView sites, DirectExecution execution);
+    void direct_sum(SitesView sites, bool charge_derivatives, DirectExecution execution);
     void configure(const Cell& cell, const EwaldConfig& config);
 
     // Cache keyed by cell and Ewald parameters.
     std::vector<Mode>               modes_;    // one entry per retained +/-k pair
     std::vector<std::complex<Real>> density_;  // [modes] structure factors in units of e
-    ReciprocalResult                result_;
-    Cell                            cell_{};
-    EwaldConfig                     config_{};
-    bool                            initialized_ = false;
+    Matrix3                         reciprocal_{};
+    Array            harmonics_;  ///< [site block, 6, width, lane] real harmonics and angular derivatives
+    Array            packed_;     ///< Charged X[width,N], Y[pitch,N], Z[N,stride] for padded panels
+    Array            moments_;    ///< [width,pitch,stride] charge moments in the real product basis
+    Array            field_;      ///< Same layout as moments_, half the energy derivative w.r.t. moments
+    ReciprocalResult result_;
+    Cell             cell_{};
+    EwaldConfig      config_{};
+    bool             initialized_ = false;
 };
 
 }  // namespace psiqmd::pimd::electrostatics

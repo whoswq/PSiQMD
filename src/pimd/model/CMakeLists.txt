@@ -1,6 +1,16 @@
 add_library(pimd_periodic STATIC support/PeriodicCell.cpp support/neighbor_list.cpp)
 target_link_libraries(pimd_periodic PUBLIC pimd_core)
 
+# Let Intel vectorize reductions and elementary functions in hot kernels.
+# Keep NaN/Inf semantics, geometry bounds and time integration precise.
+option(PSIPIMD_VECTOR_MATH "Use Intel vector math in Release force kernels" ON)
+function(pimd_vector_math)
+    if(PSIPIMD_VECTOR_MATH AND CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+        set_property(SOURCE ${ARGN} APPEND PROPERTY COMPILE_OPTIONS
+            "$<$<CONFIG:Release,RelWithDebInfo>:-fp-model;fast=1;-fno-finite-math-only>")
+    endif()
+endfunction()
+
 add_subdirectory(electrostatics)
 add_subdirectory(generalff)
 add_subdirectory(molecular_pes)
