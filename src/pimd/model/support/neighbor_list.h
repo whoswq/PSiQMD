@@ -113,16 +113,25 @@ class NeighborList {
         }
     }
 
-    // Positions [N,3] in bohr, site then xyz. Exact cell changes invalidate
-    // the generation. Reuse after a move requires a conservative skin bound.
+    // Positions [N,3] in bohr, site then xyz. A change of cell rebuilds
+    // unless the caller allows bounded changes of orthorhombic lengths.
     // Request a new order after any motion for history-independent sums.
     bool update_if_needed(ConstView positions, const PeriodicCell& cell, Real cutoff, Real skin,
-                          bool reorder_after_motion = false);
+                          bool reorder_after_motion = false, bool allow_box_change = false);
 
     // Return true on a new generation. Invalid input leaves the previous list intact.
     template <typename CoordGetter>
     bool update_if_needed(int n_site, const CoordGetter& coord, const Vector3& lengths, const Vector3& inverse,
                           Real cutoff, Real skin) {
+        return update_orthorhombic(n_site, coord, lengths, inverse, cutoff, skin, false);
+    }
+
+    bool adjacent_images_only() const { return valid_ && adjacent_images_only_; }
+
+   private:
+    template <typename CoordGetter>
+    bool update_orthorhombic(int n_site, const CoordGetter& coord, const Vector3& lengths, const Vector3& inverse,
+                             Real cutoff, Real skin, bool allow_box_change) {
         if (n_site < 0 || n_site > std::numeric_limits<int>::max() / kClusterSize || !(cutoff > 0) || !(skin >= 0) ||
             !std::isfinite((cutoff + skin) * (cutoff + skin))) {
             throw std::invalid_argument("invalid neighbor-list size or radius");
@@ -143,18 +152,17 @@ class NeighborList {
 
         ++stats_.check_count;
         if (valid_ && !triclinic_ && n_site_ == n_site && cutoff_ == cutoff && skin_ == skin &&
-            lengths == box_lengths_ && !needs_orthorhombic_rebuild(n_site, coord, lengths, current_error)) {
+            (allow_box_change || lengths == box_lengths_) &&
+            !needs_orthorhombic_rebuild(n_site, coord, lengths, current_error)) {
             return false;
         }
         subtraction_error_ = current_error;
+        build_spans_       = spans;
         build(n_site, coord, lengths, inverse, cutoff, skin);
         ++stats_.rebuild_count;
         return true;
     }
 
-    bool adjacent_images_only() const { return valid_ && adjacent_images_only_; }
-
-   private:
     // Account for pair subtraction and squared-distance tests at both times.
     // Only the representable gap between the two radii is available for motion.
     bool exhausts_skin(Real motion, Real current_error) const {
@@ -168,9 +176,56 @@ class NeighborList {
         return used > available;
     }
 
+    // Let A map the build box to the current one and e_i = r_i - A r_i^build.
+    // For every periodic image the distance is at least s times its build
+    // distance minus 2 max |e_i|, with s the smallest diagonal stretch.
+    // Test this second bound only when counting the full dilation as motion
+    // would rebuild. Unwrapped residuals may trigger an early, safe rebuild.
+    template <typename CoordGetter>
+    bool affine_reuse(int n_site, const CoordGetter& coord, const Vector3& lengths, Real current_error) const {
+        Vector3 scale;
+        Real    contraction = 0;
+        for (int d = 0; d < 3; ++d) {
+            scale[d] = lengths[d] / box_lengths_[d];
+            if (!(scale[d] > 0 && std::isfinite(scale[d]))) { return false; }
+            contraction = std::max(contraction, 1 - scale[d]);
+        }
+        const Real radius = cutoff_ + skin_;
+        const Real loss = contraction * radius;
+        if (loss >= skin_) { return false; }
+
+        Real maximum2 = 0;
+        Real magnitude = radius;
+        for (int i = 0; i < n_site; ++i) {
+            Real residual2 = 0;
+            for (int d = 0; d < 3; ++d) {
+                const Real projected = scale[d] * last_pos_[3 * i + d];
+                const Real residual = coord(i, d) - projected;
+                magnitude = std::max(magnitude, std::abs(projected));
+                residual2 += residual * residual;
+            }
+            maximum2 = std::max(maximum2, residual2);
+        }
+        // Cover rounding of the scale, multiplication and residual at both
+        // endpoints, including large offsets of the coordinate origin.
+        const Real motion = loss + 2 * std::sqrt(maximum2);
+        const Real error = distance_roundoff(magnitude) + distance_roundoff(motion);
+        return std::isfinite(motion) && !exhausts_skin(round_up(motion + error), current_error);
+    }
+
     template <typename CoordGetter>
     bool needs_orthorhombic_rebuild(int n_site, const CoordGetter& coord, const Vector3& box_lengths,
                                     Real current_error) {
+        // First change the box at the build positions, then move sites in
+        // the new box. If the new nearest image shifts by at most one cell
+        // per axis, the first operation shortens a pair by at most ||dL||.
+        Real box_delta2 = 0;
+        for (int d = 0; d < 3; ++d) {
+            const Real delta = box_lengths[d] - box_lengths_[d];
+            if (delta != 0 && build_spans_[d] >= 1.5 * box_lengths[d]) { return true; }
+            box_delta2 += delta * delta;
+        }
+        const Real box_delta = std::sqrt(box_delta2);
         Real max_raw_dr2 = 0.0;
         for (int isite = 0; isite < n_site; ++isite) {
             const int  off     = 3 * isite;
@@ -182,13 +237,17 @@ class NeighborList {
         }
         // Bound temporal subtraction before folding, even for a complete box
         // crossing that rounds to zero after folding. The margin affects reuse only.
-        const Real raw_motion = 2.0 * std::sqrt(max_raw_dr2);
+        const Real raw_motion = 2.0 * std::sqrt(max_raw_dr2) + box_delta;
         const Real margin     = distance_roundoff(raw_motion);
         if (!exhausts_skin(round_up(raw_motion + margin), current_error)) { return false; }
 
-        // In particular, a zero buffer permits reuse of an identical frame.
+        if (box_lengths != box_lengths_ && affine_reuse(n_site, coord, box_lengths, current_error)) {
+            return false;
+        }
+
+        // A zero buffer permits reuse only of an identical frame and cell.
         // A squared displacement alone cannot distinguish it from underflow.
-        if (max_raw_dr2 == 0.0) {
+        if (max_raw_dr2 == 0.0 && box_lengths == box_lengths_) {
             for (int i = 0; i < n_site; ++i) {
                 const Vector3 now{coord(i, 0), coord(i, 1), coord(i, 2)};
                 if (std::memcmp(now.data(), last_pos_.data() + 3 * i, now.size() * sizeof(Real)) != 0) { return true; }
@@ -208,7 +267,7 @@ class NeighborList {
             const Real wrapped_dr2 = dx * dx + dy * dy + dz * dz;
             max_wrapped_dr2        = std::max(max_wrapped_dr2, wrapped_dr2);
         }
-        const Real motion = 2.0 * std::sqrt(max_wrapped_dr2);
+        const Real motion = 2.0 * std::sqrt(max_wrapped_dr2) + box_delta;
         return exhausts_skin(round_up(motion + margin), current_error);
     }
 
@@ -645,6 +704,7 @@ class NeighborList {
     std::vector<int>     scell_head_;           // search-grid cell heads (clusters)
     std::vector<int>     scell_next_;           // search-grid linked list (clusters)
     Vector3              box_lengths_{};
+    Vector3              build_spans_{};  // Raw coordinate spans at the last orthorhombic build, bohr
     Real                 cutoff_            = 0.0;
     Real                 skin_              = 0.0;
     int                  n_site_            = 0;

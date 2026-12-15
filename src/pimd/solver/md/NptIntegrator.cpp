@@ -77,8 +77,7 @@ void NptOperations::piston_bath() {
 
 void NptOperations::force() {
     evaluation_.evaluate();
-    npt_.force_cell  = matrix3(state_.cell.cell);
-    npt_.force_stage = ++force_count_;
+    npt_.record_force(state_.cell.cell, ++force_count_, barostat_.cutoff_coefficient);
     emit(NptEvent::Force);
 }
 

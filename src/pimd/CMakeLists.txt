@@ -12,7 +12,13 @@ if(NOT HDF5_FOUND)
 endif()
 add_library(pimd_highfive INTERFACE)
 target_include_directories(pimd_highfive SYSTEM INTERFACE "${PROJECT_SOURCE_DIR}/thirdpart/HighFive/include" ${HDF5_INCLUDE_DIRS})
-target_link_libraries(pimd_highfive INTERFACE ${HDF5_C_LIBRARIES})
+set(pimd_hdf5_libraries ${HDF5_C_LIBRARIES})
+# An explicit libm from h5cc would precede icpx's scalar math runtime.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM" AND "imf" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES
+   AND "m" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+    list(REMOVE_ITEM pimd_hdf5_libraries m -lm "${HDF5_C_LIBRARY_m}")
+endif()
+target_link_libraries(pimd_highfive INTERFACE ${pimd_hdf5_libraries})
 install(FILES "${PROJECT_SOURCE_DIR}/thirdpart/HighFive/LICENSE" DESTINATION share/licenses/${PROJECT_NAME}/HighFive COMPONENT pimd)
 
 add_library(pimd_parallel STATIC core/parallel/MpiRuntime.cpp)

@@ -2,6 +2,8 @@
 
 The choice of cell variables changes the density that a barostat must preserve. This derivation uses Cartesian positions, canonical particle momenta and the independent cell and piston variables. It treats the deterministic flow and Langevin updates separately. A finite splitting step can introduce sampling error even if the continuous equations preserve the specified density.
 
+This argument assumes a differentiable energy and its affine derivative as the complete configurational drive. The [mean hard-cutoff pressure term](../../doc_design/model/builtins.md#pressure-at-a-hard-cutoff) and discontinuous pair crossings fall outside that assumption.
+
 ## Variables and pressure
 
 Work in atomic units with $N=N_{\mathrm{atom}}$ unconstrained atoms in three dimensions. All $f=3N$ degrees of freedom contribute, including translation. Atom $I$ has position $\mathbf R_I$, physical mass $M_I$ and momentum $\mathbf p_I$. The columns of $\mathbf h$ are lattice vectors, $V=\det\mathbf h>0$ and the coordinates of each atom range over a periodic cell. Let $\beta=1/(k_{\mathrm B}T)$ and let $P_{\mathrm{ext}}$ be a scalar external pressure. Define

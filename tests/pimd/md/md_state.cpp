@@ -1,4 +1,5 @@
 // Prepare and validate classical trajectories without a solver or file.
+#include <cmath>
 #include <limits>
 
 #include "../check.h"
@@ -76,7 +77,21 @@ void pressure_state_checks() {
         reject("piston momentum", [&] { validate_npt_state(baro, state); });
         (*piston)[0] = 0;
     }
-    npt.int_pressure += 1;
+    npt.int_pressure = std::nextafter(1., 2.);
+    validate_npt_state(baro, state);
+    npt.int_pressure = 1 + 1e-10;
+    reject("invalid NPT pressure", [&] { validate_npt_state(baro, state); });
+    npt.int_pressure = std::numeric_limits<Real>::quiet_NaN();
+    reject("invalid NPT pressure", [&] { validate_npt_state(baro, state); });
+
+    // Opposite stresses can cancel even when the components are well resolved.
+    npt.pressure_tensor = {1e-9, 0, 0, 0, -1e-9, 0, 0, 0, 0};
+    npt.int_pressure    = 1e-25;
+    validate_npt_state(baro, state);
+    npt.int_pressure = 1e-18;
+    reject("invalid NPT pressure", [&] { validate_npt_state(baro, state); });
+    npt.int_pressure    = 0;
+    npt.pressure_volume = 0;
     reject("invalid NPT pressure", [&] { validate_npt_state(baro, state); });
 }
 

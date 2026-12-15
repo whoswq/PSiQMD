@@ -12,6 +12,13 @@ bool constrained(CellMode mode, int index) { return mode == CellMode::Diag ? ind
 NptState::NptState(CellMode mode)
     : piston_momentum(mode == CellMode::Isotropic ? 1 : 9), propagation_piston(piston_momentum.size()) {}
 
+void NptState::record_force(ConstView cell, Step stage, Real coefficient) {
+    force_cell     = matrix3(cell);
+    force_stage    = stage;
+    cutoff_impulse = coefficient / volume;
+    if (!std::isfinite(cutoff_impulse)) { throw std::domain_error("nonfinite cutoff impulse"); }
+}
+
 void validate_barostat(const BarostatParameters& params, ConstView masses, LangevinInput particles) {
     if (!(params.mass > 0 && std::isfinite(params.mass) && std::isfinite(1 / params.mass))) {
         throw std::invalid_argument("barostat.mass must be positive and finite with finite inverse");

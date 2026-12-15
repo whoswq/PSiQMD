@@ -1,10 +1,12 @@
 # Path integral molecular dynamics (PIMD)
 
-The `psipimd` executable runs classical MD for six isolated molecules or periodic GeneralFF systems. It also checks a parallel layout. Ring-polymer dynamics remains pending. For an [opendf input](doc_guide/startup.md#check-an-opendf-input), it preserves the scientific fields and stops before constructing a model or solver.
+The `psipimd` executable runs classical MD for isolated molecules, analytic potentials, periodic fluids and GeneralFF systems. It also checks a parallel layout. Ring-polymer dynamics remains pending. For an [opendf input](doc_guide/startup.md#check-an-opendf-input), it preserves the scientific fields and stops before constructing a model or solver.
 
 ## User guides
 
 Use the [classical MD guide](doc_guide/md.md) to run the [water example](doc_guide/examples/water-md.json), select NVE, NVT or [periodic NPT](doc_guide/md.md#run-at-constant-pressure) and start a new simulation from a checkpoint.
+
+The [built-in potential guide](doc_guide/builtins.md) maps opendf inputs to structured examples for liquid Ne, LJ, SG, flexible water, analytic potentials and reference surfaces.
 
 Follow the [startup guide](doc_guide/startup.md) to build and install `psipimd`, run a minimal input, and inspect the snapshot and log.
 
@@ -23,6 +25,8 @@ See the [module layout and build targets (Chinese)](../../shared/doc_design/modu
 ### Models
 
 The [single-configuration binding](../../../src/pimd/core/evaluation/AbstractModel.h) supplies energy and requested derivatives. The [Evaluation](../../../src/pimd/core/evaluation/Evaluation.h) binds the model to a set of configurations. A model must specify units, sign, supported geometries and output capabilities. The [small-molecule contract](doc_design/model/smallmol.md) gives atom order, derivative conventions and comparison limits.
+
+The [built-in model contract](doc_design/model/builtins.md) describes pair potentials, flexible water, hard-cutoff pressure, analytic models and two-cell LJ derivatives.
 
 The [GeneralFF contract](doc_design/model/generalff.md) covers AMBER and GROMACS input, direct Ewald, optional helPME and the affine virial. The [OpenMM comparison](doc_design/model/generalff-openmm.md) separates force-field and trajectory errors in five periodic systems. Try the [periodic NVE](doc_guide/examples/generalff-nve.json), [periodic NVT](doc_guide/examples/generalff-nvt.json) and [periodic NPT](doc_guide/examples/generalff-npt.json) examples from the [MD guide](doc_guide/md.md#run-a-periodic-system).
 

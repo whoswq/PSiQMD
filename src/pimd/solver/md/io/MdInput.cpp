@@ -133,6 +133,10 @@ std::vector<std::string> read_estimators(const Json& root, const MdParameters& p
     if (params.barostat) {
         required = {"pressure",   "volume",          "cell",           "piston_momentum", "virial",
                     "force_cell", "pressure_volume", "pressure_virial"};
+        if (params.barostat->cutoff_coefficient != 0) {
+            options.cutoff_pressure = true;
+            required.emplace_back("pressure_cutoff_correction");
+        }
         if (params.barostat->mode != CellMode::Isotropic) { required.emplace_back("pressure_tensor"); }
     }
     std::set<std::string> seen;
@@ -154,7 +158,7 @@ std::vector<std::string> read_estimators(const Json& root, const MdParameters& p
 }
 }  // namespace
 
-MdParameters read_md_parameters(const Json& root, const System& system) {
+MdParameters read_md_parameters(const Json& root, const System& system, Real cutoff_coefficient) {
     const auto& solver = root.at("solver");
     fields(solver, "solver", {"method", "nbead", "representation", "action", "integrator", "dt"});
     if (solver.at("method") != "md" || count(solver.at("nbead"), "solver.nbead") != 1 ||
@@ -167,8 +171,9 @@ MdParameters read_md_parameters(const Json& root, const System& system) {
     if (root.contains("barostat")) {
         if (system.dimension != 3) { throw std::invalid_argument("NPT requires three spatial dimensions"); }
         if (!root.contains("thermostat")) { throw std::invalid_argument("NPT requires a Langevin thermostat"); }
-        const auto bath     = particle_thermostat(root.at("thermostat"));
-        const auto barostat = read_barostat(root.at("barostat"), bath.temperature);
+        const auto bath             = particle_thermostat(root.at("thermostat"));
+        auto       barostat         = read_barostat(root.at("barostat"), bath.temperature);
+        barostat.cutoff_coefficient = cutoff_coefficient;
         const auto method =
             solver.contains("integrator") ? name(solver.at("integrator"), "solver.integrator") : "OACDB";
         return {system.physical_mass, dt, method, bath, barostat};
@@ -179,7 +184,8 @@ MdParameters read_md_parameters(const Json& root, const System& system) {
 }
 
 MdInput::MdInput(const Json& root, const System& system, const AbstractModel& model)
-    : parameters(read_md_parameters(root, system)), reference_cell(model.reference_cell()) {
+    : parameters(read_md_parameters(root, system, model.cutoff_pressure_coefficient())),
+      reference_cell(model.reference_cell()) {
     fields(root, "input",
            {"system", "model", "initialization", "solver", "control", "estimators", "random", "parallel", "output",
             "restart", "thermostat", "barostat"});
@@ -242,6 +248,10 @@ MdInput::MdInput(const Json& root, const System& system, const AbstractModel& mo
         definition["thermostat"]["interval"] = params.thermostat->interval;
         definition["barostat"]               = encode_barostat(*params.barostat);
         definition["stages"]                 = npt_stages(*params.npt_split);
+        if (output.cutoff_pressure) {
+            definition["model"]["cutoff_pressure_coefficient"] = params.barostat->cutoff_coefficient;
+            definition["stages"]["pressure_cutoff_correction"] = "last_piston_kick";
+        }
     }
 }
 }  // namespace psiqmd::pimd

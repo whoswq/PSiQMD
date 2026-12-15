@@ -31,13 +31,15 @@ void update_piston(const BarostatParameters& params, ConstView mass, ConstView m
     const Matrix3 flux =
         params.pin_type == PressureDrive::Ek ? kinetic_flux(mass, momentum) : Matrix3{nkT, 0, 0, 0, nkT, 0, 0, 0, nkT};
 
-    // D includes the complete volume response of the potential. Pressure never
-    // includes the measure drift, external load or a second volume derivative.
+    // D includes the tail energy derivative. The mean hard-cutoff surface
+    // term uses the last force cell, even when this kick has a different volume.
     state.pressure_volume      = state.volume;
     state.pressure_virial      = state.virial;
     state.pressure_force_stage = state.force_stage;
     auto& tensor               = state.pressure_tensor;
     for (int i = 0; i < 9; ++i) { tensor[i] = (flux[i] - state.virial[i]) / state.volume; }
+    state.pressure_cutoff_correction = state.cutoff_impulse / state.volume;
+    for (int i : {0, 4, 8}) { tensor[i] += state.pressure_cutoff_correction; }
     state.int_pressure = trace(tensor) / 3;
 
     // See classical-npt.md. The isotropic force is the trace of the flexible driving term.

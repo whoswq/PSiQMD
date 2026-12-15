@@ -7,6 +7,7 @@
 #include "bonded_kernels.h"
 #include "core/math/Vector3.h"
 #include "core/math/constants.h"
+#include "model/electrostatics/Grid.h"
 #include "model/electrostatics/coulomb_pair.h"
 #include "model/support/cluster_pair_rows.h"
 #include "nonbonded_kernels.h"
@@ -46,24 +47,6 @@ int nonnegative(const Json& section, const char* key, int fallback) {
     return static_cast<int>(value);
 }
 
-// Match the original mesh convention. Fix the mesh at setup so a probe
-// with a different cell cannot change the resolution of subsequent calls.
-int grid_size(int requested, Real edge, int kmax, int order) {
-    const int minimum = std::max(2 * kmax + 1, order);
-    // helPME switches to a full FFT if any mesh dimension equals the number
-    // of retained modes. Keep the compressed reciprocal range on all axes.
-    if (requested > 0) { return std::max({requested, 2 * kmax + 2, order}); }
-    const Real length = std::ceil(edge * units::au_2_ang);
-    if (length >= std::numeric_limits<int>::max()) { throw std::invalid_argument("PME grid length overflow"); }
-    for (int n = std::max(minimum + order, static_cast<int>(length)); n < std::numeric_limits<int>::max(); ++n) {
-        int m = n;
-        for (int factor : {2, 3, 5, 7}) {
-            while (m % factor == 0) { m /= factor; }
-        }
-        if (m == 1) { return n; }
-    }
-    throw std::invalid_argument("PME grid length overflow");
-}
 }  // namespace
 
 GeneralFFModel::GeneralFFModel(const Json& section) {
@@ -124,8 +107,8 @@ GeneralFFModel::GeneralFFModel(const Json& section) {
         std::array<int, 3>    grid;
         constexpr const char* keys[] = {"helpme_grid_a", "helpme_grid_b", "helpme_grid_c"};
         for (int d = 0; d < 3; ++d) {
-            const Real edge      = std::hypot(cell[d], cell[3 + d], cell[6 + d]);
-            grid[d]              = grid_size(nonnegative(section, keys[d], 0), edge, ewald_kmax_, order);
+            const Real edge = std::hypot(cell[d], cell[3 + d], cell[6 + d]);
+            grid[d]         = electrostatics::grid_size(nonnegative(section, keys[d], 0), edge, ewald_kmax_, order);
             parameters_[keys[d]] = grid[d];
         }
         parameters_["helpme_threads"]      = threads;

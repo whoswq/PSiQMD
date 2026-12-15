@@ -146,6 +146,7 @@ struct Reference {
     Tensor       stress{};           // [3,3] unprojected pressure, hartree / bohr^3
     Tensor       pressure_virial{};  // [3,3] derivative at the last piston kick, hartree
     Wide         pressure_volume{};
+    Wide         cutoff_pressure{};
     Step         pressure_stage       = 0;
     Step         pressure_force_stage = 0;
     std::mt19937 rng;
@@ -194,6 +195,7 @@ struct Reference {
         pressure_force_stage  = force_stage;
         pressure_volume       = volume(h);
         pressure_virial       = virial;
+        cutoff_pressure       = baro.cutoff_coefficient / (volume(force_cell) * pressure_volume);
         const Wide atoms      = p.size() / 3;
         Wide       flux_trace = 0;
         for (int k = 0; k < 9; ++k) {
@@ -204,7 +206,10 @@ struct Reference {
                 flux = atoms * temperature;
             }
             stress[k] = (flux - virial[k]) / pressure_volume;
-            if (k % 4 == 0) { flux_trace += flux; }
+            if (k % 4 == 0) {
+                flux_trace += flux;
+                stress[k] += cutoff_pressure;
+            }
         }
         if (baro.mode == CellMode::Isotropic) {
             live[0] += t * (3 * pressure_volume * (pressure() - external) + flux_trace / atoms);
@@ -291,6 +296,7 @@ struct Reference {
         compare(state.force.gradient, gradient, "positive gradient");
         compare(cell.virial, virial, "affine virial");
         compare(cell.force_cell, force_cell, "force cell");
+        near(cell.pressure_cutoff_correction, cutoff_pressure, "cutoff pressure");
         near(cell.int_pressure, pressure(), "internal pressure");
         near(cell.pressure_volume, pressure_volume, "volume at last piston kick");
         compare(cell.pressure_virial, pressure_virial, "pressure virial");
@@ -481,6 +487,9 @@ void verify_splits(CellMode mode, CellMeasure measure, PressureDrive drive) {
     first_piston(mode, measure, drive);
     const BarostatParameters baro{mode, measure, drive, external, inertia, piston};
     for (const auto& split : splits) {
+        auto corrected               = baro;
+        corrected.cutoff_coefficient = -3.25;
+        exercise(split, corrected);
         const auto result = exercise(split, baro);
         if (split.method == "U_Middle") {
             const auto alias = exercise({"U_BCOCB", split.events}, baro);

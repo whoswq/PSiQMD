@@ -8,6 +8,8 @@ Construct a [Unit](../../../../src/pimd/core/math/physics.h) with a quantity and
 
 Friction is an inverse time. Frequency counts cycles and angular frequency counts radians in the supplied interval. Each converts to its own count per atomic time. The library does not infer a conversion between them. Spectroscopic `cm^-1` denotes energy through $E=hc\tilde{\nu}$ with Planck's constant $h$, the speed of light $c$ and wavenumber $\tilde{\nu}$. A temperature in kelvin gives $k_\mathrm{B}T$ in hartree. Energy units specify this thermal energy directly. A molar energy is divided by the Avogadro constant once to obtain energy per particle. One thermochemical kcal is 4184 J.
 
+The [pair models](model/builtins.md#pair-models) accept mass density in electron masses per bohr³, kg/m³ or g/cm³. The LJ well depth accepts the [energy units](../doc_guide/md.md#units-and-isotopes) of the JSON reader. Water XYZ and parameter files have [fixed file units](../doc_guide/builtins.md#supply-water-data).
+
 The [NPT input](../doc_guide/md.md#run-at-constant-pressure) accepts external pressure as a bare number in $E_\mathrm{h}/a_0^3$ or a value with `au`, `Pa`, `bar`, `atm` or `GPa`. One bar is $10^5$ Pa and one atmosphere is 101325 Pa. The scalar strain inertia $W$ is a bare number in $m_e a_0^2$. Both baths take the same thermal energy. The [input tests](../../../../tests/pimd/md/npt_restart.cpp) check pressure conversion against the SI length and energy scales directly.
 
 ## CODATA 2022

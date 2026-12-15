@@ -1,0 +1,27 @@
+# q-SPC/FW Water Model Parameters
+# Lines starting with # or ! are comments
+# Format: parameter_name value
+
+# LJ Parameters (Oxygen atom)
+sigma_O     3.165492      # Å
+epsilon_O   0.1554252       # kcal/mol
+
+# Bond Parameters
+r0_OH       1.000        # Å (equilibrium bond length)
+k_OH        1059.162     # kcal/mol/Å² (bond force constant)
+
+# Angle Parameters
+theta0_HOH  112.0       # degrees (equilibrium angle, will be converted to radians)
+k_theta     75.90        # kcal/mol/rad² (angle force constant)
+
+# Charges
+q_O         -0.84        # e (oxygen charge)
+q_H          0.42        # e (hydrogen charge)
+
+# Ewald Summation Parameters
+alpha       0.4         # Å⁻¹ (damping parameter)
+rcut       9.0         # Å (real space cutoff)
+kmax        10            # maximum k-vector for reciprocal space
+
+# Neighbor List Parameters
+skin        0.5         # Å (skin distance for neighbor list)

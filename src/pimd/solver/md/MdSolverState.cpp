@@ -1,6 +1,8 @@
 #include "solver/md/MdSolverState.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 #include "core/math/Matrix3.h"
@@ -91,8 +93,15 @@ void validate_npt_state(const BarostatParameters& params, const MdState& state) 
     check_tensor(npt.virial);
     check_tensor(npt.pressure_virial);
     check_tensor(npt.pressure_tensor);
-    if (!(npt.pressure_volume > 0 && std::isfinite(npt.pressure_volume)) || !std::isfinite(npt.int_pressure) ||
-        npt.int_pressure != trace(npt.pressure_tensor) / 3) {
+    // Reassociation and multiply-by-reciprocal can change the last bits.
+    // Scale the roundoff bound by the operands even when the trace cancels.
+    const auto& tensor    = npt.pressure_tensor;
+    const Real  mean      = trace(tensor) / 3;
+    const Real  scale     = std::max({std::abs(tensor[0]), std::abs(tensor[4]), std::abs(tensor[8])});
+    const Real  tolerance = 8 * std::numeric_limits<Real>::epsilon() * scale;
+    if (!(npt.pressure_volume > 0 && std::isfinite(npt.pressure_volume)) ||
+        !std::isfinite(npt.pressure_cutoff_correction) || !std::isfinite(npt.int_pressure) || !std::isfinite(mean) ||
+        std::abs(npt.int_pressure - mean) > tolerance) {
         throw std::invalid_argument("invalid NPT pressure or pressure volume");
     }
 }
@@ -103,8 +112,7 @@ void initialize_npt(const MdParameters& params, MdState& state, Evaluation& eval
     validate_piston(barostat.mode, npt.piston_momentum);
     npt.volume = validated_volume(barostat.mode, state.cell.cell);
     evaluation.evaluate();
-    npt.force_cell     = matrix3(state.cell.cell);
-    npt.force_stage    = 0;
+    npt.record_force(state.cell.cell, 0, barostat.cutoff_coefficient);
     npt.pressure_stage = 0;
     update_piston(barostat, params.mass, state.particles.momentum, npt, 0);
     validate_npt_state(barostat, state);

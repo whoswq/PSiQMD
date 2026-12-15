@@ -83,7 +83,7 @@ void read_last_frame(const h5::File& file, MdState& state, bool read_cell, bool 
 
 // Dense time series for the last force and pressure stages of each sampled step.
 struct PressureSamples {
-    PressureSamples(h5::File& file, Step rows, bool flexible)
+    PressureSamples(h5::File& file, Step rows, bool flexible, bool cutoff_pressure)
         : pressure(h5::create_scalar_series<Real>(file, "pressure", rows)),
           pressure_volume(h5::create_scalar_series<Real>(file, "pressure_volume", rows)),
           piston(h5::create_vector_series(file, "piston_momentum", rows, flexible ? 9 : 1)),
@@ -93,6 +93,9 @@ struct PressureSamples {
           force_stage(h5::create_scalar_series<Step>(file, "force_stage", rows)),
           pressure_stage(h5::create_scalar_series<Step>(file, "pressure_stage", rows)),
           pressure_force_stage(h5::create_scalar_series<Step>(file, "pressure_force_stage", rows)) {
+        if (cutoff_pressure) {
+            cutoff.emplace(h5::create_scalar_series<Real>(file, "pressure_cutoff_correction", rows));
+        }
         if (flexible) { tensor.emplace(h5::create_vector_series(file, "pressure_tensor", rows, 9)); }
     }
 
@@ -103,31 +106,33 @@ struct PressureSamples {
         h5::write_vector(virial, row, state.virial);
         h5::write_vector(pressure_virial, row, state.pressure_virial);
         h5::write_vector(force_cell, row, state.force_cell);
+        if (cutoff) { h5::write_scalar(*cutoff, row, state.pressure_cutoff_correction); }
         if (tensor) { h5::write_vector(*tensor, row, state.pressure_tensor); }
         h5::write_scalar(force_stage, row, state.force_stage);
         h5::write_scalar(pressure_stage, row, state.pressure_stage);
         h5::write_scalar(pressure_force_stage, row, state.pressure_force_stage);
     }
 
-    h5::ScalarSeries<Real>          pressure;              // [samples] hartree/bohr^3
-    h5::ScalarSeries<Real>          pressure_volume;       // [samples] bohr^3
-    h5::VectorSeries                piston;                // [samples,1 or 9] atomic strain momentum
-    h5::VectorSeries                virial;                // [samples,9] last affine derivative, hartree
-    h5::VectorSeries                pressure_virial;       // [samples,9] derivative used in pressure, hartree
-    h5::VectorSeries                force_cell;            // [samples,9] bohr
-    std::optional<h5::VectorSeries> tensor;                // [samples,9] hartree/bohr^3 for flexible cells
-    h5::ScalarSeries<Step>          force_stage;           // [samples] last evaluation ordinal
-    h5::ScalarSeries<Step>          pressure_stage;        // [samples] last pressure kick ordinal
-    h5::ScalarSeries<Step>          pressure_force_stage;  // [samples] virial ordinal used in pressure
+    h5::ScalarSeries<Real>                pressure;              // [samples] hartree/bohr^3
+    h5::ScalarSeries<Real>                pressure_volume;       // [samples] bohr^3
+    h5::VectorSeries                      piston;                // [samples,1 or 9] atomic strain momentum
+    h5::VectorSeries                      virial;                // [samples,9] last affine derivative, hartree
+    h5::VectorSeries                      pressure_virial;       // [samples,9] derivative used in pressure, hartree
+    h5::VectorSeries                      force_cell;            // [samples,9] bohr
+    std::optional<h5::ScalarSeries<Real>> cutoff;                ///< [samples] hartree/bohr^3
+    std::optional<h5::VectorSeries>       tensor;                // [samples,9] hartree/bohr^3 for flexible cells
+    h5::ScalarSeries<Step>                force_stage;           // [samples] last evaluation ordinal
+    h5::ScalarSeries<Step>                pressure_stage;        // [samples] last pressure kick ordinal
+    h5::ScalarSeries<Step>                pressure_force_stage;  // [samples] virial ordinal used in pressure
 };
 
 // Version 4 always records the endpoint cell, even for frozen fixed-cell runs.
 struct CellSamples {
-    CellSamples(h5::File& file, Step rows, const MdState& state, std::optional<CellMode> mode)
+    CellSamples(h5::File& file, Step rows, const MdState& state, const MdOutputOptions& options)
         : cell(h5::create_vector_series(file, "cell", rows, 9)),
           volume(h5::create_scalar_series<Real>(file, "volume", rows)) {
-        if (mode) {
-            pressure.emplace(file, rows, *mode != CellMode::Isotropic);
+        if (options.piston) {
+            pressure.emplace(file, rows, *options.piston != CellMode::Isotropic, options.cutoff_pressure);
         } else {
             frozen_volume = determinant(matrix3(state.cell.cell));
         }
@@ -183,7 +188,7 @@ struct MdIO::Output {
           steps(h5::create_scalar_series<Step>(file, "sample_step", options.sample_capacity)),
           times(h5::create_scalar_series<Real>(file, "time", options.sample_capacity)) {
         write_header(file, "trajectory", trajectory.run.trajectory_id, encoded, version);
-        if (version == cell_version) { cells.emplace(file, options.sample_capacity, trajectory.state, options.piston); }
+        if (version == cell_version) { cells.emplace(file, options.sample_capacity, trajectory.state, options); }
         for (std::size_t i = 0; i < energies.size(); ++i) {
             if (options.energies[i]) {
                 energies[i].emplace(

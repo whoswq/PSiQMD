@@ -1,0 +1,52 @@
+{
+    "system": {
+        "reader": "cosine"
+    },
+    "model": {
+        "type": "cosine",
+        "omega": 1,
+        "mass": 1,
+        "box_length": 6
+    },
+    "initialization": {
+        "position": "reference",
+        "momentum": "thermal"
+    },
+    "solver": {
+        "method": "md",
+        "nbead": 1,
+        "representation": "cartesian",
+        "action": "classical",
+        "integrator": "BAOAB",
+        "dt": 0.002
+    },
+    "thermostat": {
+        "type": "langevin",
+        "temperature": "14 K",
+        "gamma": "0.01 fs^-1"
+    },
+    "control": {
+        "type": "time_evolution",
+        "ntraj": 1,
+        "nstep": 10,
+        "initial_sample": true,
+        "sample_interval": 1
+    },
+    "estimators": [
+        "potential_energy",
+        "kinetic_energy",
+        "total_energy"
+    ],
+    "random": {
+        "seed": 2026
+    },
+    "output": {
+        "frame_fields": [
+            "position",
+            "momentum",
+            "gradient"
+        ],
+        "frame_interval": 1,
+        "checkpoint_interval": 5
+    }
+}

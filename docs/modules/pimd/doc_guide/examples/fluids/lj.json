@@ -1,0 +1,73 @@
+{
+    "system": {
+        "reader": "lj"
+    },
+    "model": {
+        "type": "lj",
+        "natom": 256,
+        "mass": 1,
+        "density": 0.5,
+        "sigma": 1,
+        "epsilon": 1,
+        "r_cutoff": 3,
+        "soft_cutoff": 2.75,
+        "hard_cutoff": false,
+        "tail_correction": true
+    },
+    "initialization": {
+        "position": "reference",
+        "momentum": "thermal"
+    },
+    "solver": {
+        "method": "md",
+        "nbead": 1,
+        "representation": "cartesian",
+        "action": "classical",
+        "integrator": "U_Middle",
+        "dt": 0.002
+    },
+    "thermostat": {
+        "type": "langevin",
+        "temperature": 1.5,
+        "gamma": 0.5,
+        "interval": 1
+    },
+    "barostat": {
+        "type": "flexible",
+        "constraint": "Upper",
+        "measure": "MTK",
+        "pressure": 1.0,
+        "mass": 1000,
+        "pin_type": "Ek",
+        "thermostat": {
+            "type": "langevin",
+            "gamma": 0.5
+        }
+    },
+    "control": {
+        "type": "time_evolution",
+        "ntraj": 1,
+        "nstep": 10,
+        "initial_sample": true,
+        "sample_interval": 1
+    },
+    "estimators": [
+        "potential_energy",
+        "kinetic_energy",
+        "total_energy",
+        "pressure",
+        "volume"
+    ],
+    "random": {
+        "seed": 2026
+    },
+    "output": {
+        "frame_fields": [
+            "position",
+            "momentum",
+            "gradient"
+        ],
+        "frame_interval": 1,
+        "checkpoint_interval": 5
+    }
+}

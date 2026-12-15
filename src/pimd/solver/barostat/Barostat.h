@@ -25,17 +25,21 @@ enum class PressureDrive { Ek, kT };
 
 /// Fixed barostat inputs. All active piston components share one mass W.
 struct BarostatParameters {
-    CellMode      mode;          ///< Uniform scaling, diagonal or upper triangular deformation
-    CellMeasure   measure;       ///< QR adds thermal drift only in Upper mode
-    PressureDrive pin_type;      ///< Kinetic (Ek) or thermal (kT) momentum flux
-    Real          ext_pressure;  ///< Applied external pressure, hartree/bohr^3
-    Real          mass;          ///< Piston mass W, m_e * bohr^2
-    LangevinInput thermostat;    ///< Piston bath at the particle bath temperature, atomic units
+    CellMode      mode;                    ///< Uniform scaling, diagonal or upper triangular deformation
+    CellMeasure   measure;                 ///< QR adds thermal drift only in Upper mode
+    PressureDrive pin_type;                ///< Kinetic (Ek) or thermal (kT) momentum flux
+    Real          ext_pressure;            ///< Applied external pressure, hartree/bohr^3
+    Real          mass;                    ///< Piston mass W, m_e * bohr^2
+    LangevinInput thermostat;              ///< Piston bath at the particle bath temperature, atomic units
+    Real          cutoff_coefficient = 0;  ///< Model pressure correction times force and piston volumes, hartree bohr^3
 };
 
 /// One trajectory's piston, force and pressure records can belong to different substeps.
 struct NptState {
     explicit NptState(CellMode mode);
+
+    /// Save the mechanical cutoff term at the same cell as the affine derivative.
+    void record_force(ConstView cell, Step stage, Real coefficient);
 
     Array piston_momentum;     ///< Strain momentum, [1] isotropic or [3,3] flexible, atomic units
     Array propagation_piston;  ///< Same shape and units, snapshot for the next exponential
@@ -46,13 +50,16 @@ struct NptState {
     Matrix3 force_cell{};     ///< [3,3] cell at that evaluation, bohr
     Step    force_stage = 0;  ///< Evaluation number within the step, 0 at initialization
 
+    Real cutoff_impulse = 0;  ///< Extra isotropic pressure numerator from the last force, hartree
+
     // Last piston kick. The cell and virial can change again before the step ends.
-    Real    int_pressure = 0;          ///< Internal pressure tr(P)/3, hartree/bohr^3
-    Matrix3 pressure_tensor{};         ///< [3,3] unprojected internal pressure P, hartree/bohr^3
-    Real    pressure_volume = 0;       ///< Volume V in P = (flux - D)/V at the last piston kick, bohr^3
-    Matrix3 pressure_virial{};         ///< [3,3] affine derivative D used in P, hartree
-    Step    pressure_force_stage = 0;  ///< Force evaluation that supplied D for this kick
-    Step    pressure_stage       = 0;  ///< Piston kick number within the step, 0 at initialization
+    Real    int_pressure               = 0;  ///< Internal pressure tr(P)/3, hartree/bohr^3
+    Real    pressure_cutoff_correction = 0;  ///< Added to the pressure diagonal, hartree/bohr^3
+    Matrix3 pressure_tensor{};               ///< [3,3] unprojected internal pressure P, hartree/bohr^3
+    Real    pressure_volume = 0;             ///< Volume V used at the last piston kick, bohr^3
+    Matrix3 pressure_virial{};               ///< [3,3] affine derivative D used in P, hartree
+    Step    pressure_force_stage = 0;        ///< Force evaluation that supplied D for this kick
+    Step    pressure_stage       = 0;        ///< Piston kick number within the step, 0 at initialization
 };
 
 /// Check geometry and return the volume in bohr^3. Model limits apply separately.

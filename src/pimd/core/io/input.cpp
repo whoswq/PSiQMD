@@ -194,6 +194,8 @@ static units::Unit input_unit(units::Quantity kind, std::string_view symbol) {
         (kind == Quantity::temperature && accepts({"au", "K", "eV", "kJ/mol", "kcal/mol", "cm^-1"})) ||
         (kind == Quantity::length && accepts({"au", "bohr", "angstrom", "Å", "nm"})) ||
         (kind == Quantity::pressure && accepts({"au", "Pa", "bar", "atm", "GPa"})) ||
+        (kind == Quantity::density && accepts({"au", "g/cm^3", "kg/m^3"})) ||
+        (kind == Quantity::energy && accepts({"au", "hartree", "eV", "kJ/mol", "kcal/mol", "cm^-1"})) ||
         (kind == Quantity::mass && accepts({"au", "amu"}));
     if (!supported) { throw std::invalid_argument("unsupported input unit '" + std::string(symbol) + "'"); }
     return {kind, symbol};

@@ -24,12 +24,13 @@ struct MdOutputOptions {
     static constexpr std::array<const char*, 3> energy_names{"potential_energy", "kinetic_energy", "total_energy"};
     static constexpr std::array<const char*, 3> frame_names{"position", "momentum", "gradient"};
 
-    std::size_t             ndof     = 0;         ///< Cartesian row width
-    Real                    dt       = 0;         ///< Time per step in atomic units
-    bool                    periodic = false;     ///< Import the cell for a periodic target
-    std::optional<CellMode> piston;               ///< Pressure control of the target run, absent for fixed cells
-    Step                    sample_capacity = 0;  ///< Allocated rows including any initial sample
-    std::optional<Step>     frame_capacity;       ///< Absent when no frame columns are selected
+    std::size_t             ndof            = 0;      ///< Cartesian row width
+    Real                    dt              = 0;      ///< Time per step in atomic units
+    bool                    cutoff_pressure = false;  ///< Record the mechanical cutoff correction for NPT
+    bool                    periodic        = false;  ///< Import the cell for a periodic target
+    std::optional<CellMode> piston;                   ///< Pressure control of the target run, absent for fixed cells
+    Step                    sample_capacity = 0;      ///< Allocated rows including any initial sample
+    std::optional<Step>     frame_capacity;           ///< Absent when no frame columns are selected
 
     std::array<bool, energy_names.size()> energies{};  ///< Selected particle energies
     std::array<bool, frame_names.size()>  frames{};    ///< Selected Cartesian arrays
@@ -48,6 +49,6 @@ struct MdInput {
 };
 
 /// Prepare the integrator and baths independently of the initial state and output.
-MdParameters read_md_parameters(const input::Json& root, const System& system);
+MdParameters read_md_parameters(const input::Json& root, const System& system, Real cutoff_coefficient = 0);
 
 }  // namespace psiqmd::pimd

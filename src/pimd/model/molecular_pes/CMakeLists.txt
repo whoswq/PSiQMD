@@ -24,5 +24,5 @@ target_include_directories(pimd_molecular_kernels PRIVATE nh3 "${CMAKE_CURRENT_B
 set_property(SOURCE nh3/NH3-potential.f90 APPEND PROPERTY
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/nh3/NH3-potential-dag.inc")
 
-add_library(pimd_pes STATIC SmallMoleculeModel.cpp MolecularSpecies.cpp)
+add_library(pimd_pes STATIC PeroxideReference.cpp SmallMoleculeModel.cpp MolecularSpecies.cpp)
 target_link_libraries(pimd_pes PUBLIC pimd_core PRIVATE pimd_molecular_kernels)

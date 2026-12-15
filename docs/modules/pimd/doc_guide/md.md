@@ -24,6 +24,8 @@ Use positive values for step size, temperature and friction. Bare numbers mean a
 
 ## Run a periodic system
 
+For LJ, SG, liquid Ne and flexible water see the [built-in examples and opendf field mapping](builtins.md).
+
 From the repository root, run the [NVE input](examples/generalff-nve.json) or [NVT input](examples/generalff-nvt.json) with the same executable.
 
 ```sh
@@ -96,8 +98,10 @@ For an explicit system, use `{"dimension": 3, "isotopes": ["2H", "O", "H"]}` to 
 | `thermostat.gamma`, `barostat.thermostat.gamma` | `au^-1`, `fs^-1`, `ps^-1` |
 | `initialization.temperature`, `thermostat.temperature` | `K` for temperature, or `au`, `eV`, `kJ/mol`, `kcal/mol`, `cm^-1` for thermal energy |
 | `barostat.pressure` | `au`, `Pa`, `bar`, `atm`, `GPa` |
-| `system.physical_mass` | `au` (electron masses), `amu` |
-| `initialization.position` | `au`, `bohr`, `angstrom`, `Å`, `nm` |
+| `model.density` | `au`, `kg/m^3`, `g/cm^3` |
+| `model.epsilon` | `au`, `hartree`, `eV`, `kJ/mol`, `kcal/mol`, `cm^-1` |
+| `model.mass`, `system.physical_mass` | `au` (electron masses), `amu` |
+| `initialization.position`, pair model lengths and cells, `model.box_length` | `au`, `bohr`, `angstrom`, `Å`, `nm` |
 
 Unit symbols are case sensitive. Use one unit for the whole array. For example, these fields specify water with explicit masses and coordinates. Repeat each mass for x, y and z. Momentum and cell arrays retain their atomic units.
 

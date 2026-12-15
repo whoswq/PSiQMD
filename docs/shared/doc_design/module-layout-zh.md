@@ -43,6 +43,8 @@
 | `pimd_barostat` | 压力估计、活塞、晶胞与粒子的耦合传播 | `pimd_thermostat` |
 | `pimd_initialization`、`pimd_thermostat` | 笛卡尔初态与调度参数、Langevin 参数与动量更新 | `pimd_core` |
 | `pimd_ring_input` | 解析环聚合物输入，供库接口验证 | `pimd_initialization`、`pimd_thermostat`、`pimd_models` |
+| `pimd_pair`、`pimd_water` | [周期对势、双盒 LJ 和柔性水](../../modules/pimd/doc_design/model/builtins.md) | `pimd_core`、`pimd_periodic`，水还使用 `pimd_electrostatics` |
+| `pimd_analytic` | 一维多项式势、余弦势和 OHO 势 | `pimd_core` |
 | `pimd_generalff` | [GeneralFF](../../modules/pimd/doc_design/model/generalff.md) 拓扑读取、成键项与非键项 | `pimd_core`、`pimd_periodic`、`pimd_electrostatics` |
 | `pimd_periodic` | 周期晶胞几何、最近像搜索和邻居表 | `pimd_core` |
 | `pimd_electrostatics` | 直接 Ewald 和可选的压缩 PME | `pimd_core`、`pimd_periodic`。启用 `PSIPIMD_ENABLE_HELPME` 时使用仓库内的 [helPME](../../../thirdpart/helpme/)、系统 FFTW 和 OpenMP，并安装 [helPME 许可](../../../thirdpart/helpme/LICENSE) |

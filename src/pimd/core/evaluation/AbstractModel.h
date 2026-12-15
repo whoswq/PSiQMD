@@ -73,6 +73,10 @@ class AbstractModel {
     // Discard ordering or other cached geometry inherited from an unrelated configuration.
     virtual void reset_evaluation_cache() {}
 
+    /// Extra isotropic mechanical pressure times V_force * V_piston, in hartree bohr^3.
+    /// Constant for fixed composition and cutoff. Never part of the affine energy derivative.
+    virtual Real cutoff_pressure_coefficient() const { return 0; }
+
     // Normalized metadata for output. Empty defaults indicate a model without
     // a built-in system or reference geometry.
     virtual input::Json parameters() const { return input::Json::object(); }

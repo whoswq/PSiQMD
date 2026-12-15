@@ -3,7 +3,7 @@
 namespace psiqmd::pimd {
 
 bool NeighborList::update_if_needed(ConstView positions, const PeriodicCell& cell, Real cutoff, Real skin,
-                                    bool reorder_after_motion) {
+                                    bool reorder_after_motion, bool allow_box_change) {
     if (positions.size() % 3 || positions.size() / 3 > std::numeric_limits<int>::max() / kClusterSize) {
         throw std::invalid_argument("invalid periodic neighbor-list coordinate count");
     }
@@ -15,7 +15,8 @@ bool NeighborList::update_if_needed(ConstView positions, const PeriodicCell& cel
         valid_ = false;
     }
     if (cell.orthorhombic()) {
-        return update_if_needed(n, coord, {h[0], h[4], h[8]}, {1 / h[0], 1 / h[4], 1 / h[8]}, cutoff, skin);
+        return update_orthorhombic(n, coord, {h[0], h[4], h[8]}, {1 / h[0], 1 / h[4], 1 / h[8]}, cutoff, skin,
+                                   allow_box_change);
     }
     if (!(cutoff > 0 && skin >= 0 && std::isfinite((cutoff + skin) * (cutoff + skin)))) {
         throw std::invalid_argument("invalid triclinic neighbor-list radius");

@@ -2,7 +2,7 @@
 
 Each group leader writes one trajectory and one independent checkpoint per global ID. Both use the [MD header](../../../../src/pimd/solver/md/io/MdIO.cpp) with attributes `format_version`, `kind`, `trajectory_id`, `units`, `physical_constants` and `definition`. The JSON definition records effective masses and atom order, model parameters, integrator, optional thermostat, schedule, estimators, frame selection and random stream provenance. Scientific values use atomic units. The original spelling of units and [isotope labels](units.md#mass-selection) stays in the input snapshot.
 
-Ordinary NVE and NVT files retain version 3. For [periodic GeneralFF](model/generalff.md), `definition.cell` holds the fixed cell. Fixed-cell propagation leaves positions unwrapped. Isolated files omit the cell. NPT and the fixed-cell runs derived from its cells use version 4 with `definition.cell_mode` equal to `npt` or `frozen`. Their `definition.cell` gives the actual starting cell of this trajectory. All cells are row-major in bohr with lattice vectors in columns. Restart uses the model files specified by the target run.
+Ordinary NVE and NVT files retain version 3. For [periodic GeneralFF](model/generalff.md) and [built-in periodic models](model/builtins.md), `definition.cell` holds the fixed cell. Fixed-cell propagation leaves positions unwrapped. Isolated files omit the cell. NPT and the fixed-cell runs derived from its cells use version 4 with `definition.cell_mode` equal to `npt` or `frozen`. Their `definition.cell` gives the actual starting cell of this trajectory. All cells are row-major in bohr with lattice vectors in columns. Restart uses the model files specified by the target run.
 
 ## Record layout
 
@@ -29,8 +29,11 @@ All version 4 trajectory files include `cell` and `volume`. The remaining fields
 | `piston_momentum` | samples × 1 or samples × 9 | Live strain momentum, with zeros in constrained entries |
 | `pressure`, `pressure_tensor` | samples, samples × 9 | Scalar pressure and, for a flexible cell, its full unprojected tensor in hartree/bohr³ |
 | `virial`, `force_cell` | samples × 9 each | Positive affine energy derivative in hartree and cell at the latest force evaluation |
+| `pressure_cutoff_correction` | samples | Extra isotropic pressure in hartree/bohr³ at the last piston kick, present only when `definition.model.cutoff_pressure_coefficient` is nonzero |
 | `pressure_virial`, `pressure_volume` | samples × 9, samples | Derivative and volume used in the recorded pressure |
 | `force_stage`, `pressure_stage`, `pressure_force_stage` | samples each | Unsigned ordinals within the step of the latest force, latest piston kick and force used in that kick |
+
+Both `pressure` and the diagonal of `pressure_tensor` include the [mechanical cutoff correction](model/builtins.md#pressure-at-a-hard-cutoff) once. Both virial records remain affine energy derivatives. The coefficient has units of hartree bohr³. For splits with two forces, the last `force_cell` can differ from the cell that supplied the correction. On import the target model and the imported cell determine the new correction.
 
 Stage numbers start at zero on every run. Each completed NPT step has one or two force evaluations and two piston kicks. The last kick uses the first force. The [operation table](solvers/npt.md#complete-steps) specifies which records can refer to a different cell. For example, `OCDAB` uses the earlier derivative with the final volume, then updates the force record. `GROMACS_vv` changes the cell between its force evaluation and its last piston kick.
 

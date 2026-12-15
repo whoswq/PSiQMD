@@ -18,7 +18,7 @@ exe="$PWD/build/stage/bin/psipimd"
 
 The build-tree executable is `build/psipimd`. To configure a separate PIMD-only tree, add `-DPSINAD_BUILD_CXX_BACKENDS=OFF -DPSINAD_BUILD_SHARED_LIB=OFF` with the default static NAD library option left off. The PIMD executable requires the `thirdpart/gflags` and `thirdpart/glog` submodules. The full PIMD test suite also needs `thirdpart/Eigen`, NumPy and h5py. The JSON header and license are in the repository. Set `-DPSIPIMD_BUILD=OFF` to omit PIMD from an NAD build.
 
-[GeneralFF](../doc_design/model/generalff.md) includes direct Ewald in every PIMD build. To enable compressed PME, install the double-precision FFTW library and headers and use an OpenMP-capable C++ compiler. Add `-DPSIPIMD_ENABLE_HELPME=ON` to the CMake configure command. This build also installs the helPME license. Select `"electrostatics_backend": "pme"` under `model` to use it. The [constant-pressure example](md.md#run-at-constant-pressure) uses direct Ewald and runs in either build. For tilted cells both backends use the current lattice with fixed reciprocal settings. Check [mesh convergence](../doc_design/model/generalff.md#verification) before using this backend for quantitative comparisons.
+[GeneralFF](../doc_design/model/generalff.md) and [flexible water](builtins.md#supply-water-data) include direct Ewald in every PIMD build. To enable compressed PME, install the double-precision FFTW library and headers and use an OpenMP-capable C++ compiler. Add `-DPSIPIMD_ENABLE_HELPME=ON` to the CMake configure command. This build also installs the helPME license. Select `"electrostatics_backend": "pme"` under `model` to use it. The [constant-pressure example](md.md#run-at-constant-pressure) uses direct Ewald and runs in either build. For tilted cells both backends use the current lattice with fixed reciprocal settings. Check [mesh convergence](../doc_design/model/generalff.md#verification) before using this backend for quantitative comparisons.
 
 ## Try an input
 
@@ -49,7 +49,7 @@ Expect two batches. Ranks 0 and 1 own trajectory 0 in the first batch and trajec
 
 ## Check an opendf input
 
-Use `-p` to select the original JSON file. Only the layout counts below are interpreted. Check the effective mode in the log, especially when omitting `-para_flag` on multiple ranks. The snapshot retains model and solver fields even if their values would be invalid for a calculation. It contains no trajectory state.
+For dynamics, first [convert the model and solver fields](builtins.md#convert-an-opendf-input). For a layout check, use `-p` to select the original JSON file. Only the layout counts below are interpreted. Check the effective mode in the log, especially when omitting `-para_flag` on multiple ranks. The snapshot retains model and solver fields even if their values would be invalid for a calculation. It contains no trajectory state.
 
 ## Choose a layout
 

@@ -13,6 +13,7 @@
 | 分段执行 | [随机流](../../../../src/pimd/core/math/random.h)、[输出进度](../../../../src/pimd/core/state/Trajectory.h)与[恢复接口](../../../../src/pimd/solver/md/io/MdIO.h) | [restart.cpp](../../../../tests/pimd/core/restart.cpp) 比较连续与分段运行的随机流，检查采样、保存和失败边界 |
 | 模块注册 | [模型](../../../../src/pimd/model/ModelFactory.cpp)和[求解器](../../../../src/pimd/solver/SolverFactory.cpp)按名称绑定 | [registry.cpp](../../../../tests/pimd/runtime/registry.cpp) 验证模型和求解器的工厂路径 |
 | 经典 MD | [小分子势能](model/smallmol.md)与[定盒积分器](solvers/md.md) | [状态测试](../../../../tests/pimd/md/md_state.cpp)检查参数、初始压力和数据布局。[NVE](../../../../tests/pimd/md/md_nve.cpp) 和 [NVT](../../../../tests/pimd/md/md_nvt.cpp) 检查能量误差和采样分布 |
+| 内置势 | [对势、柔性水和解析势](model/builtins.md)按模型声明导数与晶胞能力。硬截断的平均压力修正与仿射导数分别保存 | [独立数值对照](../../../../tests/pimd/fluids/reference.py)与[轨迹回归](../../../../tests/pimd/fluids/dynamics.py) |
 | 周期力场 | [GeneralFF](model/generalff.md) 在正交和三斜晶胞下提供势能、梯度和仿射维里 | [单点检查](../../../../tests/pimd/generalff/periodic.cpp) 覆盖能量、导数与变胞求值。[轨迹检查](../../../../tests/pimd/generalff/periodic.py) 覆盖固定晶胞 NVE、NVT 和跨布局重启 |
 | 经典 NPT | [九种分裂](solvers/npt.md)共用各向同性、对角和上三角晶胞的压浴操作 | [逐子步对照](../../../../tests/pimd/md/npt_reference.cpp)、[分布检验](../../../../tests/pimd/md/npt_ensemble.cpp)和[检查点恢复](../../../../tests/pimd/md/npt_restart.cpp)分别验证传播顺序、系综和重启 |
 | 文件恢复 | [版本 3 和 4 的轨迹与检查点](md-files.md) | [md.py](../../../../tests/pimd/md/md.py) 检查字段选择、初态导入和跨布局恢复随机流。[hdf5.cpp](../../../../tests/pimd/md/hdf5.cpp) 检查不完整文件和写入失败 |
@@ -30,8 +31,8 @@
 | 字段 | 约定 |
 | --- | --- |
 | `system` | `dimension` 为正整数，显式体系用 `physical_mass` 按分量给出正的有限质量，或用 `isotopes` 按原子给出标签。内置小分子可用 `reader=smallmol` 并指定 `isotopes`。质量与坐标的[单位和同位素规则](units.md)在初始化时生效。可给出每个原子的 `atom_types` 和从零编号的 `bonds` 索引对 |
-| `model` | 可执行程序读取一个模型。`type=smallmol` 配合 `species` 选择分子。`type=generalff` 配合 `system.reader=generalff` 读取拓扑、质量和参考构型。环聚合物的输入测试还允许用 `parameters` 声明有限标量参数 |
-| `initialization` | 单个实空间构型的 `position`，可附 `momentum` 和 `cell`，均为按行展开的数组。仅导入位置时可单独初始化动量。两类模型均支持参考构型、零动量和热抽样。新建定盒轨迹时，`cell` 须与参考晶胞一致。NPT 可另给满足几何约束的初始晶胞，坐标按原值使用 |
+| `model` | 可执行程序读取一个模型。`type=smallmol` 配合 `species` 选择分子。`type=generalff` 配合 `system.reader=generalff` 读取拓扑、质量和参考构型。[内置势](../doc_guide/builtins.md)用与 `model.type` 同名的 `system.reader` 选择默认体系。环聚合物的输入测试还允许用 `parameters` 声明有限标量参数 |
+| `initialization` | 单个实空间构型的 `position`，可附 `momentum` 和 `cell`，均为按行展开的数组。仅导入位置时可单独初始化动量。内置模型支持参考构型、零动量和热抽样。新建定盒轨迹时，`cell` 须与参考晶胞一致。NPT 可另给满足几何约束的初始晶胞，坐标按原值使用 |
 | `solver` | `method=md` 要求 `nbead=1` 和 `representation=cartesian`。对于 `method=pimd`，可声明 `primitive`、`staging` 或 `normal_mode`。还需给出 `action`、`integrator` 和正的 `dt`。NPT 可省略 `integrator`，默认采用 `OACDB`。数值时间步按原子单位解释，字符串接受 `au`、`fs`、`ps` 或 `ns`。按 [CODATA 2022](units.md#codata-2022) 换算，1 fs 约为 41.34137333517015 个原子时间单位 |
 | `thermostat` | Langevin 的 `gamma` 接受逆原子时间、`fs^-1` 或 `ps^-1`。热浴与初始化的 `temperature` 可用 K 或[热能单位](../doc_guide/md.md#units-and-isotopes) |
 | `barostat` | [NPT 输入](../doc_guide/md.md#run-at-constant-pressure)指定外压、标量活塞质量和活塞热浴。`type` 可选 `isotropic` 或 `flexible`。柔性晶胞可选 `Diag` 或 `Upper`，仅 `Upper` 可指定 `MTK` 或 `QR` 测度。两种热浴共用目标温度，各自的 `interval` 默认为 1 |

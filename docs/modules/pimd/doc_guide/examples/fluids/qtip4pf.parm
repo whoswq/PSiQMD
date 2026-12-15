@@ -1,0 +1,14 @@
+sigma_OO 3.1589
+epsilon_OO 0.1852
+q_H 0.5564
+q_M -1.1128
+gamma 0.73612
+D_r 116.09
+alpha_r 2.287
+r_eq 0.9419
+theta_eq_deg 107.4
+k_theta 87.85
+alpha_ewald 0.35
+rcut 9.0
+kmax 7
+skin 2.0

@@ -1,12 +1,29 @@
 #include "model/ModelFactory.h"
 
+#include "model/analytic/AnalyticModel.h"
 #include "model/generalff/GeneralFFModel.h"
+#include "model/molecular_pes/PeroxideReference.h"
 #include "model/molecular_pes/SmallMoleculeModel.h"
+#include "model/pair/LennardJonesModel.h"
+#include "model/pair/LiquidNeModel.h"
+#include "model/pair/SilveraGoldmanModel.h"
+#include "model/water/FlexibleWaterModel.h"
 
 namespace psiqmd::pimd {
 
 std::unique_ptr<AbstractModel> create_model(const input::Json& section) {
     const auto type = input::name(section.at("type"), "model.type");
+    if (type == "md1d" || type == "oho" || type == "cosine") { return create_analytic_model(section); }
+    if (type == "liquidne") { return std::make_unique<LiquidNeModel>(section); }
+    if (type == "lj") { return std::make_unique<LennardJonesModel>(section); }
+    if (type == "sg") { return std::make_unique<SilveraGoldmanModel>(section); }
+    if (type == "h2o2_kch") {
+        input::fields(section, "model", {"type"});
+        return std::make_unique<PeroxideReference>();
+    }
+    if (type == "spcfw_intramolecular" || type == "water_spcfw" || type == "water_qtip4pf") {
+        return std::make_unique<FlexibleWaterModel>(section);
+    }
     if (type == "generalff") { return std::make_unique<GeneralFFModel>(section); }
     if (type == "smallmol") {
         input::fields(section, "model", {"type", "species"});

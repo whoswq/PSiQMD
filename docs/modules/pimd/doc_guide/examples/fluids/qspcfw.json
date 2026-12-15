@@ -1,0 +1,68 @@
+{
+    "system": {
+        "reader": "water_spcfw"
+    },
+    "model": {
+        "type": "water_spcfw",
+        "input_xyz": "docs/modules/pimd/doc_guide/examples/fluids/water.xyz",
+        "electrostatics_backend": "ewald",
+        "input_parm": "docs/modules/pimd/doc_guide/examples/fluids/qspcfw.parm"
+    },
+    "initialization": {
+        "position": "reference",
+        "momentum": "thermal"
+    },
+    "solver": {
+        "method": "md",
+        "nbead": 1,
+        "representation": "cartesian",
+        "action": "classical",
+        "integrator": "U_Middle",
+        "dt": "0.25 fs"
+    },
+    "thermostat": {
+        "type": "langevin",
+        "temperature": "300 K",
+        "gamma": "0.01 fs^-1",
+        "interval": 1
+    },
+    "barostat": {
+        "type": "flexible",
+        "constraint": "Upper",
+        "measure": "MTK",
+        "pressure": "1 bar",
+        "mass": 100000000,
+        "pin_type": "Ek",
+        "thermostat": {
+            "type": "langevin",
+            "gamma": "0.001 fs^-1",
+            "interval": 1
+        }
+    },
+    "control": {
+        "type": "time_evolution",
+        "ntraj": 1,
+        "nstep": 10,
+        "initial_sample": true,
+        "sample_interval": 1
+    },
+    "estimators": [
+        "potential_energy",
+        "kinetic_energy",
+        "total_energy",
+        "pressure",
+        "volume"
+    ],
+    "random": {
+        "seed": 2026
+    },
+    "output": {
+        "frame_fields": [
+            "position",
+            "momentum",
+            "gradient"
+        ],
+        "frame_interval": 1,
+        "checkpoint_interval": 5
+    }
+}
