@@ -6,6 +6,7 @@
 #include "../check.h"
 #include "TestEvaluation.h"
 #include "solver/barostat/Flexible.h"
+#include "solver/barostat/Isotropic.h"
 #include "solver/md/NptIntegrator.h"
 
 namespace {
@@ -13,6 +14,31 @@ using namespace psiqmd::pimd;
 
 void near(Real actual, long double expected) {
     check(std::abs(actual - expected) <= 1e-12L * (1 + std::abs(expected)), "matrix function");
+}
+
+// With zero initial value and unit source, each unit-duration substep isolates phi1(z).
+// Integrate the series for exp(s z) over 0 <= s <= 1 independently of the branch.
+// For |z| <= 0.5 the tail after z^16/17! is at most (0.5^17/18!) / (1 - 0.5/19) < 1.3e-21.
+void isotropic_source(Real z) {
+    long double expected = 1;
+    long double term     = 1;
+    for (int k = 1; k <= 16; ++k) {
+        term *= static_cast<long double>(z) / (k + 1);
+        expected += term;
+    }
+
+    ParticleState atom(3);
+    atom.momentum[0] = 1;
+    isotropic_drift(atom, Array(3, 1), z, 1);
+    isotropic_kick(atom.momentum, Array{0, 1, 0}, z, 1);
+
+    // With a wider reference, resolve the final rounding near one in the Taylor branch.
+    // Allow for library and division errors outside it and for a same-precision reference.
+    constexpr bool    wider     = std::numeric_limits<long double>::digits > std::numeric_limits<Real>::digits;
+    const long double factor    = wider && std::abs(z) <= 1e-2 ? 0.55L : 4.L;
+    const long double tolerance = z == 0 ? 0 : factor * std::numeric_limits<Real>::epsilon() * expected;
+    check(std::abs(atom.position[0] - expected) <= tolerance, "isotropic drift source");
+    check(std::abs(atom.momentum[1] + expected) <= tolerance, "isotropic kick source");
 }
 
 // Z = r I + N, N^3 = 0. The two shear entries give a nonzero quadratic term.
@@ -131,6 +157,12 @@ void shear_step(const std::string& method) {
 }  // namespace
 
 int main() {
+    constexpr Real cutoff = 1e-2;
+    for (Real z : {0., 1e-18, 1e-15, 1e-12, 1e-8, 1e-6, 1e-4, std::nextafter(cutoff, 0.), cutoff,
+                   std::nextafter(cutoff, 1.), 0.5}) {
+        isotropic_source(z);
+        isotropic_source(-z);
+    }
     jordan(0, 0, 0);
     jordan(0, -1, 2);
     jordan(0, 128, -32);
