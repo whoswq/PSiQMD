@@ -36,6 +36,8 @@ The [built-in model contract](doc_design/model/builtins.md) describes pair poten
 
 The [GeneralFF contract](doc_design/model/generalff.md) covers AMBER and GROMACS input, direct Ewald, optional helPME and the affine virial. The [OpenMM comparison](doc_design/model/generalff-openmm.md) separates force-field and trajectory errors in five periodic systems. Try the [periodic NVE](doc_guide/examples/generalff-nve.json), [periodic NVT](doc_guide/examples/generalff-nvt.json) and [periodic NPT](doc_guide/examples/generalff-npt.json) examples from the [MD guide](doc_guide/md.md#run-a-periodic-system).
 
+The [PACE contract](doc_design/model/pace.md) covers the optional libpace build, periodic ACE inputs, pressure derivatives and LAMMPS comparisons.
+
 ### Solvers
 
 The [closed-path solver and v5 files](doc_design/solvers/pathintegral.md) cover NVT, NPT, pressure stages, high-order actions, PPI measurements and momentum conversion at import.

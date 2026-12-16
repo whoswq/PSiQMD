@@ -7,6 +7,17 @@
 
 int main() {
     using namespace psiqmd::pimd;
+    const auto disabled = [](const char* type, const char* diagnostic) {
+        reject(diagnostic, [&] {
+            create_model({
+                {"type", type}
+            });
+        });
+    };
+    if (!PSIPIMD_ENABLE_PACE) {
+        disabled("pace", "PSIPIMD_ENABLE_PACE");
+        disabled("water_pace", "PSIPIMD_ENABLE_PACE");
+    }
     auto root = input::read_json(R"({
         "model":{"type":"smallmol","species":"#h2o"},
         "system":{"reader":"smallmol"},

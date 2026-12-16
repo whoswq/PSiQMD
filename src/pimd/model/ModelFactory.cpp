@@ -9,7 +9,17 @@
 #include "model/pair/SilveraGoldmanModel.h"
 #include "model/water/FlexibleWaterModel.h"
 
+#if PSIPIMD_ENABLE_PACE
+#include "model/pace/PaceModel.h"
+#endif
+
 namespace psiqmd::pimd {
+
+namespace {
+[[maybe_unused, noreturn]] void disabled(const std::string& type, const char* option) {
+    throw std::invalid_argument("model.type " + type + " requires a build with -DPSIPIMD_ENABLE_" + option + "=ON");
+}
+}  // namespace
 
 std::unique_ptr<AbstractModel> create_model(const input::Json& section) {
     const auto type = input::name(section.at("type"), "model.type");
@@ -28,6 +38,13 @@ std::unique_ptr<AbstractModel> create_model(const input::Json& section) {
     if (type == "smallmol") {
         input::fields(section, "model", {"type", "species"});
         return std::make_unique<SmallMoleculeModel>(parse_species(input::name(section.at("species"), "model.species")));
+    }
+    if (type == "pace" || type == "water_pace") {
+#if PSIPIMD_ENABLE_PACE
+        return std::make_unique<PaceModel>(section);
+#else
+        disabled(type, "PACE");
+#endif
     }
     throw std::invalid_argument("unsupported model.type " + type);
 }

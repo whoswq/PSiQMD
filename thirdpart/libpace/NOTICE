@@ -1,0 +1,6 @@
+The upstream sources are the libpace v.2025.12.4.p1 snapshot bundled with
+opendf 5cb1cca7, from https://github.com/ICAMS/lammps-user-pace.
+
+The libpace license is in upstream/LICENSE. The respective notices and
+licenses of its bundled dependencies are in upstream/cnpy/LICENSE,
+upstream/wigner-cpp/LICENSE and upstream/yaml-cpp/LICENSE.

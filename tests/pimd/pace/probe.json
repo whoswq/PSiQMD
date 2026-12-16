@@ -1,0 +1,8 @@
+{
+    "ace_file": "probe.yace",
+    "gate": "per H nearest O",
+    "core_eV": 0.8,
+    "inner_A": 0.75,
+    "outer_A": 1.25,
+    "energy_offset_eV_water": -10
+}

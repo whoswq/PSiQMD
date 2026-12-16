@@ -1,0 +1,7 @@
+{
+  "gate": "per H nearest O",
+  "core_eV": 1e309,
+  "inner_A": 0.4,
+  "outer_A": 0.6,
+  "ace_file": "unused.yace"
+}
