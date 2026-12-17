@@ -321,6 +321,24 @@ void check_openmm(Json section, const Json& reference) {
     }
 }
 
+// At fixed cutoff and converged reciprocal range the split can vary without
+// changing the neutral chain's total, including exclusions and scaled 1-4 pairs.
+void check_ewald_split(Json section) {
+    section["dispersion_correction"] = false;
+    section["ewald_kmax"]            = 20;
+    section["ewald_alpha"]           = .50;  // inverse angstrom
+    auto       first                 = create_model(section);
+    const auto x                     = first->reference_position();
+    const auto cell                  = first->reference_cell();
+    const auto reference             = evaluate(*first, x, cell);
+    section["ewald_alpha"]           = .62;
+    auto       second                = create_model(section);
+    const auto actual                = evaluate(*second, x, cell);
+    close_value(actual.energy, reference.energy, 1e-7, "Ewald split energy");
+    compare(actual.gradient, reference.gradient, 1e-8, "Ewald split gradient");
+    compare(actual.virial, reference.virial, 1e-6, "Ewald split affine derivative");
+}
+
 void check_pme(Json section) {
     section["ewald_kmax"]             = 12;
     section["dispersion_correction"]  = false;
@@ -512,6 +530,7 @@ int main(int argc, char** argv) {
     check_bead_lists(section);
     check_outputs(*model);
     check_openmm(section, read(base + ".ref.json"));
+    check_ewald_split(section);
     check_pme(section);
     check_triclinic(section);
     const auto root = fs::temp_directory_path() /

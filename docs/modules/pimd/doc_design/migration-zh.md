@@ -1,6 +1,6 @@
 # opendf 到 PSiQMD 的迁移进度
 
-截至 2026-12-16，[求解器工厂](../../../../src/pimd/solver/SolverFactory.cpp)已注册经典单珠 `md` 和闭合路径 `pimd`。每次计算使用一个[物理模型](../../../../src/pimd/model/ModelFactory.cpp)。
+截至 2026-12-17，[求解器工厂](../../../../src/pimd/solver/SolverFactory.cpp)已注册经典单珠 `md` 和闭合路径 `pimd`。每次计算使用一个[物理模型](../../../../src/pimd/model/ModelFactory.cpp)。
 
 前四阶段已完成。第一、二阶段完成了 [PIMD 启动与 MPI 分组](runtime.md)以及 [NAD 目录迁移与原有 MPI 行为恢复](../../nad/doc_design/overview.md#mpi-and-trajectory-state)。第三阶段建立了[状态、求值和轨迹控制接口](contracts-zh.md)。第四阶段接入了六种小分子势、经典定盒 MD 和 HDF5 文件读写。此后新增了经典 NPT、周期力场、流体和解析势。
 
@@ -41,4 +41,4 @@
 
 按[运行时检查流程](runtime.md#failure-handling-and-checks)分别构建 `PSIPIMD_ENABLE_HELPME=OFF` 和 `ON`，执行 `pimd_` 开头的 CTest 用例。五个后端默认关闭。按[外部势构建说明](../doc_guide/external.md#build-and-check)启用后，[命令行测试](../../../../tests/pimd/runtime/external.py)还会检查批量与单构型结果、空分片、重启和工作进程报错。[多珠求值测试](../../../../tests/pimd/parallel/group_evaluation.cpp)验证分片和通信，[路径积分测试](../../../../tests/pimd/pathintegral/dynamics.py)验证轨迹、估计量、跨表示导入和随机流。
 
-本次验证中，关闭五个后端和 helPME 时 62 项全部通过。启用五个后端并提供水、铜两个 PACE 势文件时，helPME 开关两种配置均通过 82 项，因没有可用的 CUDA 设备各跳过 1 项。单独启用每个后端、使用外部安装的 libpace 以及安装后的程序也已分别检查。
+参照 opendf `44dc47bd` 补充了[静电核与分裂参数](model/generalff.md#verification)、[流体截断与电荷近邻](model/builtins.md#verification)、[高阶作用量、PPI 和刚性弹簧](solvers/pathintegral.md#verification)的数值检查。关闭五个后端和 helPME 时 64 项全部通过。启用五个后端和 helPME 并提供水、铜两个 PACE 势文件时，84 项通过，因没有可用的 CUDA 设备跳过 1 项。此前还分别检查过单独启用每个后端、使用外部安装的 libpace 以及安装后的程序。

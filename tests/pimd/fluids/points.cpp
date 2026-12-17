@@ -55,6 +55,7 @@ Json run(const Json& request) {
         results.push_back(evaluate(*model, point.value("position", initial), h));
     }
     return {
+        {"cutoff",      model->parameters().at("r_cutoff")  },
         {"points",      results                             },
         {"mass",        system.physical_mass                },
         {"cell",        cell                                },

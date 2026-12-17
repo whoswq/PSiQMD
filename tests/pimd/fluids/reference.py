@@ -41,7 +41,7 @@ def angle(a, b):
     return math.acos(a @ b / (norm(a) * norm(b)))
 
 
-def water(name, x, h):
+def water(name, x, h, short_range=False):
     # Work directly in the parameter files' kcal/mol and Angstrom units.
     x, h = x * ANG, h * ANG
     tip = name == "qtip4pf"
@@ -54,6 +54,8 @@ def water(name, x, h):
     else:
         r0, theta, bend, q, gamma = 1.012, 113.24, 75.9, .41, 1.
         sigma, eps, rc, alpha, kmax = 3.165492, .1554253, 10., .25, 6
+    if short_range:
+        rc, kmax = 4., 0
     sites = x.copy()
     energy = 0.
     for i in range(0, len(x), 3):
@@ -177,6 +179,99 @@ def check_model(name):
             assert_allclose(out["energy"], pair(name, p, h, tail, False), atol=1e-15, rtol=1e-12)
 
 
+def radial(name, r):
+    """Differentiate the selected smooth branch by complex step, in atomic units."""
+    z = complex(r, 1e-20)
+    if name == "sg":
+        if r >= 16:
+            return 0., 0.
+        damping = np.exp(-(8.32/z - 1)**2) if r < 8.32 else 1.
+        value = np.exp(1.713 - 1.5671*z - .00993*z*z) + damping * (
+            -12.14/z**6 - 215.2/z**8 + 143.1/z**9 - 4813.9/z**10)
+    elif name == "ne":
+        t = z * ANG / .529177
+        value = (148.735474*np.exp(-2.3520917*t) + 37497.54/t**12
+                 - 5160.348/t**10 - 8.3724779/t**8 - 6.8028878/t**6)
+    else:
+        if r >= 4:
+            return 0., 0.
+        value = 4*1.7*((1.1/z)**12 - (1.1/z)**6)
+        if name == "lj" and r > 3:
+            value *= (4-z)**2 * (1+2*(z-3))
+    return value.real, value.imag / z.imag
+
+
+def isolated_pair(out, r, reference):
+    energy, slope = reference
+    g = np.zeros(len(out["gradient"]))
+    g[0], g[3] = -slope, slope
+    for key, expected in (("energy", energy), ("gradient", g),
+                          ("virial", np.diag([r*slope, 0, 0]).ravel())):
+        assert_allclose(out[key], expected, atol=2e-16, rtol=2e-12, err_msg=f"{key} at r={r}")
+
+
+def radial_boundaries(name):
+    # opendf LJPairKernel and SGPairKernel, through the full neighbor list.
+    h = np.eye(3) * 40
+    model = dict(type="sg" if name == "sg" else "lj", natom=2, cell=h.ravel().tolist(),
+                 mass=1., tail_correction=False)
+    if name == "sg":
+        edges, interior = (8.32, 16.), 5.
+    else:
+        model.update(epsilon=1.7, sigma=1.1, hard_cutoff=name == "hard", soft_cutoff=3., r_cutoff=4.)
+        edges, interior = (3., 4.), 3.5
+    radii = [r for a in edges for r in (a-.01, np.nextafter(a, 0.), a, np.nextafter(a, np.inf), a+.01)]
+    steps = (.01, .005, .0025)
+    center = len(radii)
+    radii += [interior] + [interior + sign*step for step in steps for sign in (1, -1)]
+    points = [point(np.array([[0., 0., 0.], [r, 0., 0.]]), h) for r in radii]
+    values = evaluate(model, points)["points"]
+    for r, out in zip(radii, values):
+        isolated_pair(out, r, radial(name, r))
+    # Never straddle the switch or a hard cutoff with a centered difference.
+    errors = []
+    displaced = values[center+1:]
+    for step, plus, minus in zip(steps, displaced[::2], displaced[1::2]):
+        fd = (plus["energy"] - minus["energy"]) / (2*step)
+        errors.append(abs(fd - values[center]["gradient"][3]))
+    ratios = np.array(errors[1:]) / errors[:-1]
+    assert np.all((ratios > .23) & (ratios < .27)), (name, errors)
+
+
+def neon_limits(model, h, cutoff, x, base):
+    # Keep the 214 coincident spectators outside both cutoff spheres. Use the
+    # resolved binary64 cutoff after checking its physical length independently.
+    assert_allclose(cutoff * ANG, 2.5 * 2.83834, atol=0, rtol=1e-15)
+    sites = np.zeros_like(x)
+    sites[2:, 1] = h[1, 1]/2
+    radii = (np.nextafter(cutoff, 0.), cutoff, np.nextafter(cutoff, np.inf), 0.)
+    points = []
+    for r in radii:
+        sites[1, 0] = r
+        points.append(point(sites, h))
+    for r, out in zip(radii, evaluate(model, points)["points"]):
+        isolated_pair(out, r, radial("ne", r) if 0 < r < cutoff else (0., 0.))
+
+    shifted = x.copy()
+    shifted[::2] += h[:, 0]
+    shifted[1::2] -= h[:, 1]
+    moved = evaluate(model, [point(shifted, h), point(x[::-1], h)])["points"]
+    for out, order in zip(moved, (1, -1)):
+        for field in ("energy", "virial"):
+            assert_allclose(out[field], base[field], atol=1e-12, rtol=1e-12)
+        assert_allclose(np.reshape(out["gradient"], (-1, 3))[::order],
+                        np.reshape(base["gradient"], (-1, 3)), atol=1e-12, rtol=1e-12)
+    for k in (0, 7, 99):
+        errors = []
+        for step in (.02, .01, .005):
+            delta = np.zeros_like(x)
+            delta.flat[k] = step
+            plus, minus = evaluate(model, [point(x+delta, h), point(x-delta, h)])["points"]
+            fd = (plus["energy"] - minus["energy"]) / (2*step)
+            errors.append(abs(fd - base["gradient"][k]))
+        assert max(errors) < 2e-8 and errors[2] < .4*errors[0] + 5e-12, (k, errors)
+
+
 def neon():
     model = example("liquidne")
     data = evaluate(model, [])
@@ -187,6 +282,7 @@ def neon():
     assert_allclose(data["position"], expected.ravel(), rtol=1e-14)
     x = expected + .012 * scale * np.sin(.71*np.arange(1, 649)).reshape(-1, 3)
     out = evaluate(model, [point(x, h)])["points"][0]
+    neon_limits(model, h, data["cutoff"], x, out)
     assert_allclose(out["energy"], OLD["ne"]["energy"], atol=1e-12, rtol=1e-12)
     assert_allclose(out["gradient"], np.array(OLD["ne"]["gradient"])/scale, atol=1e-12, rtol=1e-12)
     i, j = np.triu_indices(216, 1)
@@ -269,6 +365,24 @@ def water_cutoff():
         assert_allclose(out["energy"], water("qtip4pf", y, h), atol=1e-11, rtol=1e-10)
 
 
+def water_charge_neighbors():
+    # Short real-space range isolates intermolecular charge pairs outside the
+    # oxygen list. At 4.27 A the two q-TIP4P/F M sites are only 3.95 A apart.
+    h = np.eye(3) * (20 / ANG)
+    with tempfile.TemporaryDirectory() as tmp:
+        settings = Path(tmp) / "short.parm"
+        for name in WATER:
+            model = example(name)
+            base = (ROOT / model["input_parm"]).read_text() if "input_parm" in model else ""
+            settings.write_text(base + "\nrcut 4.0\nskin 0.25\nkmax 0\n")
+            model["input_parm"] = str(settings)
+            separation = 4.27 if name == "qtip4pf" else 5.5
+            a = np.array([[0., 0., 0.], [1.2, 0., 0.], [0., 1., 0.]])
+            b = a * [-1, 1, 1] + [separation, 0., 0.]
+            x = np.vstack((a, b)) / ANG
+            finite_difference(model, lambda r, box: water(name, r, box, short_range=True), x, h)
+
+
 def invalid_water_inputs():
     model = example("spcfw")
     data = evaluate(model, [])
@@ -289,8 +403,11 @@ def invalid_water_inputs():
 if __name__ == "__main__":
     for key in ("lj", "hard", "sg", *WATER):
         check_model(key)
+    for key in ("lj", "hard", "sg"):
+        radial_boundaries(key)
     neon()
     units_and_inputs()
     moving_box()
     water_cutoff()
+    water_charge_neighbors()
     invalid_water_inputs()
