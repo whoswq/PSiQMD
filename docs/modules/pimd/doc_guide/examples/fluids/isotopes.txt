@@ -1,0 +1,3 @@
+# One label per real atom in water.xyz order
+16O 2H 2H
+16O 1H 1H

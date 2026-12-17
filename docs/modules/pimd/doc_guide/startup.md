@@ -6,6 +6,8 @@ Use `psipimd` to check an input and see which MPI ranks would own each trajector
 
 Use CMake 3.22 or newer for the bundled glog, C, C++17 and Fortran compilers, the HDF5 C library (serial suffices), Python 3 and an MPI installation with its matching launcher. Run these commands from the repository root. The `pimd` install component installs the executable and the bundled JSON and HighFive licenses. Set `-DHDF5_ROOT=/prefix` if CMake cannot find the HDF5 installation. Building the `psipimd` target suffices.
 
+To enable MBX, PACE, Python callbacks, PyOpenMM or QM, add the [external potential options](external.md#build-and-check) at configuration time. Each option defaults to `OFF`.
+
 For frequent checkpoints or many short trajectories, see the [HDF5 version note](../doc_design/md-files.md). Serial HDF5 1.14.4-3 kept memory stable in the repeated file tests.
 
 ```sh

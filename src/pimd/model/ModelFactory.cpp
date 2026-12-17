@@ -2,15 +2,22 @@
 
 #include "model/analytic/AnalyticModel.h"
 #include "model/generalff/GeneralFFModel.h"
-#include "model/molecular_pes/PeroxideReference.h"
 #include "model/molecular_pes/SmallMoleculeModel.h"
 #include "model/pair/LennardJonesModel.h"
 #include "model/pair/LiquidNeModel.h"
 #include "model/pair/SilveraGoldmanModel.h"
 #include "model/water/FlexibleWaterModel.h"
-
+#if PSIPIMD_ENABLE_MBX
+#include "model/mbx/MbxModel.h"
+#endif
 #if PSIPIMD_ENABLE_PACE
 #include "model/pace/PaceModel.h"
+#endif
+#if PSIPIMD_ENABLE_PYTHON || PSIPIMD_ENABLE_PYOPENMM
+#include "model/python/PythonModel.h"
+#endif
+#if PSIPIMD_ENABLE_QM
+#include "model/qm/QmModel.h"
 #endif
 
 namespace psiqmd::pimd {
@@ -21,23 +28,26 @@ namespace {
 }
 }  // namespace
 
-std::unique_ptr<AbstractModel> create_model(const input::Json& section) {
+std::unique_ptr<AbstractModel> create_model(const input::Json& section, const ModelContext& context) {
     const auto type = input::name(section.at("type"), "model.type");
     if (type == "md1d" || type == "oho" || type == "cosine") { return create_analytic_model(section); }
     if (type == "liquidne") { return std::make_unique<LiquidNeModel>(section); }
     if (type == "lj") { return std::make_unique<LennardJonesModel>(section); }
     if (type == "sg") { return std::make_unique<SilveraGoldmanModel>(section); }
-    if (type == "h2o2_kch") {
-        input::fields(section, "model", {"type"});
-        return std::make_unique<PeroxideReference>();
-    }
-    if (type == "spcfw_intramolecular" || type == "water_spcfw" || type == "water_qtip4pf") {
+    if (type == "water_spcfw" || type == "water_qtip4pf") {
         return std::make_unique<FlexibleWaterModel>(section);
     }
     if (type == "generalff") { return std::make_unique<GeneralFFModel>(section); }
     if (type == "smallmol") {
         input::fields(section, "model", {"type", "species"});
         return std::make_unique<SmallMoleculeModel>(parse_species(input::name(section.at("species"), "model.species")));
+    }
+    if (type == "mbx") {
+#if PSIPIMD_ENABLE_MBX
+        return std::make_unique<MbxModel>(section);
+#else
+        disabled(type, "MBX");
+#endif
     }
     if (type == "pace" || type == "water_pace") {
 #if PSIPIMD_ENABLE_PACE
@@ -46,34 +56,35 @@ std::unique_ptr<AbstractModel> create_model(const input::Json& section) {
         disabled(type, "PACE");
 #endif
     }
+    if (type == "BOpyff" || type == "NPTpyff") {
+#if PSIPIMD_ENABLE_PYTHON
+        return create_python_model(section);
+#else
+        disabled(type, "PYTHON");
+#endif
+    }
+    if (type == "pyopenmm") {
+#if PSIPIMD_ENABLE_PYOPENMM
+        return create_python_model(section);
+#else
+        disabled(type, "PYOPENMM");
+#endif
+    }
+    if (type == "on-the-fly-QM") {
+#if PSIPIMD_ENABLE_QM
+        return std::make_unique<QmModel>(section, context);
+#else
+        disabled(type, "QM");
+#endif
+    }
     throw std::invalid_argument("unsupported model.type " + type);
 }
 
 System read_model_system(const input::Json& section, const AbstractModel& model) {
-    auto system = model.default_system();
-    if (section.contains("reader")) {
-        input::fields(section, "system", {"reader", "isotopes"});
-        if (system.physical_mass.empty() || section.at("reader") != model.parameters().at("type")) {
-            throw std::invalid_argument("unsupported system.reader for selected model.type");
-        }
-        if (section.contains("isotopes")) {
-            if (system.atom_types.empty()) {
-                throw std::invalid_argument("system.isotopes requires model atom labels");
-            }
-            system = input::isotope_system(std::move(system), section.at("isotopes"));
-        }
-    } else {
-        // Check fixed dimensions before expanding isotope masses by the requested dimension.
-        if (section.contains("isotopes") && !system.atom_types.empty() &&
-            (section.at("dimension") != system.dimension ||
-             section.at("isotopes").size() != system.atom_types.size())) {
-            throw std::invalid_argument("system.dimension or system.isotopes count differs from the model");
-        }
-        auto explicit_system = input::read_system(section);
-        // Preserve molecular identity for file import even with bare Cartesian masses.
-        if (explicit_system.atom_types.empty()) { explicit_system.atom_types = std::move(system.atom_types); }
-        system = std::move(explicit_system);
+    if (section.contains("reader") && section.at("reader") != model.parameters().at("type")) {
+        throw std::invalid_argument("unsupported system.reader for selected model.type");
     }
+    auto system = input::read_system(section, model.default_system());
     model.validate_system(system);
     return system;
 }

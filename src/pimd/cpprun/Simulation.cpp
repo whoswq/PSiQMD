@@ -197,7 +197,9 @@ bool Simulation::initialize_solver(const std::string& snapshot, const std::strin
     MPI_Bcast(&seed, 1, MPI_UINT64_T, 0, MPI_COMM_WORLD);
     return on_each_rank(MPI_COMM_WORLD, "construct model and solver", [&] {
         // Materialize only the selected combination, once per rank and before any output.
-        auto& model = *models_.emplace_back(create_model(root.at("model")));
+        int rank;
+        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+        auto& model = *models_.emplace_back(create_model(root.at("model"), {directory, rank}));
         system_     = read_model_system(root.at("system"), model);
         solvers_.push_back(create_solver(root, system_, model, directory, seed));
     });

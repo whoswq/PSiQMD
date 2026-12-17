@@ -14,10 +14,24 @@ int main() {
             });
         });
     };
+    if (!PSIPIMD_ENABLE_MBX) { disabled("mbx", "PSIPIMD_ENABLE_MBX"); }
     if (!PSIPIMD_ENABLE_PACE) {
         disabled("pace", "PSIPIMD_ENABLE_PACE");
         disabled("water_pace", "PSIPIMD_ENABLE_PACE");
     }
+    if (!PSIPIMD_ENABLE_PYTHON) {
+        disabled("BOpyff", "PSIPIMD_ENABLE_PYTHON");
+        disabled("NPTpyff", "PSIPIMD_ENABLE_PYTHON");
+    }
+    if (!PSIPIMD_ENABLE_PYOPENMM) { disabled("pyopenmm", "PSIPIMD_ENABLE_PYOPENMM"); }
+    if (!PSIPIMD_ENABLE_QM) { disabled("on-the-fly-QM", "PSIPIMD_ENABLE_QM"); }
+    for (const auto type :
+         {"h2o2_kch", "spcfw_intramolecular", "smallmol_reference", "water_spcfw_reference", "mbx_reference"}) {
+        disabled(type, "unsupported model.type");
+    }
+    const auto peroxide = create_model(input::read_json(R"({"type":"smallmol","species":"#h2o2"})"));
+    check(peroxide->default_system().ndof() == 12 && peroxide->capabilities().max_derivative_order == 2,
+          "registered full peroxide surface");
     auto root = input::read_json(R"({
         "model":{"type":"smallmol","species":"#h2o"},
         "system":{"reader":"smallmol"},

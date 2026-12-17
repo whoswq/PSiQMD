@@ -1,0 +1,51 @@
+# Keep the MBX headers and its helPME implementation private to MbxModel.cpp.
+find_package(FFTWMod REQUIRED)
+find_package(OpenMP REQUIRED COMPONENTS CXX)
+set(CUSTOMIZED_MBX_DIR "" CACHE PATH "MBX installation with include/bblock/system.h and lib/libmbx")
+# Re-resolve both paths as a pair if a build switches to another installation.
+unset(PSIPIMD_MBX_INCLUDE_DIR CACHE)
+unset(PSIPIMD_MBX_LIBRARY CACHE)
+if(CUSTOMIZED_MBX_DIR)
+    find_path(PSIPIMD_MBX_INCLUDE_DIR bblock/system.h PATHS "${CUSTOMIZED_MBX_DIR}/include" NO_DEFAULT_PATH)
+    find_library(PSIPIMD_MBX_LIBRARY NAMES mbx PATHS "${CUSTOMIZED_MBX_DIR}/lib" "${CUSTOMIZED_MBX_DIR}/lib64" NO_DEFAULT_PATH)
+else()
+    find_path(PSIPIMD_MBX_INCLUDE_DIR bblock/system.h)
+    find_library(PSIPIMD_MBX_LIBRARY NAMES mbx)
+endif()
+if(NOT EXISTS "${PSIPIMD_MBX_INCLUDE_DIR}/bblock/system.h" OR NOT EXISTS "${PSIPIMD_MBX_LIBRARY}")
+    message(FATAL_ERROR "PSIPIMD_ENABLE_MBX requires an installed MBX. Set CUSTOMIZED_MBX_DIR to its prefix.")
+endif()
+
+# Both JSON headers use the same include guard. Check their versions before the
+# preprocessor can hide a mismatch in the type passed to System::SetUpFromJson.
+function(pimd_json_header_version header result)
+    if(NOT EXISTS "${header}")
+        message(FATAL_ERROR "Missing nlohmann/json header: ${header}")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${header}")
+    file(STRINGS "${header}" definitions REGEX "^#define NLOHMANN_JSON_VERSION_(MAJOR|MINOR|PATCH)[ \t]+[0-9]+")
+    set(version "")
+    foreach(part IN ITEMS MAJOR MINOR PATCH)
+        if(NOT definitions MATCHES "NLOHMANN_JSON_VERSION_${part}[ \t]+([0-9]+)")
+            message(FATAL_ERROR "Cannot determine the nlohmann/json version in ${header}")
+        endif()
+        list(APPEND version "${CMAKE_MATCH_1}")
+    endforeach()
+    list(JOIN version "." version)
+    set(${result} "${version}" PARENT_SCOPE)
+endfunction()
+
+pimd_json_header_version("${pimd_json_include}/nlohmann/json.hpp" pimd_json_version)
+pimd_json_header_version("${PSIPIMD_MBX_INCLUDE_DIR}/json/json.hpp" mbx_json_version)
+if(NOT mbx_json_version VERSION_EQUAL pimd_json_version)
+    message(FATAL_ERROR "MBX uses nlohmann/json ${mbx_json_version}, but PSiQMD uses ${pimd_json_version}. "
+        "Set CUSTOMIZED_MBX_DIR to an MBX installation built with nlohmann/json ${pimd_json_version}.")
+endif()
+
+add_library(pimd_mbx_library INTERFACE)
+target_include_directories(pimd_mbx_library SYSTEM INTERFACE "${PSIPIMD_MBX_INCLUDE_DIR}")
+# Headers built with the optional host MPI ABI patch include <mpi.h> for MPI_Comm.
+target_include_directories(pimd_mbx_library SYSTEM INTERFACE "$<TARGET_PROPERTY:MPIMod::MPI,INTERFACE_INCLUDE_DIRECTORIES>")
+target_link_libraries(pimd_mbx_library INTERFACE "${PSIPIMD_MBX_LIBRARY}" FFTWMod::FFTW OpenMP::OpenMP_CXX)
+add_library(pimd_mbx STATIC MbxModel.cpp)
+target_link_libraries(pimd_mbx PUBLIC pimd_core PRIVATE pimd_mbx_library)

@@ -24,13 +24,13 @@ Use the same string for `model.type` and `system.reader`. Use `initialization.po
 | `md1d` | [md1d](examples/fluids/md1d.json) | `ffflag` selects `#ho` (default), `#quartic`, `#doublewell` or `#asymmetric_anharmonic`. |
 | `oho` | [oho](examples/fluids/oho.json) | Move `model_parm.type` to `model.variant`. Choose `#fixed_oo_1d` (default), `#mobile_oo_2d` or `#three_site_collinear_3dof`. |
 | `NPTsmallmol`, `#1dcos` | [cosine](examples/fluids/cosine.json) | `mass`, `omega` and `box_length` default to one. Use a bare atomic value for angular frequency. The 1D cell stays fixed. |
-| `smallmol_reference` | [h2o2_kch](examples/fluids/h2o2_kch.json) | Isolated H–O–O–H stretch and bend reference. Select `smallmol` with `species="#h2o2"` for the full surface. |
-| `water_spcfw_reference` | [spcfw_intramolecular](examples/fluids/spcfw_intramolecular.json) | Periodic intramolecular terms only. Select `water_spcfw` for the full interaction. |
 | `smallmol`, `generalff` | [Isolated molecules](md.md#choose-the-molecule-and-ensemble), [GeneralFF](md.md#run-a-periodic-system) | Continue to use `model.species` or the topology reader. |
+
+For H₂O₂ use `model.type="smallmol"` and `model.species="#h2o2"` for the [full molecular surface](../doc_design/model/smallmol.md). Reference potentials are unsupported. The `"reference"` initialization option selects starting coordinates only.
 
 The two-cell `LennardJonesGEMD` potential is available through the [GEMD C++ API](../../../../src/pimd/model/pair/LennardJonesGemd.h). It needs two cells and a transfer coordinate per site. The [two-cell example in the test](../../../../tests/pimd/fluids/gemd.cpp) shows how to evaluate it.
 
-The periodic 3D fluids run with [NPT](md.md#run-at-constant-pressure), NVT or NVE. For fixed volume remove `barostat`, remove `pressure` and `volume` from `estimators`, and choose BAOAB or velocity Verlet as in the [ensemble guide](md.md#choose-the-molecule-and-ensemble). Remove the thermostat interval for BAOAB. For velocity Verlet remove the thermostat and supply an initialization temperature or zero momentum. The analytic and isolated models support NVE and NVT. The [model contract](../doc_design/model/builtins.md) also describes the two-cell GEMD library interface and the limits of the reference potentials.
+The periodic 3D fluids run with [NPT](md.md#run-at-constant-pressure), NVT or NVE. For fixed volume remove `barostat`, remove `pressure` and `volume` from `estimators`, and choose BAOAB or velocity Verlet as in the [ensemble guide](md.md#choose-the-molecule-and-ensemble). Remove the thermostat interval for BAOAB. For velocity Verlet remove the thermostat and supply an initialization temperature or zero momentum. The analytic and isolated models support NVE and NVT. The [model contract](../doc_design/model/builtins.md) also describes the two-cell GEMD library interface.
 
 ## Convert an opendf input
 
@@ -53,7 +53,7 @@ Bare numbers use atomic units. See [JSON units](md.md#units-and-isotopes) for st
 
 ## Supply water data
 
-Use one frame in the [XYZ format](examples/fluids/water.xyz). The first line gives the atom count. The comment contains `BOX=` followed by nine row-major entries. List O, H, H consecutively for each molecule. The lengths in this file are in Å. The reader supplies the O–H bonds and average atomic masses. To change isotopes give one label per real atom under `system.isotopes`. An explicit system must preserve the molecular order and bonds.
+Use one frame in the [XYZ format](examples/fluids/water.xyz). The first line gives the atom count. The comment contains `BOX=` followed by nine row-major entries. List O, H, H consecutively for each molecule. The lengths in this file are in Å. The reader supplies the O–H bonds and average atomic masses. To change isotopes supply [inline labels or a label file](md.md#units-and-isotopes) with one entry per real atom. For q-TIP4P/F omit the virtual site. To use custom numeric masses from an older input, expand each mass over x, y and z in `system.physical_mass`. An explicit system must preserve the molecular order and bonds.
 
 The optional parameter file contains a key and a number per line. Keys are case insensitive. Use `#` or `!` for comments. Omitted entries keep their model defaults. Lengths are in Å, energies in kcal/mol, charges in elementary charges, and reference angles in degrees unless the key ends in `_rad`. The bend stiffness is per radian squared. Charges must sum to zero per molecule. Use `water_spcfw` with the q parameters explicitly. The old `water` and `#qspcfw` names are unsupported.
 

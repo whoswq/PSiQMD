@@ -14,7 +14,7 @@ Check the exit status and look for `Classical MD completed.` in `psipimd.INFO`. 
 
 ## Choose the molecule and ensemble
 
-Set `model.species` to a key from the [atom order table](../doc_design/model/smallmol.md). Keep `system.reader` set to `smallmol` for built-in masses. You can also supply an explicit system with `dimension` set to 3 and either `physical_mass` or `isotopes`. Use an isolated molecule without a cell. The solver requires `md`, one Cartesian bead, the classical action and time evolution.
+Set `model.species` to a key from the [atom order table](../doc_design/model/smallmol.md). Keep `system.reader` set to `smallmol` for built-in masses. You can also supply an explicit system with `dimension` set to 3 and one [mass source](#units-and-isotopes). Use an isolated molecule without a cell. The solver requires `md`, one Cartesian bead, the classical action and time evolution.
 
 - Use `"position": "reference"` or a flat array in atom order, xyz per atom. Bare coordinates are in bohr. Momentum defaults to zero. Supply `"zero"`, an array of canonical momenta in atomic units or `"thermal"` for Maxwell draws.
 - For NVT use `"integrator": "BAOAB"` or `"integrator": "OBABO"` in `solver`. Both require a Langevin thermostat every step. BAOAB applies one full bath at the midpoint. OBABO applies two independent half baths at the ends. Supply the full `dt` and the physical `gamma` for either choice. Thermal initialization uses the bath temperature unless `initialization.temperature` is supplied.
@@ -90,7 +90,28 @@ To run heavy water, replace the `system` section of the [water example](examples
 }
 ```
 
-For an explicit system, use `{"dimension": 3, "isotopes": ["2H", "O", "H"]}` to substitute only the first hydrogen. Specify one label per atom in model order. A bare symbol keeps the historical default mass. A mass number selects the [explicit isotope table](../doc_design/units.md#mass-selection), which can differ slightly even for `H` and `1H`. Symbols accept either case. Use `2H` and `3H` for deuterium and tritium. The reader rejects unknown labels, leading zeros and conflicts with supplied `atom_types`. Do not combine `physical_mass` with `isotopes` or a built-in reader.
+For larger systems, put the labels in a text file. For example, replace `system` in the [two-water PIMD input](examples/qspcfw-pimd-npt.json) with this object to give the first molecule two deuterium atoms.
+
+```json
+{
+    "reader": "water_spcfw",
+    "isotope_file": "docs/modules/pimd/doc_guide/examples/fluids/isotopes.txt"
+}
+```
+
+The [label file](examples/fluids/isotopes.txt) follows the [XYZ](examples/fluids/water.xyz) order. Here each molecule uses O, H, H. The isolated `smallmol` example above uses H, O, H.
+
+```text
+# One label per real atom in water.xyz order
+16O 2H 2H
+16O 1H 1H
+```
+
+Separate labels with whitespace. Blank lines and text from `#` to the end of a line are ignored. Supply one label per real atom in input order, once for the whole system regardless of bead count. Omit counts, virtual sites and numeric mass columns. Relative paths start in the working directory. Every MPI rank must see the same file during setup.
+
+With `system.reader`, omit both isotope fields to keep the model's original masses, or set one of `isotopes` and `isotope_file`. An explicit system requires `dimension` and exactly one of `physical_mass`, `isotopes` and `isotope_file`. For example, `{"dimension": 3, "isotopes": ["2H", "O", "H"]}` replaces the first hydrogen of the isolated molecule. Supply any bonds required by the model.
+
+Symbols accept either case. A bare symbol selects the historical non-averaged mass, which can differ from the reader's mass. A mass number selects the [explicit isotope table](../doc_design/units.md#mass-selection), which can differ slightly even for `H` and `1H`. Use `2H` and `3H` for deuterium and tritium. Unknown labels, leading zeros, incorrect counts and element mismatches fail during setup.
 
 | JSON field | Accepted unit symbols |
 | --- | --- |

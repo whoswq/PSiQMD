@@ -17,6 +17,9 @@ void System::validate() const {
     if (!atom_types.empty() && atom_types.size() != atoms) {
         throw std::invalid_argument("system.atom_types requires one label per atom");
     }
+    if (!atomic_numbers.empty() && atomic_numbers.size() != atoms) {
+        throw std::invalid_argument("topology atomic_numbers requires one entry per atom");
+    }
     for (const auto& type : atom_types) {
         if (type.empty()) { throw std::invalid_argument("empty system.atom_types label"); }
     }

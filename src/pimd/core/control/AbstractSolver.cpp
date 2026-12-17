@@ -61,7 +61,7 @@ void AbstractSolver::run_trajectory(Step id) {
     current_step_    = 0;
     requests_frozen_ = true;
     for (auto& request : requests_) {
-        if (!request.evaluation.distribution_) { request.evaluation.model_.reset_evaluation_cache(); }
+        if (!request.evaluation.distribution_) { request.evaluation.model_.begin_trajectory(id); }
     }
     auto& run = initialize_trajectory(id);
     if (evaluation_failed_) { throw std::runtime_error("initial evaluation failed"); }

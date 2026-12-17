@@ -41,17 +41,6 @@ def angle(a, b):
     return math.acos(a @ b / (norm(a) * norm(b)))
 
 
-def peroxide(x, h):
-    d = np.diff(x * ANG, axis=0)
-    energy = 0
-    for i, v in enumerate(d):
-        r0, c = (1.456199, 1.08154998) if i == 1 else (0.962755, 0.86097723)
-        energy += c * (1 - r0 / norm(v))**2
-    for i in range(2):
-        energy += 0.11016112 * (angle(-d[i], d[i+1]) - math.radians(100.9059))**2
-    return energy
-
-
 def water(name, x, h):
     # Work directly in the parameter files' kcal/mol and Angstrom units.
     x, h = x * ANG, h * ANG
@@ -75,8 +64,6 @@ def water(name, x, h):
             dr = norm(v) - r0
             z = 2.287 * dr
             energy += 116.09 * (z*z - z**3 + 7*z**4/12) if tip else .5 * 1059.162 * dr**2
-    if name == "spcfw_intramolecular":
-        return energy / KCAL
     n = len(x) // 3
     for a, b in itertools.combinations(x[::3], 2):
         r = norm(a - b)
@@ -127,8 +114,6 @@ def finite_difference(model, energy, x, h):
         g = [(energy(x + dx, h) - energy(x - dx, h))/(2*step)
              for dx in (step * np.eye(x.size)).reshape(x.size, -1, 3)]
         assert_allclose(result["gradient"], g, atol=1e-7, rtol=1e-6)
-        if not h.size:
-            continue
         d = []
         for strain in (step * np.eye(9)).reshape(9, 3, 3):
             def affine(f):
@@ -284,19 +269,13 @@ def water_cutoff():
         assert_allclose(out["energy"], water("qtip4pf", y, h), atol=1e-11, rtol=1e-10)
 
 
-def auxiliary():
-    for name in ("spcfw_intramolecular", "h2o2_kch"):
-        model = example(name)
-        data = evaluate(model, [])
-        h = np.array(data["cell"])
-        x = np.reshape(data["position"], (-1, 3)) + .01*np.sin(np.arange(len(data["position"]))).reshape(-1, 3)
-        if h.size:
-            finite_difference(model, lambda r, box: water(name, r, box), x, h.reshape(3, 3))
-            x[1] = x[0] + [1., 0., 0.]
-            x[2] = x[0] + [-1., 1.e-7, 0.]
-            evaluate(model, [point(x, h)], failure=True)
-        else:
-            finite_difference(model, peroxide, x, h)
+def invalid_water_inputs():
+    model = example("spcfw")
+    data = evaluate(model, [])
+    x = np.reshape(data["position"], (-1, 3))
+    x[1] = x[0] + [1., 0., 0.]
+    x[2] = x[0] - [1., 0., 0.]
+    evaluate(model, [point(x, np.array(data["cell"]))], failure=True)
     with tempfile.TemporaryDirectory() as tmp:
         bad = Path(tmp) / "invalid"
         bad.write_text("alpha 1e-200\n")
@@ -314,4 +293,4 @@ if __name__ == "__main__":
     units_and_inputs()
     moving_box()
     water_cutoff()
-    auxiliary()
+    invalid_water_inputs()

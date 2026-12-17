@@ -1,0 +1,25 @@
+{
+    "model": {
+        "type": "pyopenmm",
+        "input_type": "#amber",
+        "input_prmtop": "tests/pimd/generalff/data/periodic_chain5.prmtop",
+        "input_inpcrd": "tests/pimd/generalff/data/periodic_chain5.inpcrd",
+        "platform": "Reference",
+        "nbdMethod": "Ewald",
+        "nbdCutoff": 0.8
+    },
+    "system": {"reader": "pyopenmm"},
+    "initialization": {"position": "reference", "momentum": "zero"},
+    "solver": {
+        "method": "md",
+        "nbead": 1,
+        "representation": "cartesian",
+        "action": "classical",
+        "integrator": "velocity_verlet",
+        "dt": "0.1 fs"
+    },
+    "control": {"type": "time_evolution", "ntraj": 1, "nstep": 2, "initial_sample": true, "sample_interval": 1},
+    "random": {"seed": 2026},
+    "estimators": ["potential_energy", "kinetic_energy", "total_energy"],
+    "output": {"frame_fields": ["position", "momentum", "gradient"], "frame_interval": 1, "checkpoint_interval": 2}
+}

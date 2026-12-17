@@ -149,9 +149,37 @@ def isotope_cases(case, root):
     data["system"] = {"dimension": 3, "isotopes": ["2H", "16O", "2H"]}
     run(data, root / "explicit_d2o")
     compare(root / "d2o", root / "explicit_d2o")
+    path = root / "water isotopes.txt"
+    path.write_text("# Sites in H-O-H order\n\n2h\t16O # one more site\n  2H")
+    for source, layout in (("reader", {"reader": "smallmol"}), ("explicit", {"dimension": 3})):
+        data["system"] = dict(layout, isotope_file=str(path))
+        run(data, root / (source + "_file"))
+        compare(root / "d2o", root / (source + "_file"))
     data["system"] = {"reader": "smallmol", "isotopes": ["H", "O", "H"]}
     run(data, root / "default_water")
     compare(root / "h2o", root / "default_water")
+
+    # Conflicts must fail before the reader attempts to open either path.
+    missing = str(root / "missing.txt")
+    for index, (system, reason) in enumerate([
+        ({"reader": "smallmol", "isotope_file": missing}, "cannot open system.isotope_file"),
+        ({"reader": "smallmol", "isotope_file": ""}, "nonempty string"),
+        ({"reader": "smallmol", "isotope_file": 3}, "nonempty string"),
+        ({"reader": "smallmol", "isotope_file": missing, "isotopes": ["H", "O", "H"]}, "exactly one"),
+        ({"dimension": 3, "isotope_file": missing, "physical_mass": [1] * 9}, "exactly one"),
+        ({"dimension": 2147483647, "isotope_file": str(path)}, "system.dimension"),
+        ({"dimension": 3, "isotope_file": str(path), "atom_types": ["O", "H", "H"]}, "isotope_file[0]"),
+    ]):
+        data["system"] = system
+        run(data, root / f"invalid_source_{index}", error=reason)
+    data["system"] = {"reader": "smallmol", "isotope_file": str(path)}
+    for index, (text, reason) in enumerate([
+        ("# no atoms\n", "one label per atom"), ("H O", "one label per atom"),
+        ("H O H H", "one label per atom"), ("H H O", "isotope_file[1]"),
+        ("H O 4H", "unknown isotope"), ("H O 02H", "invalid isotope mass number"),
+    ]):
+        path.write_text(text)
+        run(data, root / f"invalid_label_{index}", error=reason)
 
 
 def cli(case, root):
@@ -353,7 +381,9 @@ def restart(case, root):
     run(frame, root / "explicit_p", error="either restart or initialization")
 
     changed = restart_case(case, checkpoint)
-    changed["system"]["isotopes"] = ["2H", "16O", "2H"]
+    isotopes = root / "restart-masses.txt"
+    isotopes.write_text("2H 16O 2H\n")
+    changed["system"]["isotope_file"] = str(isotopes)
     changed["solver"].update(integrator="velocity_verlet", dt="0.05 fs")
     del changed["thermostat"]
     del changed["random"]
@@ -361,6 +391,8 @@ def restart(case, root):
     with h5py.File(checkpoint) as saved, h5py.File(root / "new_mass/trajectory_000000.h5") as result:
         np.testing.assert_array_equal(result["momentum"][0], saved["momentum"][:])
         d = json.loads(result.attrs["definition"])
+        expected = np.repeat([2.01410177812, 15.99491461957, 2.01410177812], 3) / 0.0005485799090441
+        np.testing.assert_array_equal(d["system"]["physical_mass"], expected)
         assert str(d["random"]["seed"]) in (root / "new_mass/psipimd.INFO").read_text()
         kinetic = (0.5 * saved["momentum"][:] ** 2 / d["system"]["physical_mass"]).sum()
         np.testing.assert_allclose(result["kinetic_energy"][0], kinetic, rtol=2e-15)

@@ -10,10 +10,6 @@
 namespace psiqmd::pimd {
 namespace {
 input::Json check_input(const input::Json& section) {
-    if (section.at("type") == "spcfw_intramolecular") {
-        input::fields(section, "model", {"type", "input_xyz", "input_parm"});
-        return section;
-    }
     input::fields(section, "model",
                   {"type", "input_xyz", "input_parm", "electrostatics_backend", "helpme_spline_order", "helpme_grid_a",
                    "helpme_grid_b", "helpme_grid_c", "helpme_threads"});
@@ -25,15 +21,12 @@ FlexibleWaterModel::FlexibleWaterModel(const input::Json& section)
     : metadata_(check_input(section)),
       parameters_(water::read_parameters(metadata_)),
       initial_(water::read_xyz(input::name(section.at("input_xyz"), "model.input_xyz"))),
-      tail_(parameters_.intramolecular_only || parameters_.epsilon == 0
-                ? pair::Tail{}
-                : pair::hard_tail(initial_.position.size() / 9, parameters_.epsilon, parameters_.sigma,
-                                  parameters_.cutoff)),
+      tail_(parameters_.epsilon == 0 ? pair::Tail{}
+                                     : pair::hard_tail(initial_.position.size() / 9, parameters_.epsilon,
+                                                       parameters_.sigma, parameters_.cutoff)),
       oxygen_(initial_.position.size() / 3),
-      sites_(initial_.position.size()) {
-    if (!parameters_.intramolecular_only) {
-        nonbonded_.emplace(parameters_, initial_.cell, initial_.position.size() / 9, metadata_);
-    }
+      sites_(initial_.position.size()),
+      nonbonded_(parameters_, initial_.cell, initial_.position.size() / 9, metadata_) {
     validate_cell(initial_.cell);
     if (!std::isfinite(tail_.energy) || !std::isfinite(tail_.pressure)) {
         throw std::invalid_argument("nonfinite water LJ tail coefficient");
@@ -74,8 +67,7 @@ PeriodicCell FlexibleWaterModel::checked_cell(ConstView cell) const {
     // The real-space sphere is open. A pair exactly halfway across
     // a 20 angstrom orthorhombic SPC/Fw box contributes neither image.
     const Real diameter = 2 * parameters_.cutoff;
-    if (nonbonded_ && (geometry.shortest_vector() < diameter ||
-                       (!geometry.orthorhombic() && geometry.shortest_vector() == diameter))) {
+    if (geometry.shortest_vector() < diameter || (!geometry.orthorhombic() && geometry.shortest_vector() == diameter)) {
         throw std::invalid_argument("water real-space cutoff exceeds the minimum-image limit");
     }
     return geometry;
@@ -93,10 +85,8 @@ void FlexibleWaterModel::evaluate(ConfigurationView configuration, ModelResult r
     std::fill(result.gradient.begin(), result.gradient.end(), 0);
     std::fill(result.virial.begin(), result.virial.end(), 0);
     Real energy = water::prepare_geometry(parameters_, position, cell, oxygen_, sites_, result.gradient, result.virial);
-    if (nonbonded_) {
-        energy += nonbonded_->evaluate(parameters_, cell, oxygen_, sites_, result.gradient, result.virial,
-                                       configuration.cache_index);
-    }
+    energy += nonbonded_.evaluate(parameters_, cell, oxygen_, sites_, result.gradient, result.virial,
+                                  configuration.cache_index);
 
     // The homogeneous oxygen tail scales as 1/V. The mechanical cutoff correction is separate.
     const Real tail = tail_.energy / cell.volume();

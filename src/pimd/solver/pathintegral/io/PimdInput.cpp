@@ -107,8 +107,12 @@ void initial_path(const Json& root, PimdInput& input, const System& system, cons
     fields(init, "initialization", {"position", "momentum", "cell", "temperature"});
     auto&       x   = start.initial.emplace();
     const auto& pos = init.at("position");
-    x.position      = pos == "reference" ? model.reference_position()
-                                         : quantity_array(pos, "initialization.position", units::Quantity::length);
+    if (pos == "reference") {
+        start.reference_source = &model;
+        x.position             = model.reference_position();
+    } else {
+        x.position = quantity_array(pos, "initialization.position", units::Quantity::length);
+    }
     x.cell          = init.contains("cell") ? array(init.at("cell"), "initialization.cell") : input.reference_cell;
     // Replicate a single configuration only when the leader starts the trajectory.
     x.validate(system, x.position.size() == p.ndof ? 1 : p.beads);

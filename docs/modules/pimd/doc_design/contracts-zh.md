@@ -6,9 +6,10 @@
 | --- | --- | --- |
 | 数据布局 | [数组和视图](../../../../src/pimd/core/types/array.h)、[体系与初始构型](../../../../src/pimd/core/state/System.h) | [data.cpp](../../../../tests/pimd/core/data.cpp) 检查连续布局、借用、切片、乘法溢出、质量与拓扑 |
 | 状态 | [相空间](../../../../src/pimd/core/state/PhaseSpace.h)和[力计算结果](../../../../src/pimd/core/state/PhaseSpace.h)分开持有 | [data.cpp](../../../../tests/pimd/core/data.cpp) 检查原始梯度、失效顺序与成组提交 |
-| 势能 | [单构型势能](../../../../src/pimd/core/evaluation/AbstractModel.h)和[本地求值](../../../../src/pimd/core/evaluation/Evaluation.cpp) | [evaluation.cpp](../../../../tests/pimd/core/evaluation.cpp) 检查两种模型的可选输出、能力、别名与非有限值 |
+| 势能 | [单构型和批量势能](../../../../src/pimd/core/evaluation/AbstractModel.h)和[本地求值](../../../../src/pimd/core/evaluation/Evaluation.cpp) | [evaluation.cpp](../../../../tests/pimd/core/evaluation.cpp) 检查两种模型的可选输出、能力、别名与非有限值 |
 | 更新与调度 | [定胞](../../../../src/pimd/solver/md/MdNvtIntegrator.h)和[变胞](../../../../src/pimd/solver/md/MdNptIntegrator.h)更新、[时间表](../../../../src/pimd/core/control/Schedule.h)与[控制流程](../../../../src/pimd/core/control/AbstractSolver.cpp) | [control.cpp](../../../../tests/pimd/core/control.cpp) 对照两种更新函数的事件序列与失败后的状态 |
 | 输入与组装 | [原始输入解析](../../../../src/pimd/core/io/input.cpp)与[组件选择](../../../../src/pimd/solver/SolverFactory.h) | [control.cpp](../../../../tests/pimd/core/control.cpp) 从 JSON 到绑定，验证单位、种子、组合和拒绝路径 |
+| 外部势 | [MBX](model/mbx.md) 和 [PACE](model/pace.md)、[Python 和 PyOpenMM](model/python.md)、[单态 QM](model/qm.md) | [命令行测试](../../../../tests/pimd/runtime/external.py)检查批量、轨迹文件、MPI 分片和重启 |
 | 并行求值 | [轨迹组求值服务](../../../../src/pimd/cpprun/Trajectories.cpp) | [六组并行用例](../../../../tests/pimd/parallel/parallel.cpp)调用[求值与错误注入测试](../../../../tests/pimd/parallel/group_evaluation.cpp) |
 | 分段执行 | [随机流](../../../../src/pimd/core/math/random.h)、[输出进度](../../../../src/pimd/core/state/Trajectory.h)与[恢复接口](../../../../src/pimd/solver/md/io/MdIO.h) | [restart.cpp](../../../../tests/pimd/core/restart.cpp) 比较连续与分段运行的随机流，检查采样、保存和失败边界 |
 | 模块注册 | [模型](../../../../src/pimd/model/ModelFactory.cpp)和[求解器](../../../../src/pimd/solver/SolverFactory.cpp)按名称绑定 | [registry.cpp](../../../../tests/pimd/runtime/registry.cpp) 验证模型和求解器的工厂路径 |
@@ -31,8 +32,8 @@
 
 | 字段 | 约定 |
 | --- | --- |
-| `system` | `dimension` 为正整数，显式体系用 `physical_mass` 按分量给出正的有限质量，或用 `isotopes` 按原子给出标签。内置小分子可用 `reader=smallmol` 并指定 `isotopes`。质量与坐标的[单位和同位素规则](units.md)在初始化时生效。可给出每个原子的 `atom_types` 和从零编号的 `bonds` 索引对 |
-| `model` | 可执行程序读取一个模型。`type=smallmol` 配合 `species` 选择分子。`type=generalff` 配合 `system.reader=generalff` 读取拓扑、质量和参考构型。[内置势](../doc_guide/builtins.md)用与 `model.type` 同名的 `system.reader` 选择默认体系。 |
+| `system` | 使用 `reader` 时默认沿用模型质量，可用 `isotopes` 数组或 `isotope_file` 文本文件按真实原子顺序指定[同位素标签](units.md#mass-selection)。显式体系的 `dimension` 为正整数，质量来源在 `physical_mass`、`isotopes`、`isotope_file` 中三选一。`physical_mass` 按分量给出正的有限质量。可给出每个原子的 `atom_types` 和从零编号的 `bonds` 索引对 |
+| `model` | 可执行程序读取一个模型。`type=smallmol` 配合 `species` 选择分子。`type=generalff` 配合 `system.reader=generalff` 读取拓扑、质量和参考构型。[内置势](../doc_guide/builtins.md)和[外部势](../doc_guide/external.md)用与 `model.type` 同名的 `system.reader` 选择默认体系。 |
 | `initialization` | PIMD 可给出全路径坐标，也可复制单构型。经典 MD 使用单个实空间构型的 `position`，可附 `momentum` 和 `cell`，均为按行展开的数组。仅导入位置时可单独初始化动量。内置模型支持参考构型、零动量和热抽样。新建定盒轨迹时，`cell` 须与参考晶胞一致。NPT 可另给满足几何约束的初始晶胞，坐标按原值使用 |
 | `solver` | 闭合路径使用 [`method=pimd`](../doc_guide/pimd.md)。经典 MD 只接受 `method=md`、`nbead=1`、`representation=cartesian` 和 `action=classical`。经典定盒计算须指定 `integrator`。所有计算均要求正的 `dt`。NPT 可省略 `integrator`，默认采用 `OACDB`。数值时间步按原子单位解释，字符串接受 `au`、`fs`、`ps` 或 `ns`。按 [CODATA 2022](units.md#codata-2022) 换算，1 fs 约为 41.34137333517015 个原子时间单位 |
 | `thermostat` | Langevin 的 `gamma` 接受逆原子时间、`fs^-1` 或 `ps^-1`。热浴与初始化的 `temperature` 可用 K 或[热能单位](../doc_guide/md.md#units-and-isotopes) |
@@ -46,6 +47,8 @@
 
 [路径积分输入解析器](../../../../src/pimd/solver/pathintegral/io/PimdInput.cpp)支持 `primitive`、`staging` 或 `normal_mode` 表示。[控制流程测试](../../../../tests/pimd/core/control.cpp)另用测试替身检查 `md_mc`，两种生产求解器都拒绝交换调度。
 
+组根在新轨迹使用参考坐标时调用模型的 `initial_positions`。它可以返回一个构型或全路径。[Python 回调](model/python.md#python-callbacks)按全局轨迹编号逐珠提供初始坐标。显式坐标和文件导入均跳过这一步。动量和随机流仍由求解器管理。
+
 ## 数据与力计算
 
 以下用 $B$ 表示珠子数，$D$ 表示单构型的笛卡尔自由度数，$d$ 表示空间维数。当前固定体系满足 $D=dN_{\mathrm{atom}}$。数组以 `double` 连续存储，末轴连续。晶胞矩阵按行存放，列向量为晶格矢量。坐标和晶胞用 bohr，动量用原子单位。
@@ -58,7 +61,7 @@
 
 `ParticleState` 只含长度为 $D$ 的坐标与动量。[`PathIntegralState`](../../../../src/pimd/solver/pathintegral/PimdSolverState.h) 的 `q`、`p` 形状为 `[B,D]`，表示由具体方法固定。经典 MD 的 [MdTrajectory](../../../../src/pimd/solver/md/MdSolverState.h) 将 `RunState` 与 `MdState` 组合，后者持有坐标、动量、实际晶胞、势能和正梯度。NPT 还保存[活塞与压力状态](../../../../src/pimd/solver/barostat/Barostat.h)。每次变胞后立即检查晶胞几何，无需重新求力。路径积分的 `PimdWorkspace` 随轨迹分配，保存弹簧梯度、Cayley 变换临时数组、质心与探针结果。作用量与测量分阶段复用探针数组，分别使用独立的求值请求和邻居表缓存。
 
-[求值请求](../../../../src/pimd/core/evaluation/Evaluation.h)对全部珠子指定同一组输出和同一可选晶胞。每次单构型调用只看到一个珠子。能量必须写入，空的可选视图表示未请求。输出须覆盖写入，彼此及与输入之间均不得重叠。失败时整次结果作废。
+[求值请求](../../../../src/pimd/core/evaluation/Evaluation.h)对全部珠子指定同一组输出和同一可选晶胞。模型的 `batch_size()` 返回零时逐珠求值，返回正值时按此上限切分本进程的连续珠子。每一批调用一次 `evaluate_batch`，末批即使只有一个珠子也走同一接口。批内输出保留原珠序。能量必须写入，空的可选视图表示未请求。输出须覆盖写入，彼此及与输入之间均不得重叠。失败时整次结果作废。
 
 | 输出 | 汇总形状 | 定义与单位 |
 | --- | --- | --- |

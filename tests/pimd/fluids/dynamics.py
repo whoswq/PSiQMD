@@ -64,6 +64,26 @@ def check_pressure(path):
             assert_allclose(f["pressure_tensor"][rows].reshape(-1, 3, 3), tensor, atol=1e-17, rtol=1e-12)
 
 
+def water_isotopes(root):
+    masses = [15.99491461957, 2.01410177812, 2.01410177812, 15.99491461957, 1.00782503223, 1.00782503223]
+    for name in ("spcfw", "qtip4pf"):
+        case = example(name)
+        case["system"]["isotope_file"] = str(npt.GUIDE / "fluids/isotopes.txt")
+        target = root / (name + "-file")
+        npt.run(case, target)
+        with h5py.File(target / npt.TRAJECTORY) as f, h5py.File(root / name / npt.TRAJECTORY) as ref:
+            system = json.loads(f.attrs["definition"])["system"]
+            original = json.loads(ref.attrs["definition"])["system"]
+            assert_array_equal(system["physical_mass"], np.repeat(masses, 3) / 0.0005485799090441)
+            assert original["physical_mass"] != system["physical_mass"]
+            assert original["atom_types"] == system["atom_types"] == ["O", "H", "H"] * 2
+            assert original["bonds"] == system["bonds"]
+            assert_array_equal(f["potential_energy"][0], ref["potential_energy"][0])
+        case["system"] = {"reader": case["model"]["type"], "isotopes": ["16O", "2H", "2H", "16O", "1H", "1H"]}
+        npt.run(case, root / (name + "-array"))
+        npt.compare_runs(target, root / (name + "-array"))
+
+
 def serial(root):
     for name in ("lj", "sg", "liquidne", "spcfw", "qspcfw", "qtip4pf"):
         case = example(name)
@@ -76,7 +96,12 @@ def serial(root):
             with h5py.File(target / npt.TRAJECTORY) as f:
                 assert np.isfinite(f["total_energy"][:]).all()
                 assert "pressure_cutoff_correction" not in f
-    for name in ("md1d", "oho", "cosine", "h2o2_kch", "spcfw_intramolecular"):
+    water_isotopes(root)
+    for name in ("lj", "sg"):
+        case = example(name)
+        case["system"]["isotope_file"] = str(npt.GUIDE / "fluids/isotopes.txt")
+        npt.run(case, root / (name + "-isotopes"), error="requires model atom labels")
+    for name in ("md1d", "oho", "cosine"):
         npt.run(example(name), root / name)
     for name in ("lj", "qtip4pf"):
         case = example(name)

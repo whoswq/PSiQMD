@@ -1,0 +1,6 @@
+#pragma once
+
+namespace psiqmd::pimd::python {
+inline constexpr char callbacks[] = R"python(@Python_SOURCE@)python";
+inline constexpr char openmm[]    = R"python(@PyOpenMM_SOURCE@)python";
+}  // namespace psiqmd::pimd::python

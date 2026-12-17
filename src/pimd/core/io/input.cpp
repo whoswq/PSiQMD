@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <limits>
 #include <locale>
 #include <nlohmann/json.hpp>
@@ -132,41 +133,76 @@ std::vector<std::string> names(const Json& value, const char* key) {
     return result;
 }
 
-System isotope_system(System system, const Json& labels) {
-    constexpr auto key       = "system.isotopes";
-    const auto     tags      = names(labels, key);
-    const bool     has_types = !system.atom_types.empty();
-    if (tags.empty() || (has_types && tags.size() != system.atom_types.size())) {
-        throw std::invalid_argument("system.isotopes requires one label per atom");
+static std::vector<std::string> isotope_file(const Json& value) {
+    const auto path = name(value, "system.isotope_file");
+    if (path.find('\0') != std::string::npos) { throw std::invalid_argument("NUL byte in system.isotope_file path"); }
+    std::ifstream file(path);
+    if (!file) { throw std::invalid_argument("cannot open system.isotope_file " + path); }
+    std::vector<std::string> labels;
+    std::string              line;
+    while (std::getline(file, line)) {
+        std::istringstream words(line.substr(0, line.find('#')));
+        std::string        label;
+        while (words >> label) { labels.push_back(label); }
+    }
+    if (file.bad()) { throw std::invalid_argument("cannot read system.isotope_file " + path); }
+    return labels;
+}
+
+static System resolve_masses(System system, const std::vector<std::string>& tags, const std::string& key) {
+    const bool has_types = !system.atom_types.empty();
+    const bool topology  = !system.atomic_numbers.empty();
+    const auto ndof      = checked_product(tags.size(), system.dimension);
+    if (tags.empty() || (has_types && tags.size() != system.atom_types.size()) ||
+        (topology && tags.size() != system.atomic_numbers.size()) || (system.ndof() && ndof != system.ndof())) {
+        throw std::invalid_argument(key + " requires one label per atom");
     }
     if (!has_types) { system.atom_types.resize(tags.size()); }
     system.physical_mass.clear();
-    system.physical_mass.reserve(checked_product(tags.size(), system.dimension));
+    system.physical_mass.reserve(ndof);
     for (std::size_t i = 0; i < tags.size(); ++i) {
         try {
             const auto isotope = resolve_isotope(tags[i]);
-            if (has_types && element(system.atom_types[i]).atomic_number != isotope.element.atomic_number) {
-                throw std::invalid_argument(tags[i] + " does not match " + system.atom_types[i]);
+            // Topology names such as CA may identify a carbon site. Only the topology can disambiguate them.
+            if (topology && system.atomic_numbers[i] <= 0) {
+                throw std::invalid_argument("missing topology atomic number for " + system.atom_types[i]);
             }
-            system.atom_types[i] = isotope.element.symbol;
+            if (topology || has_types) {
+                const int z = topology ? system.atomic_numbers[i] : element(system.atom_types[i]).atomic_number;
+                if (z != isotope.element.atomic_number) {
+                    throw std::invalid_argument(tags[i] + " does not match " + system.atom_types[i] + " in atom order");
+                }
+            }
+            if (!topology || !has_types) { system.atom_types[i] = isotope.element.symbol; }
             system.physical_mass.insert(system.physical_mass.end(), system.dimension,
                                         isotope.mass_amu / units::au_2_amu);
         } catch (const std::invalid_argument& error) {
-            throw std::invalid_argument("system.isotopes[" + std::to_string(i) + "]: " + error.what());
+            throw std::invalid_argument(key + "[" + std::to_string(i) + "]: " + error.what());
         }
     }
     system.validate();
     return system;
 }
 
-System read_system(const Json& section) {
-    fields(section, "system", {"dimension", "physical_mass", "isotopes", "atom_types", "bonds"});
-    System system{};
-    system.dimension = count(section.at("dimension"), "system.dimension");
-    if (section.contains("isotopes") == section.contains("physical_mass")) {
-        throw std::invalid_argument("system requires exactly one of physical_mass and isotopes");
+System isotope_system(System system, const Json& labels) {
+    return resolve_masses(std::move(system), names(labels, "system.isotopes"), "system.isotopes");
+}
+
+static void read_explicit_layout(System& system, const Json& section) {
+    const std::size_t dimension = count(section.at("dimension"), "system.dimension");
+    // Check the model dimension before expanding one isotope mass per component.
+    if (!section.contains("physical_mass") && system.ndof() && system.dimension != dimension) {
+        throw std::invalid_argument("system.dimension differs from the model");
     }
-    if (section.contains("atom_types")) { system.atom_types = names(section.at("atom_types"), "system.atom_types"); }
+    system.dimension = dimension;
+    if (section.contains("atom_types")) {
+        auto types = names(section.at("atom_types"), "system.atom_types");
+        if (types.empty() && !section.contains("physical_mass")) {
+            throw std::invalid_argument("system.atom_types requires one label per atom");
+        }
+        if (!types.empty()) { system.atom_types = std::move(types); }
+    }
+    system.bonds.clear();
     if (section.contains("bonds")) {
         const auto& bonds = section.at("bonds");
         if (!bonds.is_array()) { throw std::invalid_argument("system.bonds requires an array"); }
@@ -175,13 +211,35 @@ System read_system(const Json& section) {
             system.bonds.push_back({integer(pair[0], "bond index"), integer(pair[1], "bond index")});
         }
     }
-    if (section.contains("isotopes")) {
-        if (section.contains("atom_types") && system.atom_types.size() != section.at("isotopes").size()) {
-            throw std::invalid_argument("system.atom_types and system.isotopes must have the same length");
-        }
-        return isotope_system(std::move(system), section.at("isotopes"));
+}
+
+System read_system(const Json& section, System system) {
+    const bool reader = section.contains("reader");
+    if (reader) {
+        fields(section, "system", {"reader", "isotopes", "isotope_file"});
+        if (!system.ndof()) { throw std::invalid_argument("unsupported system.reader for selected model.type"); }
+    } else {
+        fields(section, "system", {"dimension", "physical_mass", "isotopes", "isotope_file", "atom_types", "bonds"});
     }
-    system.physical_mass = quantity_array(section.at("physical_mass"), "system.physical_mass", units::Quantity::mass);
+    const int sources =
+        section.contains("physical_mass") + section.contains("isotopes") + section.contains("isotope_file");
+    if (sources > 1 || (!reader && !sources)) {
+        throw std::invalid_argument(
+            "select exactly one of system.physical_mass, system.isotopes and system.isotope_file");
+    }
+    if (!reader) {
+        read_explicit_layout(system, section);
+    } else if (sources && system.atom_types.empty() && system.atomic_numbers.empty()) {
+        throw std::invalid_argument("system.isotopes or system.isotope_file requires model atom labels");
+    }
+    if (section.contains("isotopes")) { return isotope_system(std::move(system), section.at("isotopes")); }
+    if (section.contains("isotope_file")) {
+        return resolve_masses(std::move(system), isotope_file(section.at("isotope_file")), "system.isotope_file");
+    }
+    if (section.contains("physical_mass")) {
+        system.physical_mass =
+            quantity_array(section.at("physical_mass"), "system.physical_mass", units::Quantity::mass);
+    }
     system.validate();
     return system;
 }

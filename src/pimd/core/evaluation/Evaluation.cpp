@@ -1,5 +1,6 @@
 #include "core/evaluation/Evaluation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <iterator>
@@ -108,7 +109,7 @@ static void validate_storage(const EvaluationSizes& n, ConstView position, Const
 }
 
 Evaluation::Evaluation(AbstractModel& model, const EvaluationLayout& layout, std::size_t beads, bool distributed)
-    : model_(model), layout_(layout), sizes_(layout, beads), width_(layout, 1) {
+    : model_(model), layout_(layout), sizes_(layout, beads), width_(layout, 1), batch_size_(model.batch_size()) {
     validate_potential(model, layout, distributed);
 }
 
@@ -162,10 +163,26 @@ void Evaluation::run(const Arrays& arrays, bool checked) const {
 
 void Evaluation::evaluate_beads(const Arrays& arrays, std::size_t first) const {
     const auto& [position, cell, results] = arrays;
+    if (batch_size_) {
+        // The views here already describe this rank's slice. Only scalar cache keys
+        // use the global offset. A rank with no beads still participates in the gather.
+        for (std::size_t i = 0; i < results.energy.size();) {
+            const auto count = std::min(batch_size_, results.energy.size() - i);
+            const auto chunk = [i, count](View values, std::size_t width) {
+                return width ? values.subspan(i * width, count * width) : View{};
+            };
+            model_.evaluate_batch(position.subspan(i * width_.position, count * width_.position), cell,
+                                  {results.energy.subspan(i, count), chunk(results.gradient, width_.gradient),
+                                   chunk(results.hessian, width_.hessian), chunk(results.virial, width_.virial),
+                                   chunk(results.cell_derivative, width_.cell_derivative)});
+            i += count;
+        }
+        return;
+    }
     for (std::size_t i = 0; i < results.energy.size(); ++i) {
         const auto key =
             layout_.cache == CacheUse::shared ? 0 : 3 * (first + i) + static_cast<std::size_t>(layout_.cache);
-        model_.evaluate({position.subspan(i * width_.position, width_.position), cell, key},
+        model_.evaluate({position.subspan(i * width_.position, width_.position), cell, key, first + i, layout_.cache},
                         {results.energy[i], results.gradient.subspan(i * width_.gradient, width_.gradient),
                          results.hessian.subspan(i * width_.hessian, width_.hessian),
                          results.virial.subspan(i * width_.virial, width_.virial),

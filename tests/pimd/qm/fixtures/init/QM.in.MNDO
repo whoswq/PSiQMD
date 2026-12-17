@@ -1,0 +1,2 @@
+[GEOM]
+read_xyz = "init.xyz"

@@ -11,16 +11,6 @@
 
 namespace psiqmd::pimd {
 
-// B beads, D coordinates, d spatial dimensions. Same units as ModelResult.
-// Callers own all buffers. Unrequested views must be empty. Never alias inputs or other outputs.
-struct ResultsView {
-    View energy;           // [B]
-    View gradient;         // [B,D]
-    View hessian;          // [B,D,D]
-    View virial;           // [B,d,d]
-    View cell_derivative;  // [B,d,d]
-};
-
 // Checked element counts for a partition or a whole path. The cell is shared across beads.
 struct EvaluationSizes {
     EvaluationSizes(const EvaluationLayout& layout, std::size_t beads);
@@ -92,6 +82,7 @@ class Evaluation {
     const EvaluationLayout layout_;
     const EvaluationSizes  sizes_;
     const EvaluationSizes  width_;  ///< Elements of each field for one bead
+    const std::size_t      batch_size_;  ///< Maximum local chunk size or zero for scalar models
     std::optional<Arrays>  bound_;
 
     Distribution* distribution_ = nullptr;  ///< Borrowed during Simulation::run_trajectories

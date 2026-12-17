@@ -1,5 +1,12 @@
-// Model boundary for a single physical configuration. No MPI, trajectory or method state.
 #pragma once
+
+/**
+ * @file AbstractModel.h
+ * @brief Physical potentials evaluated on one configuration or a local batch in atomic units.
+ */
+
+#include <cstdint>
+#include <stdexcept>
 
 #include "core/io/input.h"
 #include "core/state/System.h"
@@ -31,6 +38,18 @@ struct ConfigurationView {
     ConstView   position;         // [D] bohr, particle then component
     ConstView   cell;             // [d,d] bohr, row-major with lattice vectors in columns, or empty
     std::size_t cache_index = 0;  ///< Zero for shared evaluations, otherwise stable within a trajectory.
+    std::size_t bead        = 0;  ///< Global bead index, including the partition offset.
+    CacheUse    use         = CacheUse::shared;  ///< Separate a propagation request from its probes.
+};
+
+/// B configurations with D coordinates each and a shared d-dimensional cell.
+/// Caller-owned, mutually disjoint outputs. Empty views are unrequested.
+struct ResultsView {
+    View energy;           ///< [B] hartree
+    View gradient;         ///< [B,D] positive dU/dR, hartree/bohr
+    View hessian;          ///< [B,D,D] hartree/bohr^2
+    View virial;           ///< [B,d,d] affine strain derivatives, hartree
+    View cell_derivative;  ///< [B,d,d] explicit dU/dh at fixed R, hartree/bohr
 };
 
 // Overwrite energy and each nonempty, disjoint row-major output. Never retain views.
@@ -65,6 +84,13 @@ class AbstractModel {
     virtual ModelCapabilities capabilities() const                                          = 0;
     virtual void              evaluate(ConfigurationView configuration, ModelResult result) = 0;
 
+    /// Zero selects single-configuration calls. Otherwise every local chunk, including
+    /// a one-bead remainder, goes to evaluate_batch. Views expire on return.
+    virtual std::size_t batch_size() const { return 0; }
+    virtual void        evaluate_batch(ConstView position, ConstView cell, ResultsView result) {
+        throw std::logic_error("model requested batch evaluation without a batch implementation");
+    }
+
     // Fixed-shape models reject unsuitable requests before any trajectory begins.
     virtual void validate_layout(const EvaluationLayout& layout) const { (void) layout; }
     virtual void validate_system(const System& system) const { system.validate(); }
@@ -77,6 +103,8 @@ class AbstractModel {
 
     // Discard ordering or other cached geometry inherited from an unrelated configuration.
     virtual void reset_evaluation_cache() {}
+    /// Start a fresh set of rank-local workspaces. May be called for several requests of the same model.
+    virtual void begin_trajectory(Step) { reset_evaluation_cache(); }
 
     /// Extra isotropic mechanical pressure times V_force * V_piston, in hartree bohr^3.
     /// Constant for fixed composition and cutoff. Never part of the affine energy derivative.
@@ -89,6 +117,8 @@ class AbstractModel {
     virtual input::Json ensemble_parameters() const { return parameters(); }
     virtual System      default_system() const { return {}; }
     virtual Array       reference_position() const { return {}; }
+    /// A reference start can supply either one configuration or a full [beads,D] path.
+    virtual Array initial_positions(std::uint64_t, std::size_t) const { return reference_position(); }
     // Initial [d,d] cell in bohr, row-major with lattice vectors in columns.
     // Each evaluation takes its current cell explicitly through ConfigurationView.
     virtual Array reference_cell() const { return {}; }

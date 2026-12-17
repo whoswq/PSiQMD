@@ -1,9 +1,12 @@
 // Factory and single-configuration regression for the periodic 8 x chain5 system.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <vector>
 
 #include "../check.h"
 #include "core/evaluation/Evaluation.h"
@@ -14,6 +17,7 @@
 namespace {
 using namespace psiqmd::pimd;
 using input::Json;
+namespace fs = std::filesystem;
 
 Json read(const std::string& path) {
     std::ifstream stream(path);
@@ -32,6 +36,94 @@ void close_value(Real actual, Real expected, Real tolerance, const char* label) 
 void compare(ConstView actual, ConstView expected, Real tolerance, const char* label) {
     check(actual.size() == expected.size(), "GeneralFF array size");
     for (std::size_t i = 0; i < actual.size(); ++i) { close_value(actual[i], expected[i], tolerance, label); }
+}
+
+void check_chain_isotopes(const AbstractModel& model) {
+    const auto original = model.default_system();
+    check(original.atomic_numbers == std::vector<int>(40, 6), "chain atomic numbers");
+    std::vector<std::string> labels(40, "12C");
+    labels.back() = "13C";
+    Json section  = {
+        {"reader",   "generalff"},
+        {"isotopes", labels     }
+    };
+    const auto system = read_model_system(section, model);
+    check(
+        system.atom_types == original.atom_types && system.atom_types.front() == "C0" && system.bonds == original.bonds,
+        "isotopes changed chain identity");
+    for (std::size_t i = 0; i < system.ndof(); ++i) {
+        const Real mass = i / 3 == 39 ? 13.00335483507 : 12.0;
+        close_value(system.physical_mass[i] * units::au_2_amu, mass, 1e-12, "chain isotope mass");
+    }
+    section["isotopes"][0] = "2H";
+    reject("does not match", [&] { read_model_system(section, model); });
+    check(model.default_system().physical_mass == original.physical_mass, "isotopes changed topology masses");
+}
+
+void check_optional_amber_numbers(Json section, const System& original, const fs::path& root) {
+    std::ifstream input(section.at("input_prmtop").get<std::string>());
+    std::ofstream output(root / "partial.prmtop");
+    std::string   line;
+    bool          skip = false;
+    while (std::getline(input, line)) {
+        if (line.rfind("%FLAG ", 0) == 0) { skip = line == "%FLAG ATOMIC_NUMBER"; }
+        if (!skip) { output << line << '\n'; }
+    }
+    output.close();
+    section["input_prmtop"] = (root / "partial.prmtop").string();
+    const auto partial      = create_model(section);
+    Json       reader       = {
+        {"reader", "generalff"}
+    };
+    const auto native = read_model_system(reader, *partial);
+    check(native.atomic_numbers == std::vector<int>(40, 0), "optional AMBER atomic numbers");
+    check(native.physical_mass == original.physical_mass, "missing numbers changed AMBER masses");
+    reader["isotopes"] = std::vector<std::string>(40, "12C");
+    reject("missing topology atomic number", [&] { read_model_system(reader, *partial); });
+}
+
+void check_ion_isotopes(Json section, const std::string& directory, const fs::path& root) {
+    section["input_gro"] = directory + "/ions6.gro";
+    section["input_top"] = directory + "/ions6.top";
+    const auto ions      = create_model(section);
+    std::ofstream(root / "isotopes") << "23Na 35Cl\n23Na 37Cl\n23Na 35Cl\n";
+    const Json reader = {
+        {"reader",       "generalff"                 },
+        {"isotope_file", (root / "isotopes").string()}
+    };
+    const auto system = read_model_system(reader, *ions);
+    check(system.atom_types == std::vector<std::string>{"P", "M", "P", "M", "P", "M"}, "ion site names");
+    close_value(system.physical_mass[9] * units::au_2_amu, 36.965902602, 1e-12, "chlorine isotope mass");
+
+    // A bonded type can accompany or replace the optional atomic number.
+    std::ofstream(root / "partial.top") << R"([ defaults ]
+1 2
+[ atomtypes ]
+P Na 11 22.99 0.5 A 0.3 0
+M Cl 35.45 -0.5 A 0.3 0
+X 22.99 0.5 A 0.3 0
+[ moleculetype ]
+MOL 0
+[ atoms ]
+1 P 1 MOL P 1
+2 M 1 MOL M 2
+3 X 1 MOL P 3
+4 M 1 MOL M 4
+5 P 1 MOL P 5
+6 M 1 MOL M 6
+[ molecules ]
+MOL 1
+)";
+    section["input_top"] = (root / "partial.top").string();
+    const auto partial   = create_model(section);
+    const auto native    = read_model_system(
+        {
+            {"reader", "generalff"}
+    },
+        *partial);
+    check(native.atomic_numbers == std::vector<int>{11, 0, 0, 0, 11, 0}, "optional GROMACS atomic numbers");
+    check(native.physical_mass == ions->default_system().physical_mass, "missing numbers changed topology masses");
+    reject("missing topology atomic number", [&] { read_model_system(reader, *partial); });
 }
 
 struct Result {
@@ -415,12 +507,17 @@ int main(int argc, char** argv) {
     };
     const auto system = read_model_system(reader, *model);
     check(system.ndof() == 120 && system.bonds.size() == 32 && system.atom_types.size() == 40, "AMBER system");
+    check_chain_isotopes(*model);
     check_frozen(section, read(std::string(argv[1]) + "/frozen.json"));
     check_bead_lists(section);
     check_outputs(*model);
     check_openmm(section, read(base + ".ref.json"));
     check_pme(section);
     check_triclinic(section);
+    const auto root = fs::temp_directory_path() /
+                      ("pimd-isotopes-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(fs::create_directory(root), "temporary isotope directory");
+    check_optional_amber_numbers(section, system, root);
     section.erase("input_prmtop");
     section.erase("input_inpcrd");
     section["input_format"] = "gromacs";
@@ -428,6 +525,9 @@ int main(int argc, char** argv) {
     section["input_gro"]    = base + ".gro";
     auto other              = create_model(section);
     other->validate_system(system);
+    check_chain_isotopes(*other);
+    check_ion_isotopes(section, argv[1], root);
+    fs::remove_all(root);
     const auto amber   = evaluate(*model, model->reference_position(), model->reference_cell());
     const auto gromacs = evaluate(*other, model->reference_position(), other->reference_cell());
     close_value(amber.energy, gromacs.energy, 1e-5, "cross-format energy");

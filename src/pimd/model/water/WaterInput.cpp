@@ -150,24 +150,23 @@ InitialConfiguration read_xyz(const std::string& path) {
 
 Parameters read_parameters(input::Json& metadata) {
     const auto type = input::name(metadata.at("type"), "model.type");
-    if (type != "spcfw_intramolecular" && type != "water_spcfw" && type != "water_qtip4pf") {
+    if (type != "water_spcfw" && type != "water_qtip4pf") {
         throw std::invalid_argument("unknown flexible water model " + type);
     }
     // opendf SPCFWParams and QTIP4PFParams defaults in parameter-file units.
     Parameters p{};
-    p.intramolecular_only = type == "spcfw_intramolecular";
-    p.qtip                = type == "water_qtip4pf";
-    p.sigma               = p.qtip ? 3.1589 : 3.165492;
-    p.epsilon             = p.qtip ? 0.1852 : 0.1554253;
-    p.r0                  = p.qtip ? 0.9419 : 1.012;
-    p.theta0              = (p.qtip ? 107.4 : 113.24) * units::pi / 180;
-    p.bend                = p.qtip ? 87.85 : 75.90;
-    p.hydrogen            = p.qtip ? 0.5564 : 0.41;
-    p.negative            = -2 * p.hydrogen;
-    p.alpha               = p.qtip ? 0.35 : 0.25;
-    p.cutoff              = p.qtip ? 9 : 10;
-    p.skin                = 2;
-    p.kmax                = p.qtip ? 7 : 6;
+    p.qtip     = type == "water_qtip4pf";
+    p.sigma    = p.qtip ? 3.1589 : 3.165492;
+    p.epsilon  = p.qtip ? 0.1852 : 0.1554253;
+    p.r0       = p.qtip ? 0.9419 : 1.012;
+    p.theta0   = (p.qtip ? 107.4 : 113.24) * units::pi / 180;
+    p.bend     = p.qtip ? 87.85 : 75.90;
+    p.hydrogen = p.qtip ? 0.5564 : 0.41;
+    p.negative = -2 * p.hydrogen;
+    p.alpha    = p.qtip ? 0.35 : 0.25;
+    p.cutoff   = p.qtip ? 9 : 10;
+    p.skin     = 2;
+    p.kmax     = p.qtip ? 7 : 6;
     if (p.qtip) {
         p.depth = 116.09;
         p.range = 2.287;

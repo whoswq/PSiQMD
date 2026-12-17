@@ -1,0 +1,3648 @@
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,3 @@
++/psiqmd-avx2/
++/src/potential/3b/psiqmd-trimer.inc
++/src/potential/[23]b/psiqmd-pairs.inc
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,20 @@
++# MBX-1.4.3-modified for PSiQMD
++
++This checkout includes the standard-water and pure PIFS fits, optimized polynomial
++kernels, projected CG, optional PCG and fixed-geometry PME. With Intel oneAPI
++and FFTW available, run `bash build-psiqmd.sh` from a clean checkout to build
++and test the static AVX2 library under `psiqmd-avx2/`. Use that directory as
++`CUSTOMIZED_MBX_DIR` in PSiQMD and rebuild all consumers against its headers.
++
++Use `h2o` for standard water. Use `h2o_pifs` only for pure PIFS water with
++`fourbody_cutoff=0`. The dipole solver defaults to `cg`. The optional `pcg`
++mode requires pure water without external charges or domain decomposition.
++Both use only the current geometry. The upstream version remains 1.4.3.
++
++The PSiQMD repository contains the source assembly script in
++`models/mbx_interface/patches/assemble_mbx143.sh` and the independent regression
++drivers in `test_add_example/mbx143-pifs-port/`. The upstream README follows.
++
+ [![MBX testing suite](https://github.com/paesanilab/MBX/actions/workflows/github-actions-mbx.yml/badge.svg)](https://github.com/paesanilab/MBX/actions/workflows/github-actions-mbx.yml)
+ [![codecov](https://codecov.io/gh/paesanilab/MBX/branch/master/graph/badge.svg?token=4OE0CPMHGR)](https://codecov.io/gh/paesanilab/MBX)
+ [![Homepage](https://img.shields.io/badge/google%20groups-mbx--users-green)](https://groups.google.com/g/mbx-users)
+diff --git a/build-psiqmd.sh b/build-psiqmd.sh
+--- a/build-psiqmd.sh
++++ b/build-psiqmd.sh
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env bash
+-# Run in a fresh checkout with Intel oneAPI 2024.1 activated.
++# Run in a fresh checkout with Intel oneAPI activated.
+ set -euo pipefail
+ cd "$(dirname "$0")"
+ prefix=$(realpath -m "${1:-psiqmd-avx2}")
+@@ -7,8 +7,30 @@ jobs=${JOBS:-8}
+ # Git checkout timestamps do not preserve the release's autotools dependency order.
+ touch aclocal.m4 configure config.h.in
+ find . -name Makefile.in -exec touch {} +
+-./configure --prefix="$prefix" --disable-shared --enable-static --enable-openmp \
++./configure --prefix="$prefix" --disable-shared --enable-static --disable-mpi --enable-openmp \
+     --enable-cpp17 --enable-march-x86-64-v3 --disable-i-pi-plugin CC=icx CXX=icpx
++# Only the trimer TU sees the chosen code. An ordinary configure/make retains
++# the portable 4-lane loop, and the generated code never replaces tracked input.
++tune=${MBX_3B_TUNE:-auto}
++inc=src/potential/3b/psiqmd-trimer.inc
++args=(--jobs "$jobs")
++if [[ -n ${MBX_TUNE_CPU:-} ]]; then args+=(--cpu "$MBX_TUNE_CPU"); fi
++case "$tune" in
++    auto)
++        python3 -B tools/psiqmd/tune_3b.py "${args[@]}"
++        ;;
++    off) ;;
++    *) python3 -B tools/psiqmd/tune_3b.py --block "$tune" ;;
++esac
++if [[ $tune != off && -f $inc ]]; then
++    echo 'potential/3b/libmbx_la-poly-3b-v2x.lo: CXXFLAGS += -DPSIQMD_TRIMER_EXPANSION -Ipotential/3b' >>src/Makefile
++fi
++if [[ ${MBX_PIFS_TUNE:-auto} != off ]]; then
++    python3 -B tools/psiqmd/tune_pifs.py "${args[@]}" --unroll "${MBX_PIFS_TUNE:-auto}"
++fi
++# Switching back to defaults must also invalidate earlier tuned objects.
++touch src/potential/pifs_projection.inc
++touch src/potential/3b/poly-3b-v2x.cpp
+ make -j"$jobs"
+-OMP_NUM_THREADS=1 make -j"$jobs" check
++OMP_DYNAMIC=false OMP_NUM_THREADS=1 make -j"$jobs" check
+ make install
+diff --git a/src/Makefile.am b/src/Makefile.am
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -140,3 +140,9 @@ potential/2b/libmbx_la-poly-2b-v6x.lo potential/3b/libmbx_la-poly-3b-v2x.lo: CXX
+ potential/2b/libmbx_la-mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.lo: CXXFLAGS += -O3
+ 
+ potential/3b/libmbx_la-mbnrg_3b_A1B2_A1B2_A1B2_deg4_v2.lo: CXXFLAGS += -O3
++
++# Limit reassociation in the standard-water dimer gradient under oneAPI.
++potential/2b/libmbx_la-poly-2b-v6x.lo: CXXFLAGS += $(if $(findstring icpx,$(CXX)),-fp-model=precise)
++
++# Optimize the N2O5 polynomials independently of the legacy -O0 wrapper.
++potential/1b/liba1b2c4_la-poly_1b_A1B2C4_deg5_v1.lo potential/1b/liba1b2c4_la-poly_1b_A1B2C4_deg5_v1x.lo potential/3b/liba1b2c4_la-poly_3b_A1B2C4_D1E2_D1E2_deg3_grad_v1.lo potential/3b/liba1b2c4_la-poly_3b_A1B2C4_D1E2_D1E2_deg3_nograd_v1.lo: CXXFLAGS += -O2
+diff --git a/src/Makefile.in b/src/Makefile.in
+--- a/src/Makefile.in
++++ b/src/Makefile.in
+@@ -3653,3 +3653,9 @@ potential/2b/libmbx_la-poly-2b-v6x.lo potential/3b/libmbx_la-poly-3b-v2x.lo: CXX
+ potential/2b/libmbx_la-mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.lo: CXXFLAGS += -O3
+ 
+ potential/3b/libmbx_la-mbnrg_3b_A1B2_A1B2_A1B2_deg4_v2.lo: CXXFLAGS += -O3
++
++# Limit reassociation in the standard-water dimer gradient under oneAPI.
++potential/2b/libmbx_la-poly-2b-v6x.lo: CXXFLAGS += $(if $(findstring icpx,$(CXX)),-fp-model=precise)
++
++# Optimize the N2O5 polynomials independently of the legacy -O0 wrapper.
++potential/1b/liba1b2c4_la-poly_1b_A1B2C4_deg5_v1.lo potential/1b/liba1b2c4_la-poly_1b_A1B2C4_deg5_v1x.lo potential/3b/liba1b2c4_la-poly_3b_A1B2C4_D1E2_D1E2_deg3_grad_v1.lo potential/3b/liba1b2c4_la-poly_3b_A1B2C4_D1E2_D1E2_deg3_nograd_v1.lo: CXXFLAGS += -O2
+diff --git a/src/bblock/system.cpp b/src/bblock/system.cpp
+--- a/src/bblock/system.cpp
++++ b/src/bblock/system.cpp
+@@ -33,6 +33,7 @@ SOFTWARE WILL NOT INFRINGE ANY PATENT, TRADEMARK OR OTHER RIGHTS.
+ ******************************************************************************/
+ 
+ #include "system.h"
++#include "../potential/2b/mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.h"
+ #include "../potential/3b/x3b-v2x.h"
+ 
+ //#define DEBUG
+@@ -2442,6 +2443,17 @@ double System::TwoBodyEnergy(bool do_grads, bool use_ghost) {
+     return energy_;
+ }
+ 
++// The cluster search and the PIFS switch both use the first atom (oxygen).
++// Keep the original list if more than one image of a pair could be present.
++// The inverse cell columns give the reciprocals of the three face spacings.
++static bool unique_dimer_images(const std::vector<double>& inverse, double cutoff) {
++    for (int i = 0; i < 3; ++i) {
++        const double a = inverse[i], b = inverse[i+3], c = inverse[i+6];
++        if (4*cutoff*cutoff*(a*a + b*b + c*c) >= 1.0) return false;
++    }
++    return true;
++}
++
+ double System::Get2B(bool do_grads, bool use_ghost) {
+     // No dimers makes the function return 0.
+ 
+@@ -2477,6 +2489,15 @@ double System::Get2B(bool do_grads, bool use_ghost) {
+ 
+     std::vector<std::vector<size_t>> all_dimers(num_threads);
+ 
++    double search_radius = cutoff2b_;
++    if (!use_ghost && enforce_ttm_for_idx_.empty() && mon_type_count_.size() == 1 &&
++        mon_type_count_[0].first == "h2o_pifs" && (!use_pbc_ || unique_dimer_images(box_inverse_, cutoff2b_))) {
++        using Dimer = mbnrg_A1B2Z2_A1B2Z2_deg4::mbnrg_A1B2Z2_A1B2Z2_deg4_v1;
++        // Leave a small shell for roundoff in periodic image conversion.
++        // The holder still applies the exact switch to the surviving pairs.
++        search_radius = std::min(cutoff2b_, Dimer::outer_cutoff + 1.e-6);
++    }
++
+ #ifdef _OPENMP
+ #pragma omp parallel private(rank, idxs)
+     {
+@@ -2491,7 +2512,7 @@ double System::Get2B(bool do_grads, bool use_ghost) {
+         // This call will get the dimers that have as first index a monomer
+         // with index between istart and iend (iend not included)
+ 
+-        all_dimers[rank] = AddClustersParallel(2, cutoff2b_, idxs, use_ghost);
++        all_dimers[rank] = AddClustersParallel(2, search_radius, idxs, use_ghost);
+ 
+         grad_pool[rank] = std::vector<double>(3 * numsites_, 0.0);
+         virial_pool[rank] = std::vector<double>(9, 0.0);
+@@ -2788,310 +2809,134 @@ double System::FourBodyEnergy(bool do_grads, bool use_ghost) {
+ }
+ 
+ double System::Get3B(bool do_grads, bool use_ghost) {
+-    // 3B ENERGY
+-    double e3b_t = 0.0;
+-
+-    // Variables needed for OMP
+-    size_t step = 1;
+-    int num_threads = 1;
+-
+-    // double start_overhead = MPI_Wtime();
+-
++    // Dispatch several complete SIMD tiles per work item for homogeneous water.
++    // Keep the usual small groups for mixed fits and respect smaller caller limits.
++    const bool water = !use_ghost && monomers_.size() == nummon_ && mon_type_count_.size() == 1 &&
++                       (mon_type_count_[0].first == "h2o" || mon_type_count_[0].first == "h2o_pifs");
++    const size_t lanes = !mon_type_count_.empty() && mon_type_count_[0].first == "h2o_pifs" ? 16 : 8;
++    const size_t limit = maxNTriEval_ ? maxNTriEval_ : lanes;
++    const size_t batch = water && limit >= lanes ? std::min(size_t(64), limit / lanes * lanes) : lanes;
++    auto excluded = ignore_3b_poly_;
++    for (auto& names : excluded) std::sort(names.begin(), names.end());
++
++    struct Partial {
++        std::vector<size_t> ids;
++        std::vector<double> grad;
++        std::vector<double> virial;
++        double energy = 0.0;
++    };
++    std::vector<Partial> partial;
++    std::vector<size_t> triples;
++    // Discovery and evaluation must use the same actual team, including when
++    // OpenMP dynamically reduces the team or serializes a nested parallel region.
+ #ifdef _OPENMP
+ #pragma omp parallel
++#endif
+     {
+-        // Get the number of threads
+-        if (omp_get_thread_num() == 0) num_threads = omp_get_num_threads();
+-    }
+-    // Define variables to be used later in the condensation of data
+-    int grad_step = 3 * numsites_ / num_threads;
+-    step = num_threads;
+-#endif  // _OPENMP
+-
+-    // Variables to be used for both serial and parallel implementation
+-    size_t first_grad = 0;
+-    size_t last_grad = 3 * numsites_;
+-    int rank = 0;
+-    std::vector<size_t> idxs;
+-
+-    // Vector pools that allow compatibility between
+-    // serial and parallel implementation
+-    std::vector<double> e3b_pool(num_threads, 0.0);
+-    std::vector<std::vector<double>> grad_pool(num_threads);
+-    std::vector<std::vector<double>> virial_pool(num_threads);  // declare virial pool
+-
+-    std::vector<std::vector<size_t>> all_trimers(num_threads);
+-
+-
+-    // find all the trimers and auto-assign them to threads
++        int rank = 0;
+ #ifdef _OPENMP
+-    #pragma omp parallel private(rank, idxs)
+-    {
+         rank = omp_get_thread_num();
++#pragma omp single
++        { partial.resize(omp_get_num_threads()); }
++#else
++        partial.resize(1);
+ #endif
+-        
+-        for (size_t i = rank; i < nummon_; i += step) {
+-            idxs.push_back(i);
++        auto& local = partial[rank];
++        std::vector<size_t> centers;
++        for (size_t i = rank; i < nummon_; i += partial.size()) centers.push_back(i);
++        local.ids = AddClustersParallel(3, cutoff3b_, std::move(centers), use_ghost);
++        if (do_grads) {
++            local.grad.resize(3 * numsites_);
++            local.virial.resize(9);
+         }
+-
+-        all_trimers[rank] = AddClustersParallel(3, cutoff3b_, idxs, use_ghost);
+-
+-        grad_pool[rank] = std::vector<double>(3 * numsites_, 0.0);
+-        virial_pool[rank] = std::vector<double>(9, 0.0);
+-
+-#ifdef _OPENMP  
+-    }
+-#endif
+-
+-    std::vector<size_t> trimers_pool;
+-
+-    for(size_t i = 0; i < num_threads; i++) {
+-        trimers_pool.insert(trimers_pool.end(), all_trimers[i].begin(), all_trimers[i].end());
+-        all_trimers[i].clear();
+-    }
+-
+-    size_t trimers_pool_index = 0;
+-
+-    // this variable is the maximum number of trimers that will be dispached to a thread at a time.
+-    // the number of trimers will be smaller near the end of the evaluaton when there are fewer trimers.
+-    // should probably be a multiple of 8 for compatibility with uncoming SIMD PIP evaluation.
+-    // Match the cross-cluster SIMD tile of the selected water kernel.
+-    const size_t batch_size = !mon_type_count_.empty() && mon_type_count_[0].first == "h2o_pifs" ? 16 : 8;
+-    const size_t batch_size_factor = batch_size;
+-
+-    const size_t max_profile_index = 200;
+-
+-    // actually calculate the trimers
+ #ifdef _OPENMP
+-#pragma omp parallel private(rank, idxs) shared(trimers_pool)
+-    {
+-        rank = omp_get_thread_num();
++#pragma omp barrier
++#pragma omp single
+ #endif
+-
+-        std::vector<size_t>& trimers = all_trimers[rank];
+-
+-        size_t start_index;
+-        size_t this_batch_size;
+-
+-        #pragma omp critical(trimers_pool_index)
+         {
+-
+-            start_index = trimers_pool_index;
+-            size_t num_remaining_nmers = (trimers_pool.size() - start_index) / 3;
+-            size_t num_nmers_in_full_round = batch_size_factor*num_threads;
+-            size_t truncated_batch_size = batch_size_factor * (num_remaining_nmers / num_nmers_in_full_round) + (num_remaining_nmers % num_nmers_in_full_round == 0 ? 0 : batch_size_factor);
+-            this_batch_size = std::min(truncated_batch_size, std::min(batch_size, (trimers_pool.size() - start_index) / 3));
+-            trimers_pool_index += this_batch_size * 3;
+-        }
+-        trimers.insert(trimers.end(), trimers_pool.begin() + start_index, trimers_pool.begin() + start_index + this_batch_size*3);
+-
+-        // In order to continue, we need at least one dimer
+-        // If the size of the dimer vector is not at least 2, means
+-        // that we don't have any dimer
+-        bool skip = false;
+-        if (trimers.size() < 2) {
+-            skip = true;
+-            trimers.clear();
+-        }
+-
+-        // The way the XYZ are set, they include the virtual site,
+-        // but we don't need the electrostatic virtual site for teh 2B
+-        // polynomials. Thus, we need to create a pair of vectors with the right
+-        // coordinates to pass to polynomials and dispersion
+-        std::vector<double> coord1;
+-        std::vector<double> coord2;
+-        std::vector<double> coord3;
+-        std::string m1;
+-        std::string m2;
+-        std::string m3;
+-
+-        if (!skip) {
+-            m1 = monomers_[trimers[0]];
+-            m2 = monomers_[trimers[1]];
+-            m3 = monomers_[trimers[2]];
++            size_t count = 0;
++            for (const auto& part : partial) count += part.ids.size();
++            triples.swap(partial.front().ids);
++            triples.reserve(count);
++            for (size_t i = 1; i < partial.size(); ++i)
++                triples.insert(triples.end(), partial[i].ids.begin(), partial[i].ids.end());
+         }
+ 
+-        // Initialize the iteration variables
+-        size_t i = 0;
+-        size_t nt = 0;
+-        size_t nt_tot = 0;
+-        
+-        size_t cur_profile_index = 0;
+-
+-        // Loop over all the trimers
+-        while (3 * nt_tot < trimers.size()) {
+-            i = (nt_tot + nt) * 3;
+-
+-            // Check if we are still in the same type of trimer
+-            if (monomers_[trimers[i]] == m1 && monomers_[trimers[i + 1]] == m2 && monomers_[trimers[i + 2]] == m3) {
+-                // Push the coordinates
+-                for (size_t j = 0; j < 3 * nat_[trimers[i]]; j++) {
+-                    coord1.push_back(xyz_[3 * first_index_[trimers[i]] + j]);
+-                }
+-                for (size_t j = 0; j < 3 * nat_[trimers[i + 1]]; j++) {
+-                    coord2.push_back(xyz_[3 * first_index_[trimers[i + 1]] + j]);
+-                }
+-                for (size_t j = 0; j < 3 * nat_[trimers[i + 2]]; j++) {
+-                    coord3.push_back(xyz_[3 * first_index_[trimers[i + 2]] + j]);
+-                }
+-                nt++;
+-            }
+-
+-            // If one of the monomers is different as the previous one
+-            // since trimers are also ordered, means that no more trimers of that
+-            // type exist. Thus, do calculation, update m? and clear xyz
+-            if (monomers_[trimers[i]] != m1 || monomers_[trimers[i + 1]] != m2 || monomers_[trimers[i + 2]] != m3 ||
+-                i == trimers.size() - 3 || nt == maxNTriEval_) {
+-                if (nt == 0) {
+-                    coord1.clear();
+-                    coord2.clear();
+-                    coord3.clear();
+-                    m1 = monomers_[trimers[i]];
+-                    m2 = monomers_[trimers[i + 1]];
+-                    m3 = monomers_[trimers[i + 2]];
+-                    continue;
++        std::vector<double> coords[3], grads[3], virial(9);
++        const size_t count = triples.size() / 3;
++        double energy = 0.0;
++#ifdef _OPENMP
++#pragma omp for schedule(dynamic, 1)
++#endif
++        for (size_t first = 0; first < count; first += batch) {
++            const size_t end = std::min(first + batch, count);
++            for (size_t next = first; next < end;) {
++                const size_t* ids = triples.data() + 3 * next;
++                const auto& m1 = monomers_[ids[0]];
++                const auto& m2 = monomers_[ids[1]];
++                const auto& m3 = monomers_[ids[2]];
++                size_t n = std::min(limit, end - next);
++                if (!water) {
++                    size_t k = 1;
++                    while (k < n && monomers_[ids[3*k]] == m1 && monomers_[ids[3*k+1]] == m2 &&
++                           monomers_[ids[3*k+2]] == m3) ++k;
++                    n = k;
+                 }
+-
+-                // Fix trimer positions if pbc
+-                if (use_pbc_) {
+-                    systools::GetCloseTrimerImage(box_, box_inverse_, nat_[trimers[nt_tot * 3]],
+-                                                  nat_[trimers[nt_tot * 3 + 1]], nat_[trimers[nt_tot * 3 + 2]], nt,
+-                                                  coord1, coord2, coord3);
++                next += n;
++                if (!excluded.empty()) {
++                    std::vector<std::string> names{m1, m2, m3};
++                    std::sort(names.begin(), names.end());
++                    if (std::find(excluded.begin(), excluded.end(), names) != excluded.end()) continue;
+                 }
+ 
+-                // Check if this pair needs to use MB-nrg
+-                bool use_poly = true;
+-                for (size_t i3b = 0; i3b < ignore_3b_poly_.size(); i3b++) {
+-                    std::vector<std::string> v1 = ignore_3b_poly_[i3b];
+-                    std::vector<std::string> v2 = {m1, m2, m3};
+-                    std::sort(v1.begin(), v1.end());
+-                    std::sort(v2.begin(), v2.end());
+-
+-                    if (v1 == v2) {
+-                        use_poly = false;
+-                        break;
++                // Gather only real atoms. The public dispatcher handles permutations of mixed fits.
++                for (int j = 0; j < 3; ++j) {
++                    const size_t stride = 3 * nat_[ids[j]];
++                    coords[j].resize(n * stride);
++                    for (size_t k = 0; k < n; ++k) {
++                        const size_t site = first_index_[ids[3*k+j]];
++                        std::copy_n(xyz_.data() + 3 * site, stride, coords[j].data() + k * stride);
+                     }
++                    if (do_grads) grads[j].assign(n * stride, 0.0);
+                 }
+-
+-                if (use_poly) {
+-                    std::vector<double> xyz1(coord1.size(), 0.0);
+-                    std::vector<double> xyz2(coord2.size(), 0.0);
+-                    std::vector<double> xyz3(coord3.size(), 0.0);
+-                    std::copy(coord1.begin(), coord1.end(), xyz1.begin());
+-                    std::copy(coord2.begin(), coord2.end(), xyz2.begin());
+-                    std::copy(coord3.begin(), coord3.end(), xyz3.begin());
+-
+-                    if (do_grads) {
+-                        // POLYNOMIALS
+-                        std::vector<double> grad1(coord1.size(), 0.0);
+-                        std::vector<double> grad2(coord2.size(), 0.0);
+-                        std::vector<double> grad3(coord3.size(), 0.0);
+-                        std::vector<double> virial(9, 0.0);  // declare virial tensor
+-                        // POLYNOMIALS
+-
+-                        e3b_pool[rank] += e3b::get_3b_energy(m1, m2, m3, nt, xyz1, xyz2, xyz3, grad1, grad2, grad3, &virial);
+-
+-                        cur_profile_index += 1;
+-
+-                        // Update gradients
+-                        size_t i0 = nt_tot * 3;
+-                        for (size_t k = 0; k < nt; k++) {
+-                            // Monomer 1
+-                            for (size_t j = 0; j < 3 * nat_[trimers[i0 + 3 * k]]; j++) {
+-                                grad_pool[rank][3 * first_index_[trimers[i0 + 3 * k]] + j] +=
+-                                    grad1[k * 3 * nat_[trimers[i0 + 3 * k]] + j];
+-                            }
+-                            // Monomer 2
+-                            for (size_t j = 0; j < 3 * nat_[trimers[i0 + 3 * k + 1]]; j++) {
+-                                grad_pool[rank][3 * first_index_[trimers[i0 + 3 * k + 1]] + j] +=
+-                                    grad2[k * 3 * nat_[trimers[i0 + 3 * k + 1]] + j];
+-                            }
+-                            // Monomer 3
+-                            for (size_t j = 0; j < 3 * nat_[trimers[i0 + 3 * k + 2]]; j++) {
+-                                grad_pool[rank][3 * first_index_[trimers[i0 + 3 * k + 2]] + j] +=
+-                                    grad3[k * 3 * nat_[trimers[i0 + 3 * k + 2]] + j];
+-                            }
+-                        }
+-                        // Virial Tensor
+-                        for (size_t j = 0; j < 9; j++) {
+-                            virial_pool[rank][j] += virial[j];
+-                        }
+-
+-                    } else {
+-                        // POLYNOMIALS
+-                        e3b_pool[rank] += e3b::get_3b_energy(m1, m2, m3, nt, xyz1, xyz2, xyz3);
+-                    }
++                if (use_pbc_)
++                    systools::GetCloseTrimerImage(box_, box_inverse_, nat_[ids[0]], nat_[ids[1]], nat_[ids[2]],
++                                                  n, coords[0], coords[1], coords[2]);
++                if (!do_grads) {
++                    energy += e3b::get_3b_energy(m1, m2, m3, n, coords[0], coords[1], coords[2]);
++                    continue;
+                 }
+-
+-                // Update iteration variables
+-                nt_tot += nt;
+-                nt = 0;
+-                coord1.clear();
+-                coord2.clear();
+-                coord3.clear();
+-                m1 = monomers_[trimers[i]];
+-                m2 = monomers_[trimers[i + 1]];
+-                m3 = monomers_[trimers[i + 2]];
+-            }
+-
+-            if(trimers.size() - 3 * nt_tot == 0) {
+-
+-                size_t start_index;
+-                size_t this_batch_size;
+-
+-                #pragma omp critical(trimers_pool_index)
+-                {
+-
+-                    start_index = trimers_pool_index;
+-                    size_t num_remaining_nmers = (trimers_pool.size() - start_index) / 3;
+-                    size_t num_nmers_in_full_round = batch_size_factor*num_threads;
+-                    size_t truncated_batch_size = batch_size_factor * (num_remaining_nmers / num_nmers_in_full_round) + (num_remaining_nmers % num_nmers_in_full_round == 0 ? 0 : batch_size_factor);
+-                    this_batch_size = std::min(truncated_batch_size, std::min(batch_size, (trimers_pool.size() - start_index) / 3));
+-                    trimers_pool_index += this_batch_size * 3;
+-
++                std::fill(virial.begin(), virial.end(), 0.0);
++                energy += e3b::get_3b_energy(m1, m2, m3, n, coords[0], coords[1], coords[2],
++                                              grads[0], grads[1], grads[2], &virial);
++                for (int j = 0; j < 3; ++j) {
++                    const size_t stride = 3 * nat_[ids[j]];
++                    for (size_t k = 0; k < n; ++k) {
++                        const size_t site = first_index_[ids[3*k+j]];
++                        for (size_t c = 0; c < stride; ++c)
++                            local.grad[3 * site + c] += grads[j][k * stride + c];
++                    }
+                 }
+-                trimers.insert(trimers.end(), trimers_pool.begin() + start_index, trimers_pool.begin() + start_index + this_batch_size*3);
++                for (int j = 0; j < 9; ++j) local.virial[j] += virial[j];
+             }
+         }
++        local.energy = energy;
+ #ifdef _OPENMP
+-    }  // parallel
+-
+-#pragma omp parallel private(first_grad, last_grad, rank)
+-    {
+-        rank = omp_get_thread_num();
+-
+-        first_grad = 0 + rank * grad_step;
+-
+-        last_grad = (rank + 1) * grad_step;
+-        if (rank == num_threads - 1) {
+-            last_grad = 3 * numsites_;
+-        }
+-#pragma omp barrier
++#pragma omp for
+ #endif
+-
+-        // Condensate gradients
+-        for (int i = 0; i < num_threads; i++) {
+-            for (size_t j = first_grad; j < last_grad; j++) {
+-                grad_[j] += grad_pool[i][j];
+-            }
++        for (size_t j = 0; j < (do_grads ? 3 * numsites_ : 0); ++j) {
++            for (const auto& part : partial) grad_[j] += part.grad[j];
+         }
+-
+-#ifdef _OPENMP
+-    }  // parallel
+-#endif
+-
+-    // Condensate energy
+-    for (int i = 0; i < num_threads; i++) {
+-        e3b_t += e3b_pool[i];
+     }
+-    // Condensate virial
+-    for (int i = 0; i < num_threads; i++) {
+-        for (size_t j = 0; j < 9; j++) {
+-            virial_[j] += virial_pool[i][j];
++
++    double energy = 0;
++    for (const auto& part : partial) {
++        energy += part.energy;
++        if (do_grads) {
++            for (int j = 0; j < 9; ++j) virial_[j] += part.virial[j];
+         }
+     }
+-
+-    return e3b_t;
++    return energy;
+ }
+ 
+ double System::Get4B(bool do_grads, bool use_ghost) {
+diff --git a/src/potential/2b/mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.cpp b/src/potential/2b/mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.cpp
+--- a/src/potential/2b/mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.cpp
++++ b/src/potential/2b/mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.cpp
+@@ -38,6 +38,7 @@ SOFTWARE WILL NOT INFRINGE ANY PATENT, TRADEMARK OR OTHER RIGHTS.
+ ////////////////////////////////////////////////////////////////////////////////
+ 
+ #include <array>
++#include <type_traits>
+ #include <algorithm>
+ namespace pifs_2body {
+ constexpr int nvar=31, nsites=40, nraw=1454, nfeat=810;
+@@ -3604,14 +3605,16 @@ static constexpr unsigned char factor1[] = {
+ using Vec = double __attribute__((vector_size(128)));
+ constexpr int lanes = sizeof(Vec) / sizeof(double);
+ 
++#include "../pifs_projection.inc"
++
+ template<bool gradient>
+ static void evaluate(const std::vector<std::array<double, nsites>>& positions,
+                      std::vector<std::array<double, nsites>>& gradients,
+                      std::vector<double>& energies, size_t count, const double* a) {
+     for (size_t start = 0; start < count; start += lanes) {
+         const size_t valid = std::min<size_t>(lanes, count - start);
+-        Vec sine[4*nvar+1], derivative[4*nvar], raw[nraw], feature[nfeat];
+-        Vec energy{}, adjoint_raw[nraw]{}, adjoint_sine[4*nvar+1]{};
++        Vec sine[4*nvar+1], derivative[4*nvar];
++        Vec energy{}, adjoint_sine[4*nvar+1]{};
+         for (int j = 0; j < nvar; ++j) {
+             Vec s, c;
+             for (int lane = 0; lane < lanes; ++lane) {
+@@ -3632,29 +3635,8 @@ static void evaluate(const std::vector<std::array<double, nsites>>& positions,
+             }
+         }
+         sine[4*nvar] = Vec{} + 1.0;
+-        for (int i = 0; i < nraw; ++i)
+-            raw[i] = sine[factor0[i]] * sine[factor1[i]];
+-        for (int i = 0; i < nfeat; ++i) {
+-            Vec sum{};
+-            for (int j = projection_offset[i]; j < projection_offset[i+1]; ++j)
+-                sum += double(projection_value[j]) * raw[projection_index[j]];
+-            feature[i] = sum;
+-        }
+-        for (int i = 0; i < nfeat; ++i) {
+-            Vec adj{};
+-            for (int j = matrix_offset[i]; j < matrix_offset[i+1]; ++j)
+-                adj += matrix_value[j]*feature[matrix_index[j]];
+-            energy += feature[i]*adj;
+-            if (gradient)
+-                for (int j = projection_offset[i]; j < projection_offset[i+1]; ++j)
+-                    adjoint_raw[projection_index[j]] += double(projection_value[j])*adj;
+-        }
+-        energy *= 0.5;
++        quadratic_form<gradient>(sine, adjoint_sine, energy);
+         if (gradient) {
+-            for (int i = 0; i < nraw; ++i) {
+-                adjoint_sine[factor0[i]] += adjoint_raw[i]*sine[factor1[i]];
+-                adjoint_sine[factor1[i]] += adjoint_raw[i]*sine[factor0[i]];
+-            }
+             for (int i = 0; i < nvar; ++i) {
+                 Vec grad{};
+                 for (int k = 0; k < 4; ++k)
+@@ -7486,7 +7468,6 @@ mbnrg_A1B2Z2_A1B2Z2_deg4_v1::mbnrg_A1B2Z2_A1B2Z2_deg4_v1(const std::string mon1,
+     m_k_x_inter_B_Z_0 =  5.331163740194498e-01; // A^(-1))
+     m_k_x_inter_Z_Z_0 =  7.822957659198451e-01; // A^(-1))
+     m_ri =  4.500000000000000e+00; // A
+-    m_ro =  6.500000000000000e+00; // A
+ 
+     } // end if mon1 == "h2o_pifs" and mon2 == "h2o_pifs"
+     // =====>> END SECTION CONSTRUCTOR <<=====
+@@ -7669,6 +7650,8 @@ double mbnrg_A1B2Z2_A1B2Z2_deg4_v1::eval(const double *xyz1, const double *xyz2,
+     std::vector<std::array<double, 40>> batch_x(n), batch_g(n);
+     std::vector<double> batch_e(n);
+     std::vector<size_t> active(n);
++    // Store distance derivatives in the same compact order as the active clusters.
++    std::vector<std::array<variable, 40>> batch_vs(n);
+     size_t used = 0;
+     for (size_t j = 0; j < n; j++) {
+         const double *mon1 = xyz1 + 9*j;
+@@ -7728,7 +7711,7 @@ double mbnrg_A1B2Z2_A1B2Z2_deg4_v1::eval(const double *xyz1, const double *xyz2,
+         monomer m2;
+         m2.setup(coords_A_1_b, w12, wcross, coords_Z_1_b, coords_Z_2_b);
+ 
+-        variable vs[40];
++        auto& vs = batch_vs[used];
+ 
+         double xs[40];
+ 
+@@ -7774,13 +7757,8 @@ double mbnrg_A1B2Z2_A1B2Z2_deg4_v1::eval(const double *xyz1, const double *xyz2,
+         xs[38] = vs[38].v_exp(m_rep_k_x_inter_B_B_0, coords_B_2_a, coords_B_3_b);
+         xs[39] = vs[39].v_exp(m_rep_k_x_inter_B_B_0, coords_B_2_a, coords_B_4_b);
+ 
+-        double gsw12 = 0.0;
+-        double sw12 = f_switch(d12r, gsw12);
+-
+-        sw = sw12;
+         std::copy_n(xs, 40, batch_x[used].begin());
+         active[j] = used++;
+-        energies_sw[j] = sw;
+     }
+     pifs_2body::evaluate<true>(batch_x, batch_g, batch_e, used, coefficients.data());
+     for (size_t j = 0; j < n; j++) {
+@@ -7800,7 +7778,7 @@ double mbnrg_A1B2Z2_A1B2Z2_deg4_v1::eval(const double *xyz1, const double *xyz2,
+              continue;
+         }
+ 
+-        std::vector<double> gradients(18,0.0);
++        std::array<double, 18> gradients{};
+ 
+         std::copy(mon1, mon1 + 9, xyz.begin() + 0);
+ 
+@@ -7867,55 +7845,9 @@ double mbnrg_A1B2Z2_A1B2Z2_deg4_v1::eval(const double *xyz1, const double *xyz2,
+         monomer m2;
+         m2.setup(coords_A_1_b, w12, wcross, coords_Z_1_b, coords_Z_2_b);
+ 
+-        variable vs[40];
+-
+-        double xs[40];
+-
+-
++        auto& vs = batch_vs[active[j]];
+         double gxs[40];
+ 
+-        xs[0] = vs[0].v_exp(m_k_x_inter_A_A_0, coords_A_1_a, coords_A_1_b);
+-        xs[1] = vs[1].v_exp(m_k_x_intra_A_B_1, coords_A_1_a, coords_B_1_a);
+-        xs[2] = vs[2].v_exp(m_k_x_intra_A_B_1, coords_A_1_a, coords_B_2_a);
+-        xs[3] = vs[3].v_exp(m_k_x_inter_A_B_0, coords_A_1_a, coords_B_3_b);
+-        xs[4] = vs[4].v_exp(m_k_x_inter_A_B_0, coords_A_1_a, coords_B_4_b);
+-        xs[5] = vs[5].v_exp(m_k_x_inter_A_Z_0, coords_A_1_a, coords_Z_1_b);
+-        xs[6] = vs[6].v_exp(m_k_x_inter_A_Z_0, coords_A_1_a, coords_Z_2_b);
+-        xs[7] = vs[7].v_exp(m_k_x_inter_A_B_0, coords_A_1_b, coords_B_1_a);
+-        xs[8] = vs[8].v_exp(m_k_x_inter_A_B_0, coords_A_1_b, coords_B_2_a);
+-        xs[9] = vs[9].v_exp(m_k_x_intra_A_B_1, coords_A_1_b, coords_B_3_b);
+-        xs[10] = vs[10].v_exp(m_k_x_intra_A_B_1, coords_A_1_b, coords_B_4_b);
+-        xs[11] = vs[11].v_exp(m_k_x_inter_A_Z_0, coords_A_1_b, coords_Z_1_a);
+-        xs[12] = vs[12].v_exp(m_k_x_inter_A_Z_0, coords_A_1_b, coords_Z_2_a);
+-        xs[13] = vs[13].v_exp(m_k_x_intra_B_B_1, coords_B_1_a, coords_B_2_a);
+-        xs[14] = vs[14].v_exp(m_k_x_inter_B_B_0, coords_B_1_a, coords_B_3_b);
+-        xs[15] = vs[15].v_exp(m_k_x_inter_B_B_0, coords_B_1_a, coords_B_4_b);
+-        xs[16] = vs[16].v_exp(m_k_x_inter_B_Z_0, coords_B_1_a, coords_Z_1_b);
+-        xs[17] = vs[17].v_exp(m_k_x_inter_B_Z_0, coords_B_1_a, coords_Z_2_b);
+-        xs[18] = vs[18].v_exp(m_k_x_inter_B_B_0, coords_B_2_a, coords_B_3_b);
+-        xs[19] = vs[19].v_exp(m_k_x_inter_B_B_0, coords_B_2_a, coords_B_4_b);
+-        xs[20] = vs[20].v_exp(m_k_x_inter_B_Z_0, coords_B_2_a, coords_Z_1_b);
+-        xs[21] = vs[21].v_exp(m_k_x_inter_B_Z_0, coords_B_2_a, coords_Z_2_b);
+-        xs[22] = vs[22].v_exp(m_k_x_intra_B_B_1, coords_B_3_b, coords_B_4_b);
+-        xs[23] = vs[23].v_exp(m_k_x_inter_B_Z_0, coords_B_3_b, coords_Z_1_a);
+-        xs[24] = vs[24].v_exp(m_k_x_inter_B_Z_0, coords_B_3_b, coords_Z_2_a);
+-        xs[25] = vs[25].v_exp(m_k_x_inter_B_Z_0, coords_B_4_b, coords_Z_1_a);
+-        xs[26] = vs[26].v_exp(m_k_x_inter_B_Z_0, coords_B_4_b, coords_Z_2_a);
+-        xs[27] = vs[27].v_exp(m_k_x_inter_Z_Z_0, coords_Z_1_a, coords_Z_1_b);
+-        xs[28] = vs[28].v_exp(m_k_x_inter_Z_Z_0, coords_Z_1_a, coords_Z_2_b);
+-        xs[29] = vs[29].v_exp(m_k_x_inter_Z_Z_0, coords_Z_2_a, coords_Z_1_b);
+-        xs[30] = vs[30].v_exp(m_k_x_inter_Z_Z_0, coords_Z_2_a, coords_Z_2_b);
+-
+-        xs[31] = vs[31].v_exp(m_rep_k_x_inter_A_A_0, coords_A_1_a, coords_A_1_b);
+-        xs[32] = vs[32].v_exp(m_rep_k_x_inter_A_B_0, coords_A_1_a, coords_B_3_b);
+-        xs[33] = vs[33].v_exp(m_rep_k_x_inter_A_B_0, coords_A_1_a, coords_B_4_b);
+-        xs[34] = vs[34].v_exp(m_rep_k_x_inter_A_B_0, coords_A_1_b, coords_B_1_a);
+-        xs[35] = vs[35].v_exp(m_rep_k_x_inter_A_B_0, coords_A_1_b, coords_B_2_a);
+-        xs[36] = vs[36].v_exp(m_rep_k_x_inter_B_B_0, coords_B_1_a, coords_B_3_b);
+-        xs[37] = vs[37].v_exp(m_rep_k_x_inter_B_B_0, coords_B_1_a, coords_B_4_b);
+-        xs[38] = vs[38].v_exp(m_rep_k_x_inter_B_B_0, coords_B_2_a, coords_B_3_b);
+-        xs[39] = vs[39].v_exp(m_rep_k_x_inter_B_B_0, coords_B_2_a, coords_B_4_b);
+-
+         double gsw12 = 0.0;
+         double sw12 = f_switch(d12r, gsw12);
+ 
+diff --git a/src/potential/2b/mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.h b/src/potential/2b/mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.h
+--- a/src/potential/2b/mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.h
++++ b/src/potential/2b/mbnrg_2b_A1B2Z2_A1B2Z2_deg4_v1.h
+@@ -60,6 +60,8 @@ namespace mbnrg_A1B2Z2_A1B2Z2_deg4 {
+ //----------------------------------------------------------------------------//
+ 
+ struct mbnrg_A1B2Z2_A1B2Z2_deg4_v1 {
++    static constexpr double outer_cutoff = 6.5;  // O-O distance in angstrom
++
+     // Creates an empty class
+     mbnrg_A1B2Z2_A1B2Z2_deg4_v1() {};
+ 
+@@ -123,7 +125,7 @@ urns a vector with them.
+     double m_ri = 4.5;
+     
+     // Outer cutoff
+-    double m_ro = 6.5;
++    double m_ro = outer_cutoff;
+ 
+     // Switch function
+     double f_switch(const double, double&) const;
+diff --git a/src/potential/2b/x2b-v9x.cpp b/src/potential/2b/x2b-v9x.cpp
+--- a/src/potential/2b/x2b-v9x.cpp
++++ b/src/potential/2b/x2b-v9x.cpp
+@@ -1364,6 +1364,7 @@ double x2b_v9x::f_switch(const double& r, double& g) {
+ //----------------------------------------------------------------------------//
+ 
+ double x2b_v9x::eval(const double* w1, const double* w2, const size_t nd) {
++    if (nd == 0) return 0.0;
+ #ifdef DEBUG
+     std::cerr << "\nEntering " << __func__ << " in " << __FILE__ << std::endl;
+ #endif
+@@ -1385,6 +1386,7 @@ double x2b_v9x::eval(const double* w1, const double* w2, const size_t nd) {
+ 
+         dimers_todo.push_back(i);
+     }
++    if (dimers_todo.empty()) return 0.0;
+     double vv[31 * dimers_todo.size()];
+ 
+     for (size_t i = 0; i < dimers_todo.size(); i++) {
+@@ -1513,6 +1515,7 @@ double x2b_v9x::eval(const double* w1, const double* w2, const size_t nd) {
+ 
+ double x2b_v9x::eval(const double* w1, const double* w2, double* g1, double* g2, const size_t nd,
+                      std::vector<double>* virial) {
++    if (nd == 0) return 0.0;
+ #ifdef DEBUG
+     std::cerr << std::scientific << std::setprecision(10);
+     std::cerr << "\nEntering " << __func__ << " in " << __FILE__ << std::endl;
+@@ -1552,7 +1555,6 @@ double x2b_v9x::eval(const double* w1, const double* w2, double* g1, double* g2,
+ #endif
+ 
+     std::vector<size_t> dimers_todo;
+-    std::vector<double> energy(nd, 0.0);
+     double rOOsq[nd];
+     double rOO[nd];
+     double dOO[3 * nd];
+@@ -1569,251 +1571,218 @@ double x2b_v9x::eval(const double* w1, const double* w2, double* g1, double* g2,
+         dimers_todo.push_back(i);
+     }
+ 
+-    size_t ndtd = dimers_todo.size();
+-    double vv[31 * ndtd];
+-    double gg[31 * ndtd];
+-    variable ctxt[31 * ndtd];
+-    monomer ma[ndtd], mb[ndtd];
+-
+-    for (size_t i = 0; i < ndtd; i++) {
+-        // offsets
+-        size_t sh = dimers_todo[i];
+-        size_t sh9 = 9 * sh;
++    // Keep each eight-dimer batch in the polynomial's SoA layout through the reverse pass.
++    constexpr size_t width = 8;
++    alignas(128) double t[1208 * width];
++    alignas(64) double vv[31 * width] = {};
++    alignas(64) double gg[31 * width];
++    variable ctxt[31 * width];
++    monomer ma[width], mb[width];
++    double e = 0.0;
++    for (size_t first = 0; first < dimers_todo.size(); first += width) {
++        const size_t active = std::min(width, dimers_todo.size() - first);
++        for (size_t i = 0; i < active; i++) {
++            // offsets
++            size_t sh = dimers_todo[first + i];
++            size_t sh9 = 9 * sh;
+ 
+-        const int Oa = 0;
+-        const int Ha1 = 3;
+-        const int Ha2 = 6;
++            const int Oa = 0;
++            const int Ha1 = 3;
++            const int Ha2 = 6;
+ 
+-        const int Ob = 9;
+-        const int Hb1 = 12;
+-        const int Hb2 = 15;
++            const int Ob = 9;
++            const int Hb1 = 12;
++            const int Hb2 = 15;
+ 
+-        const int Xa1 = 18;
+-        const int Xa2 = 21;
++            const int Xa1 = 18;
++            const int Xa2 = 21;
+ 
+-        const int Xb1 = 24;
+-        const int Xb2 = 27;
++            const int Xb1 = 24;
++            const int Xb2 = 27;
+ 
+-        double xcrd[30];  // coordinates including extra-points
++            double xcrd[30];  // coordinates including extra-points
+ 
+-        std::copy(w1 + sh9, w1 + sh9 + 9, xcrd);
+-        std::copy(w2 + sh9, w2 + sh9 + 9, xcrd + 9);
++            std::copy(w1 + sh9, w1 + sh9 + 9, xcrd);
++            std::copy(w2 + sh9, w2 + sh9 + 9, xcrd + 9);
+ 
+-        // the extra-points
++            // the extra-points
+ 
+-        ma[i].setup(xcrd + Oa, in_plane_gamma, out_of_plane_gamma, xcrd + Xa1, xcrd + Xa2);
++            ma[i].setup(xcrd + Oa, in_plane_gamma, out_of_plane_gamma, xcrd + Xa1, xcrd + Xa2);
+ 
+-        mb[i].setup(xcrd + Ob, in_plane_gamma, out_of_plane_gamma, xcrd + Xb1, xcrd + Xb2);
++            mb[i].setup(xcrd + Ob, in_plane_gamma, out_of_plane_gamma, xcrd + Xb1, xcrd + Xb2);
+ 
+-        // variables
++            // variables
+ 
+-        const double d0_intra = 1.0;
+-        const double d0_inter = 4.0;
++            const double d0_intra = 1.0;
++            const double d0_inter = 4.0;
+ 
+-        double v[31];  // stored separately (gets passed to poly::eval)
++            double v[31];  // stored separately (gets passed to poly::eval)
+ 
+-        v[0] = ctxt[i * 31 + 0].v_exp(d0_intra, k_HH_intra, xcrd, Ha1, Ha2);
+-        v[1] = ctxt[i * 31 + 1].v_exp(d0_intra, k_HH_intra, xcrd, Hb1, Hb2);
+-
+-        v[2] = ctxt[i * 31 + 2].v_exp(d0_intra, k_OH_intra, xcrd, Oa, Ha1);
+-        v[3] = ctxt[i * 31 + 3].v_exp(d0_intra, k_OH_intra, xcrd, Oa, Ha2);
+-        v[4] = ctxt[i * 31 + 4].v_exp(d0_intra, k_OH_intra, xcrd, Ob, Hb1);
+-        v[5] = ctxt[i * 31 + 5].v_exp(d0_intra, k_OH_intra, xcrd, Ob, Hb2);
+-
+-        v[6] = ctxt[i * 31 + 6].v_coul(d0_inter, k_HH_coul, xcrd, Ha1, Hb1);
+-        v[7] = ctxt[i * 31 + 7].v_coul(d0_inter, k_HH_coul, xcrd, Ha1, Hb2);
+-        v[8] = ctxt[i * 31 + 8].v_coul(d0_inter, k_HH_coul, xcrd, Ha2, Hb1);
+-        v[9] = ctxt[i * 31 + 9].v_coul(d0_inter, k_HH_coul, xcrd, Ha2, Hb2);
+-
+-        v[10] = ctxt[i * 31 + 10].v_coul(d0_inter, k_OH_coul, xcrd, Oa, Hb1);
+-        v[11] = ctxt[i * 31 + 11].v_coul(d0_inter, k_OH_coul, xcrd, Oa, Hb2);
+-        v[12] = ctxt[i * 31 + 12].v_coul(d0_inter, k_OH_coul, xcrd, Ob, Ha1);
+-        v[13] = ctxt[i * 31 + 13].v_coul(d0_inter, k_OH_coul, xcrd, Ob, Ha2);
+-
+-        v[14] = ctxt[i * 31 + 14].v_coul(d0_inter, k_OO_coul, xcrd, Oa, Ob);
+-
+-        v[15] = ctxt[i * 31 + 15].v_exp(d0_inter, k_XH_main, xcrd, Xa1, Hb1);
+-        v[16] = ctxt[i * 31 + 16].v_exp(d0_inter, k_XH_main, xcrd, Xa1, Hb2);
+-        v[17] = ctxt[i * 31 + 17].v_exp(d0_inter, k_XH_main, xcrd, Xa2, Hb1);
+-        v[18] = ctxt[i * 31 + 18].v_exp(d0_inter, k_XH_main, xcrd, Xa2, Hb2);
+-        v[19] = ctxt[i * 31 + 19].v_exp(d0_inter, k_XH_main, xcrd, Xb1, Ha1);
+-        v[20] = ctxt[i * 31 + 20].v_exp(d0_inter, k_XH_main, xcrd, Xb1, Ha2);
+-        v[21] = ctxt[i * 31 + 21].v_exp(d0_inter, k_XH_main, xcrd, Xb2, Ha1);
+-        v[22] = ctxt[i * 31 + 22].v_exp(d0_inter, k_XH_main, xcrd, Xb2, Ha2);
+-
+-        v[23] = ctxt[i * 31 + 23].v_exp(d0_inter, k_XO_main, xcrd, Oa, Xb1);
+-        v[24] = ctxt[i * 31 + 24].v_exp(d0_inter, k_XO_main, xcrd, Oa, Xb2);
+-        v[25] = ctxt[i * 31 + 25].v_exp(d0_inter, k_XO_main, xcrd, Ob, Xa1);
+-        v[26] = ctxt[i * 31 + 26].v_exp(d0_inter, k_XO_main, xcrd, Ob, Xa2);
+-
+-        v[27] = ctxt[i * 31 + 27].v_exp(d0_inter, k_XX_main, xcrd, Xa1, Xb1);
+-        v[28] = ctxt[i * 31 + 28].v_exp(d0_inter, k_XX_main, xcrd, Xa1, Xb2);
+-        v[29] = ctxt[i * 31 + 29].v_exp(d0_inter, k_XX_main, xcrd, Xa2, Xb1);
+-        v[30] = ctxt[i * 31 + 30].v_exp(d0_inter, k_XX_main, xcrd, Xa2, Xb2);
++            v[0] = ctxt[i * 31 + 0].v_exp(d0_intra, k_HH_intra, xcrd, Ha1, Ha2);
++            v[1] = ctxt[i * 31 + 1].v_exp(d0_intra, k_HH_intra, xcrd, Hb1, Hb2);
+ 
+-        for (size_t j = 0; j < 31; j++) {
+-            vv[j * ndtd + i] = v[j];
+-        }
+-    }
++            v[2] = ctxt[i * 31 + 2].v_exp(d0_intra, k_OH_intra, xcrd, Oa, Ha1);
++            v[3] = ctxt[i * 31 + 3].v_exp(d0_intra, k_OH_intra, xcrd, Oa, Ha2);
++            v[4] = ctxt[i * 31 + 4].v_exp(d0_intra, k_OH_intra, xcrd, Ob, Hb1);
++            v[5] = ctxt[i * 31 + 5].v_exp(d0_intra, k_OH_intra, xcrd, Ob, Hb2);
+ 
+-    double e = 0.0;
++            v[6] = ctxt[i * 31 + 6].v_coul(d0_inter, k_HH_coul, xcrd, Ha1, Hb1);
++            v[7] = ctxt[i * 31 + 7].v_coul(d0_inter, k_HH_coul, xcrd, Ha1, Hb2);
++            v[8] = ctxt[i * 31 + 8].v_coul(d0_inter, k_HH_coul, xcrd, Ha2, Hb1);
++            v[9] = ctxt[i * 31 + 9].v_coul(d0_inter, k_HH_coul, xcrd, Ha2, Hb2);
+ 
+-    // Allocate a bit more memory than required, so it can be aligned to 128 byte boundary
+-    constexpr size_t memory_reserved = 1230*8;
++            v[10] = ctxt[i * 31 + 10].v_coul(d0_inter, k_OH_coul, xcrd, Oa, Hb1);
++            v[11] = ctxt[i * 31 + 11].v_coul(d0_inter, k_OH_coul, xcrd, Oa, Hb2);
++            v[12] = ctxt[i * 31 + 12].v_coul(d0_inter, k_OH_coul, xcrd, Ob, Ha1);
++            v[13] = ctxt[i * 31 + 13].v_coul(d0_inter, k_OH_coul, xcrd, Ob, Ha2);
+ 
+-    // Amount of temporary memory actually required for vectorized PIP evaluation
+-    constexpr size_t memory_required = 1208*8;
++            v[14] = ctxt[i * 31 + 14].v_coul(d0_inter, k_OO_coul, xcrd, Oa, Ob);
+ 
+-    double bigmem[memory_reserved];
++            v[15] = ctxt[i * 31 + 15].v_exp(d0_inter, k_XH_main, xcrd, Xa1, Hb1);
++            v[16] = ctxt[i * 31 + 16].v_exp(d0_inter, k_XH_main, xcrd, Xa1, Hb2);
++            v[17] = ctxt[i * 31 + 17].v_exp(d0_inter, k_XH_main, xcrd, Xa2, Hb1);
++            v[18] = ctxt[i * 31 + 18].v_exp(d0_inter, k_XH_main, xcrd, Xa2, Hb2);
++            v[19] = ctxt[i * 31 + 19].v_exp(d0_inter, k_XH_main, xcrd, Xb1, Ha1);
++            v[20] = ctxt[i * 31 + 20].v_exp(d0_inter, k_XH_main, xcrd, Xb1, Ha2);
++            v[21] = ctxt[i * 31 + 21].v_exp(d0_inter, k_XH_main, xcrd, Xb2, Ha1);
++            v[22] = ctxt[i * 31 + 22].v_exp(d0_inter, k_XH_main, xcrd, Xb2, Ha2);
+ 
+-    void* pool = reinterpret_cast<void *>(bigmem);
++            v[23] = ctxt[i * 31 + 23].v_exp(d0_inter, k_XO_main, xcrd, Oa, Xb1);
++            v[24] = ctxt[i * 31 + 24].v_exp(d0_inter, k_XO_main, xcrd, Oa, Xb2);
++            v[25] = ctxt[i * 31 + 25].v_exp(d0_inter, k_XO_main, xcrd, Ob, Xa1);
++            v[26] = ctxt[i * 31 + 26].v_exp(d0_inter, k_XO_main, xcrd, Ob, Xa2);
+ 
+-    size_t space = memory_reserved*sizeof(double);
++            v[27] = ctxt[i * 31 + 27].v_exp(d0_inter, k_XX_main, xcrd, Xa1, Xb1);
++            v[28] = ctxt[i * 31 + 28].v_exp(d0_inter, k_XX_main, xcrd, Xa1, Xb2);
++            v[29] = ctxt[i * 31 + 29].v_exp(d0_inter, k_XX_main, xcrd, Xa2, Xb1);
++            v[30] = ctxt[i * 31 + 30].v_exp(d0_inter, k_XX_main, xcrd, Xa2, Xb2);
+ 
+-    double* t = reinterpret_cast<double *>(std::align(128, memory_required*sizeof(double), pool, space));
+-
+-    std::vector<double> e2b(ndtd, 0.0);
+-    std::vector<double> batch_vv(31*8, 0.0);
+-    std::vector<double> batch_gg(31*8, 0.0);
+-    
+-    for (size_t batch_index = 0; batch_index < (ndtd + 7) / 8; batch_index++) {
+-
+-        size_t batch_length = (8*(batch_index + 1) > ndtd) ? (ndtd - 8*batch_index) : 8;
+-
+-        for (size_t i = 0; i < batch_length; i++) {
+             for (size_t j = 0; j < 31; j++) {
+-                batch_vv[j*8 + i] = vv[j * ndtd + batch_index*8 + i];
++                vv[j * width + i] = v[j];
+             }
+         }
+ 
+-        std::vector<double> e2b_batch = poly_2b_v6x::eval(thefit, batch_vv.data(), t, batch_gg.data());
++        const auto e2b = poly_2b_v6x::eval(thefit, vv, t, gg);
+ 
+-        for (size_t i = 0; i < batch_length; i++) {
+-            for (size_t j = 0; j < 31; j++) {
+-                gg[j * ndtd + batch_index*8 + i] = batch_gg[j*8 + i];
+-            }
+-            e2b[batch_index*8 + i] = e2b_batch[i];
+-        }
+-    }
++        for (size_t i = 0; i < active; i++) {
++            // offsets
++            size_t sh = dimers_todo[first + i];
++            size_t sh9 = 9 * sh;
+ 
+-    for (size_t i = 0; i < ndtd; i++) {
+-        // offsets
+-        size_t sh = dimers_todo[i];
+-        size_t sh9 = 9 * sh;
++            const int Oa = 0;
++            const int Ha1 = 3;
++            const int Ha2 = 6;
+ 
+-        const int Oa = 0;
+-        const int Ha1 = 3;
+-        const int Ha2 = 6;
++            const int Ob = 9;
++            const int Hb1 = 12;
++            const int Hb2 = 15;
+ 
+-        const int Ob = 9;
+-        const int Hb1 = 12;
+-        const int Hb2 = 15;
++            const int Xa1 = 18;
++            const int Xa2 = 21;
+ 
+-        const int Xa1 = 18;
+-        const int Xa2 = 21;
++            const int Xb1 = 24;
++            const int Xb2 = 27;
+ 
+-        const int Xb1 = 24;
+-        const int Xb2 = 27;
++            double xgrd[30];
++            std::fill(xgrd, xgrd + 30, 0.0);
+ 
+-        double xgrd[30];
+-        std::fill(xgrd, xgrd + 30, 0.0);
++            ctxt[i * 31 + 0].grads(gg[0 * width + i], xgrd, Ha1, Ha2);
++            ctxt[i * 31 + 1].grads(gg[1 * width + i], xgrd, Hb1, Hb2);
+ 
+-        ctxt[i * 31 + 0].grads(gg[0 * ndtd + i], xgrd, Ha1, Ha2);
+-        ctxt[i * 31 + 1].grads(gg[1 * ndtd + i], xgrd, Hb1, Hb2);
++            ctxt[i * 31 + 2].grads(gg[2 * width + i], xgrd, Oa, Ha1);
++            ctxt[i * 31 + 3].grads(gg[3 * width + i], xgrd, Oa, Ha2);
++            ctxt[i * 31 + 4].grads(gg[4 * width + i], xgrd, Ob, Hb1);
++            ctxt[i * 31 + 5].grads(gg[5 * width + i], xgrd, Ob, Hb2);
+ 
+-        ctxt[i * 31 + 2].grads(gg[2 * ndtd + i], xgrd, Oa, Ha1);
+-        ctxt[i * 31 + 3].grads(gg[3 * ndtd + i], xgrd, Oa, Ha2);
+-        ctxt[i * 31 + 4].grads(gg[4 * ndtd + i], xgrd, Ob, Hb1);
+-        ctxt[i * 31 + 5].grads(gg[5 * ndtd + i], xgrd, Ob, Hb2);
++            ctxt[i * 31 + 6].grads(gg[6 * width + i], xgrd, Ha1, Hb1);
++            ctxt[i * 31 + 7].grads(gg[7 * width + i], xgrd, Ha1, Hb2);
++            ctxt[i * 31 + 8].grads(gg[8 * width + i], xgrd, Ha2, Hb1);
++            ctxt[i * 31 + 9].grads(gg[9 * width + i], xgrd, Ha2, Hb2);
+ 
+-        ctxt[i * 31 + 6].grads(gg[6 * ndtd + i], xgrd, Ha1, Hb1);
+-        ctxt[i * 31 + 7].grads(gg[7 * ndtd + i], xgrd, Ha1, Hb2);
+-        ctxt[i * 31 + 8].grads(gg[8 * ndtd + i], xgrd, Ha2, Hb1);
+-        ctxt[i * 31 + 9].grads(gg[9 * ndtd + i], xgrd, Ha2, Hb2);
++            ctxt[i * 31 + 10].grads(gg[10 * width + i], xgrd, Oa, Hb1);
++            ctxt[i * 31 + 11].grads(gg[11 * width + i], xgrd, Oa, Hb2);
++            ctxt[i * 31 + 12].grads(gg[12 * width + i], xgrd, Ob, Ha1);
++            ctxt[i * 31 + 13].grads(gg[13 * width + i], xgrd, Ob, Ha2);
+ 
+-        ctxt[i * 31 + 10].grads(gg[10 * ndtd + i], xgrd, Oa, Hb1);
+-        ctxt[i * 31 + 11].grads(gg[11 * ndtd + i], xgrd, Oa, Hb2);
+-        ctxt[i * 31 + 12].grads(gg[12 * ndtd + i], xgrd, Ob, Ha1);
+-        ctxt[i * 31 + 13].grads(gg[13 * ndtd + i], xgrd, Ob, Ha2);
++            ctxt[i * 31 + 14].grads(gg[14 * width + i], xgrd, Oa, Ob);
+ 
+-        ctxt[i * 31 + 14].grads(gg[14 * ndtd + i], xgrd, Oa, Ob);
++            ctxt[i * 31 + 15].grads(gg[15 * width + i], xgrd, Xa1, Hb1);
++            ctxt[i * 31 + 16].grads(gg[16 * width + i], xgrd, Xa1, Hb2);
++            ctxt[i * 31 + 17].grads(gg[17 * width + i], xgrd, Xa2, Hb1);
++            ctxt[i * 31 + 18].grads(gg[18 * width + i], xgrd, Xa2, Hb2);
++            ctxt[i * 31 + 19].grads(gg[19 * width + i], xgrd, Xb1, Ha1);
++            ctxt[i * 31 + 20].grads(gg[20 * width + i], xgrd, Xb1, Ha2);
++            ctxt[i * 31 + 21].grads(gg[21 * width + i], xgrd, Xb2, Ha1);
++            ctxt[i * 31 + 22].grads(gg[22 * width + i], xgrd, Xb2, Ha2);
+ 
+-        ctxt[i * 31 + 15].grads(gg[15 * ndtd + i], xgrd, Xa1, Hb1);
+-        ctxt[i * 31 + 16].grads(gg[16 * ndtd + i], xgrd, Xa1, Hb2);
+-        ctxt[i * 31 + 17].grads(gg[17 * ndtd + i], xgrd, Xa2, Hb1);
+-        ctxt[i * 31 + 18].grads(gg[18 * ndtd + i], xgrd, Xa2, Hb2);
+-        ctxt[i * 31 + 19].grads(gg[19 * ndtd + i], xgrd, Xb1, Ha1);
+-        ctxt[i * 31 + 20].grads(gg[20 * ndtd + i], xgrd, Xb1, Ha2);
+-        ctxt[i * 31 + 21].grads(gg[21 * ndtd + i], xgrd, Xb2, Ha1);
+-        ctxt[i * 31 + 22].grads(gg[22 * ndtd + i], xgrd, Xb2, Ha2);
++            ctxt[i * 31 + 23].grads(gg[23 * width + i], xgrd, Oa, Xb1);
++            ctxt[i * 31 + 24].grads(gg[24 * width + i], xgrd, Oa, Xb2);
++            ctxt[i * 31 + 25].grads(gg[25 * width + i], xgrd, Ob, Xa1);
++            ctxt[i * 31 + 26].grads(gg[26 * width + i], xgrd, Ob, Xa2);
+ 
+-        ctxt[i * 31 + 23].grads(gg[23 * ndtd + i], xgrd, Oa, Xb1);
+-        ctxt[i * 31 + 24].grads(gg[24 * ndtd + i], xgrd, Oa, Xb2);
+-        ctxt[i * 31 + 25].grads(gg[25 * ndtd + i], xgrd, Ob, Xa1);
+-        ctxt[i * 31 + 26].grads(gg[26 * ndtd + i], xgrd, Ob, Xa2);
++            ctxt[i * 31 + 27].grads(gg[27 * width + i], xgrd, Xa1, Xb1);
++            ctxt[i * 31 + 28].grads(gg[28 * width + i], xgrd, Xa1, Xb2);
++            ctxt[i * 31 + 29].grads(gg[29 * width + i], xgrd, Xa2, Xb1);
++            ctxt[i * 31 + 30].grads(gg[30 * width + i], xgrd, Xa2, Xb2);
+ 
+-        ctxt[i * 31 + 27].grads(gg[27 * ndtd + i], xgrd, Xa1, Xb1);
+-        ctxt[i * 31 + 28].grads(gg[28 * ndtd + i], xgrd, Xa1, Xb2);
+-        ctxt[i * 31 + 29].grads(gg[29 * ndtd + i], xgrd, Xa2, Xb1);
+-        ctxt[i * 31 + 30].grads(gg[30 * ndtd + i], xgrd, Xa2, Xb2);
++            // distribute gradients w.r.t. the X-points
+ 
+-        // distribute gradients w.r.t. the X-points
++            ma[i].grads(xgrd + Xa1, xgrd + Xa2, in_plane_gamma, out_of_plane_gamma, xgrd + Oa);
+ 
+-        ma[i].grads(xgrd + Xa1, xgrd + Xa2, in_plane_gamma, out_of_plane_gamma, xgrd + Oa);
++            mb[i].grads(xgrd + Xb1, xgrd + Xb2, in_plane_gamma, out_of_plane_gamma, xgrd + Ob);
+ 
+-        mb[i].grads(xgrd + Xb1, xgrd + Xb2, in_plane_gamma, out_of_plane_gamma, xgrd + Ob);
++            // the switch
+ 
+-        // the switch
++            double gsw;
++            const double sw = f_switch(rOO[sh], gsw);
+ 
+-        double gsw;
+-        const double sw = f_switch(rOO[sh], gsw);
+-
+-        for (int j = 0; j < 9; ++j) {
+-            g1[j + sh9] += sw * xgrd[j];
+-            g2[j + sh9] += sw * xgrd[j + 9];
+-        }
++            for (int j = 0; j < 9; ++j) {
++                g1[j + sh9] += sw * xgrd[j];
++                g2[j + sh9] += sw * xgrd[j + 9];
++            }
+ 
+-        // gradient of the switch
++            // gradient of the switch
+ 
+-        gsw *= e2b[i] / rOO[sh];
+-        for (int j = 0; j < 3; ++j) {
+-            const double d = gsw * dOO[3 * sh + j];
+-            g1[j + sh9] += d;
+-            g2[j + sh9] -= d;
+-        }
++            gsw *= e2b[i] / rOO[sh];
++            for (int j = 0; j < 3; ++j) {
++                const double d = gsw * dOO[3 * sh + j];
++                g1[j + sh9] += d;
++                g2[j + sh9] -= d;
++            }
+ 
+-        e += sw * e2b[i];
++            e += sw * e2b[i];
+ 
+-        // Calculate virial
++            // Calculate virial
+ 
+-        if (virial != 0) {
+-            (*virial)[0] -= w1[0 + 0 + sh9] * g1[0 + 0 + sh9] + w1[0 + 3 + sh9] * g1[0 + 3 + sh9] +
+-                            w1[0 + 6 + sh9] * g1[0 + 6 + sh9] + w2[0 + 0 + sh9] * g2[0 + 0 + sh9] +
+-                            w2[0 + 3 + sh9] * g2[0 + 3 + sh9] + w2[0 + 6 + sh9] * g2[0 + 6 + sh9];
++            if (virial != 0) {
++                (*virial)[0] -= w1[0 + 0 + sh9] * g1[0 + 0 + sh9] + w1[0 + 3 + sh9] * g1[0 + 3 + sh9] +
++                                w1[0 + 6 + sh9] * g1[0 + 6 + sh9] + w2[0 + 0 + sh9] * g2[0 + 0 + sh9] +
++                                w2[0 + 3 + sh9] * g2[0 + 3 + sh9] + w2[0 + 6 + sh9] * g2[0 + 6 + sh9];
+ 
+-            (*virial)[1] -= w1[0 + 0 + sh9] * g1[0 + 1 + sh9] + w1[0 + 3 + sh9] * g1[0 + 4 + sh9] +
+-                            w1[0 + 6 + sh9] * g1[0 + 7 + sh9] + w2[0 + 0 + sh9] * g2[0 + 1 + sh9] +
+-                            w2[0 + 3 + sh9] * g2[0 + 4 + sh9] + w2[0 + 6 + sh9] * g2[0 + 7 + sh9];
++                (*virial)[1] -= w1[0 + 0 + sh9] * g1[0 + 1 + sh9] + w1[0 + 3 + sh9] * g1[0 + 4 + sh9] +
++                                w1[0 + 6 + sh9] * g1[0 + 7 + sh9] + w2[0 + 0 + sh9] * g2[0 + 1 + sh9] +
++                                w2[0 + 3 + sh9] * g2[0 + 4 + sh9] + w2[0 + 6 + sh9] * g2[0 + 7 + sh9];
+ 
+-            (*virial)[2] -= w1[0 + 0 + sh9] * g1[0 + 2 + sh9] + w1[0 + 3 + sh9] * g1[0 + 5 + sh9] +
+-                            w1[0 + 6 + sh9] * g1[0 + 8 + sh9] + w2[0 + 0 + sh9] * g2[0 + 2 + sh9] +
+-                            w2[0 + 3 + sh9] * g2[0 + 5 + sh9] + w2[0 + 6 + sh9] * g2[0 + 8 + sh9];
++                (*virial)[2] -= w1[0 + 0 + sh9] * g1[0 + 2 + sh9] + w1[0 + 3 + sh9] * g1[0 + 5 + sh9] +
++                                w1[0 + 6 + sh9] * g1[0 + 8 + sh9] + w2[0 + 0 + sh9] * g2[0 + 2 + sh9] +
++                                w2[0 + 3 + sh9] * g2[0 + 5 + sh9] + w2[0 + 6 + sh9] * g2[0 + 8 + sh9];
+ 
+-            (*virial)[4] -= w1[0 + 1 + sh9] * g1[0 + 1 + sh9] + w1[0 + 4 + sh9] * g1[0 + 4 + sh9] +
+-                            w1[0 + 7 + sh9] * g1[0 + 7 + sh9] + w2[0 + 1 + sh9] * g2[0 + 1 + sh9] +
+-                            w2[0 + 4 + sh9] * g2[0 + 4 + sh9] + w2[0 + 7 + sh9] * g2[0 + 7 + sh9];
++                (*virial)[4] -= w1[0 + 1 + sh9] * g1[0 + 1 + sh9] + w1[0 + 4 + sh9] * g1[0 + 4 + sh9] +
++                                w1[0 + 7 + sh9] * g1[0 + 7 + sh9] + w2[0 + 1 + sh9] * g2[0 + 1 + sh9] +
++                                w2[0 + 4 + sh9] * g2[0 + 4 + sh9] + w2[0 + 7 + sh9] * g2[0 + 7 + sh9];
+ 
+-            (*virial)[5] -= w1[0 + 1 + sh9] * g1[0 + 2 + sh9] + w1[0 + 4 + sh9] * g1[0 + 5 + sh9] +
+-                            w1[0 + 7 + sh9] * g1[0 + 8 + sh9] + w2[0 + 1 + sh9] * g2[0 + 2 + sh9] +
+-                            w2[0 + 4 + sh9] * g2[0 + 5 + sh9] + w2[0 + 7 + sh9] * g2[0 + 8 + sh9];
++                (*virial)[5] -= w1[0 + 1 + sh9] * g1[0 + 2 + sh9] + w1[0 + 4 + sh9] * g1[0 + 5 + sh9] +
++                                w1[0 + 7 + sh9] * g1[0 + 8 + sh9] + w2[0 + 1 + sh9] * g2[0 + 2 + sh9] +
++                                w2[0 + 4 + sh9] * g2[0 + 5 + sh9] + w2[0 + 7 + sh9] * g2[0 + 8 + sh9];
+ 
+-            (*virial)[8] -= w1[0 + 2 + sh9] * g1[0 + 2 + sh9] + w1[0 + 5 + sh9] * g1[0 + 5 + sh9] +
+-                            w1[0 + 8 + sh9] * g1[0 + 8 + sh9] + w2[0 + 2 + sh9] * g2[0 + 2 + sh9] +
+-                            w2[0 + 5 + sh9] * g2[0 + 5 + sh9] + w2[0 + 8 + sh9] * g2[0 + 8 + sh9];
++                (*virial)[8] -= w1[0 + 2 + sh9] * g1[0 + 2 + sh9] + w1[0 + 5 + sh9] * g1[0 + 5 + sh9] +
++                                w1[0 + 8 + sh9] * g1[0 + 8 + sh9] + w2[0 + 2 + sh9] * g2[0 + 2 + sh9] +
++                                w2[0 + 5 + sh9] * g2[0 + 5 + sh9] + w2[0 + 8 + sh9] * g2[0 + 8 + sh9];
+ 
+-            (*virial)[3] = (*virial)[1];
+-            (*virial)[6] = (*virial)[2];
+-            (*virial)[7] = (*virial)[5];
++                (*virial)[3] = (*virial)[1];
++                (*virial)[6] = (*virial)[2];
++                (*virial)[7] = (*virial)[5];
++            }
+         }
+     }
+ 
+diff --git a/src/potential/3b/mbnrg_3b_A1B2_A1B2_A1B2_deg4_v2.cpp b/src/potential/3b/mbnrg_3b_A1B2_A1B2_A1B2_deg4_v2.cpp
+--- a/src/potential/3b/mbnrg_3b_A1B2_A1B2_A1B2_deg4_v2.cpp
++++ b/src/potential/3b/mbnrg_3b_A1B2_A1B2_A1B2_deg4_v2.cpp
+@@ -38,6 +38,7 @@ SOFTWARE WILL NOT INFRINGE ANY PATENT, TRADEMARK OR OTHER RIGHTS.
+ ////////////////////////////////////////////////////////////////////////////////
+ 
+ #include <array>
++#include <type_traits>
+ #include <algorithm>
+ namespace pifs_3body {
+ constexpr int nvar=36, nsites=36, nraw=1607, nfeat=1015;
+@@ -3778,14 +3779,16 @@ static constexpr unsigned char factor1[] = {
+ using Vec = double __attribute__((vector_size(128)));
+ constexpr int lanes = sizeof(Vec) / sizeof(double);
+ 
++#include "../pifs_projection.inc"
++
+ template<bool gradient>
+ static void evaluate(const std::vector<std::array<double, nsites>>& positions,
+                      std::vector<std::array<double, nsites>>& gradients,
+                      std::vector<double>& energies, size_t count, const double* a) {
+     for (size_t start = 0; start < count; start += lanes) {
+         const size_t valid = std::min<size_t>(lanes, count - start);
+-        Vec sine[4*nvar+1], derivative[4*nvar], raw[nraw], feature[nfeat];
+-        Vec energy{}, adjoint_raw[nraw]{}, adjoint_sine[4*nvar+1]{};
++        Vec sine[4*nvar+1], derivative[4*nvar];
++        Vec energy{}, adjoint_sine[4*nvar+1]{};
+         for (int j = 0; j < nvar; ++j) {
+             Vec s, c;
+             for (int lane = 0; lane < lanes; ++lane) {
+@@ -3806,29 +3809,8 @@ static void evaluate(const std::vector<std::array<double, nsites>>& positions,
+             }
+         }
+         sine[4*nvar] = Vec{} + 1.0;
+-        for (int i = 0; i < nraw; ++i)
+-            raw[i] = sine[factor0[i]] * sine[factor1[i]];
+-        for (int i = 0; i < nfeat; ++i) {
+-            Vec sum{};
+-            for (int j = projection_offset[i]; j < projection_offset[i+1]; ++j)
+-                sum += double(projection_value[j]) * raw[projection_index[j]];
+-            feature[i] = sum;
+-        }
+-        for (int i = 0; i < nfeat; ++i) {
+-            Vec adj{};
+-            for (int j = matrix_offset[i]; j < matrix_offset[i+1]; ++j)
+-                adj += matrix_value[j]*feature[matrix_index[j]];
+-            energy += feature[i]*adj;
+-            if (gradient)
+-                for (int j = projection_offset[i]; j < projection_offset[i+1]; ++j)
+-                    adjoint_raw[projection_index[j]] += double(projection_value[j])*adj;
+-        }
+-        energy *= 0.5;
++        quadratic_form<gradient>(sine, adjoint_sine, energy);
+         if (gradient) {
+-            for (int i = 0; i < nraw; ++i) {
+-                adjoint_sine[factor0[i]] += adjoint_raw[i]*sine[factor1[i]];
+-                adjoint_sine[factor1[i]] += adjoint_raw[i]*sine[factor0[i]];
+-            }
+             for (int i = 0; i < nvar; ++i) {
+                 Vec grad{};
+                 for (int k = 0; k < 4; ++k)
+@@ -5468,6 +5450,8 @@ double mbnrg_A1B2_A1B2_A1B2_deg4_v2::eval(const double *xyz1, const double *xyz2
+     std::vector<std::array<double, 36>> batch_x(n), batch_g(n);
+     std::vector<double> batch_e(n);
+     std::vector<size_t> active(n);
++    // Store distance derivatives in the same compact order as the active clusters.
++    std::vector<std::array<variable, 36>> batch_vs(n);
+     size_t used = 0;
+     for (size_t j = 0; j < n; j++) {
+         const double *mon1 = xyz1 + 9*j;
+@@ -5534,7 +5518,7 @@ double mbnrg_A1B2_A1B2_A1B2_deg4_v2::eval(const double *xyz1, const double *xyz2
+         double wcross =   9.859272078406150e-02;
+ 
+     
+-        variable vs[36];
++        auto& vs = batch_vs[used];
+ 
+         double xs[36];
+ 
+@@ -5575,17 +5559,8 @@ double mbnrg_A1B2_A1B2_A1B2_deg4_v2::eval(const double *xyz1, const double *xyz2
+         xs[34] = vs[34].v_exp(m_k_x_inter_B_B_0, coords_B_4_b, coords_B_6_c);
+         xs[35] = vs[35].v_exp(m_k_x_intra_B_B_1, coords_B_5_c, coords_B_6_c);
+ 
+-        double gsw12 = 0.0;
+-        double sw12 = f_switch(d12r, gsw12);
+-        double gsw13 = 0.0;
+-        double sw13 = f_switch(d13r, gsw13);
+-        double gsw23 = 0.0;
+-        double sw23 = f_switch(d23r, gsw23);
+-
+-        sw = sw12*sw13 + sw12*sw23 + sw13*sw23;
+         std::copy_n(xs, 36, batch_x[used].begin());
+         active[j] = used++;
+-        energies_sw[j] = sw;
+     }
+     pifs_3body::evaluate<true>(batch_x, batch_g, batch_e, used, coefficients.data());
+     for (size_t j = 0; j < n; j++) {
+@@ -5622,7 +5597,7 @@ double mbnrg_A1B2_A1B2_A1B2_deg4_v2::eval(const double *xyz1, const double *xyz2
+              continue;
+         }
+ 
+-        std::vector<double> gradients(27,0.0);
++        std::array<double, 27> gradients{};
+ 
+         std::copy(mon1, mon1 + 9, xyz.begin() + 0);
+ 
+@@ -5673,50 +5648,9 @@ double mbnrg_A1B2_A1B2_A1B2_deg4_v2::eval(const double *xyz1, const double *xyz2
+         double wcross =   9.859272078406150e-02;
+ 
+     
+-        variable vs[36];
+-
+-        double xs[36];
+-
+-
++        auto& vs = batch_vs[active[j]];
+         double gxs[36];
+ 
+-        xs[0] = vs[0].v_exp(m_k_x_inter_A_A_0, coords_A_1_a, coords_A_2_b);
+-        xs[1] = vs[1].v_exp(m_k_x_inter_A_A_0, coords_A_1_a, coords_A_3_c);
+-        xs[2] = vs[2].v_exp(m_k_x_intra_A_B_1, coords_A_1_a, coords_B_1_a);
+-        xs[3] = vs[3].v_exp(m_k_x_intra_A_B_1, coords_A_1_a, coords_B_2_a);
+-        xs[4] = vs[4].v_exp(m_k_x_inter_A_B_0, coords_A_1_a, coords_B_3_b);
+-        xs[5] = vs[5].v_exp(m_k_x_inter_A_B_0, coords_A_1_a, coords_B_4_b);
+-        xs[6] = vs[6].v_exp(m_k_x_inter_A_B_0, coords_A_1_a, coords_B_5_c);
+-        xs[7] = vs[7].v_exp(m_k_x_inter_A_B_0, coords_A_1_a, coords_B_6_c);
+-        xs[8] = vs[8].v_exp(m_k_x_inter_A_A_0, coords_A_2_b, coords_A_3_c);
+-        xs[9] = vs[9].v_exp(m_k_x_inter_A_B_0, coords_A_2_b, coords_B_1_a);
+-        xs[10] = vs[10].v_exp(m_k_x_inter_A_B_0, coords_A_2_b, coords_B_2_a);
+-        xs[11] = vs[11].v_exp(m_k_x_intra_A_B_1, coords_A_2_b, coords_B_3_b);
+-        xs[12] = vs[12].v_exp(m_k_x_intra_A_B_1, coords_A_2_b, coords_B_4_b);
+-        xs[13] = vs[13].v_exp(m_k_x_inter_A_B_0, coords_A_2_b, coords_B_5_c);
+-        xs[14] = vs[14].v_exp(m_k_x_inter_A_B_0, coords_A_2_b, coords_B_6_c);
+-        xs[15] = vs[15].v_exp(m_k_x_inter_A_B_0, coords_A_3_c, coords_B_1_a);
+-        xs[16] = vs[16].v_exp(m_k_x_inter_A_B_0, coords_A_3_c, coords_B_2_a);
+-        xs[17] = vs[17].v_exp(m_k_x_inter_A_B_0, coords_A_3_c, coords_B_3_b);
+-        xs[18] = vs[18].v_exp(m_k_x_inter_A_B_0, coords_A_3_c, coords_B_4_b);
+-        xs[19] = vs[19].v_exp(m_k_x_intra_A_B_1, coords_A_3_c, coords_B_5_c);
+-        xs[20] = vs[20].v_exp(m_k_x_intra_A_B_1, coords_A_3_c, coords_B_6_c);
+-        xs[21] = vs[21].v_exp(m_k_x_intra_B_B_1, coords_B_1_a, coords_B_2_a);
+-        xs[22] = vs[22].v_exp(m_k_x_inter_B_B_0, coords_B_1_a, coords_B_3_b);
+-        xs[23] = vs[23].v_exp(m_k_x_inter_B_B_0, coords_B_1_a, coords_B_4_b);
+-        xs[24] = vs[24].v_exp(m_k_x_inter_B_B_0, coords_B_1_a, coords_B_5_c);
+-        xs[25] = vs[25].v_exp(m_k_x_inter_B_B_0, coords_B_1_a, coords_B_6_c);
+-        xs[26] = vs[26].v_exp(m_k_x_inter_B_B_0, coords_B_2_a, coords_B_3_b);
+-        xs[27] = vs[27].v_exp(m_k_x_inter_B_B_0, coords_B_2_a, coords_B_4_b);
+-        xs[28] = vs[28].v_exp(m_k_x_inter_B_B_0, coords_B_2_a, coords_B_5_c);
+-        xs[29] = vs[29].v_exp(m_k_x_inter_B_B_0, coords_B_2_a, coords_B_6_c);
+-        xs[30] = vs[30].v_exp(m_k_x_intra_B_B_1, coords_B_3_b, coords_B_4_b);
+-        xs[31] = vs[31].v_exp(m_k_x_inter_B_B_0, coords_B_3_b, coords_B_5_c);
+-        xs[32] = vs[32].v_exp(m_k_x_inter_B_B_0, coords_B_3_b, coords_B_6_c);
+-        xs[33] = vs[33].v_exp(m_k_x_inter_B_B_0, coords_B_4_b, coords_B_5_c);
+-        xs[34] = vs[34].v_exp(m_k_x_inter_B_B_0, coords_B_4_b, coords_B_6_c);
+-        xs[35] = vs[35].v_exp(m_k_x_intra_B_B_1, coords_B_5_c, coords_B_6_c);
+-
+         double gsw12 = 0.0;
+         double sw12 = f_switch(d12r, gsw12);
+         double gsw13 = 0.0;
+diff --git a/src/potential/3b/poly-3b-v2x.cpp b/src/potential/3b/poly-3b-v2x.cpp
+--- a/src/potential/3b/poly-3b-v2x.cpp
++++ b/src/potential/3b/poly-3b-v2x.cpp
+@@ -35,6 +35,9 @@ SOFTWARE WILL NOT INFRINGE ANY PATENT, TRADEMARK OR OTHER RIGHTS.
+ #include "potential/3b/poly-3b-v2x.h"
+ 
+ namespace x2o {
++#ifdef PSIQMD_TRIMER_EXPANSION
++#include <psiqmd-trimer.inc>
++#else
+ // Generated by retile_3b.py. Only scratch uses the internal SIMD width.
+ static void chunk0(const double* __restrict__ x, const double* __restrict__ a, double* __restrict__ g, double* __restrict__ e, double* __restrict__ t) {
+     #pragma omp simd simdlen(4)
+@@ -26460,6 +26463,8 @@ static void chunk43(const double* __restrict__ x, const double* __restrict__ a,
+ 
+ 
+ 
++#endif
++
+ std::vector<double> poly_3b_v2x::eval(const double *a, const double *x, double *t, double *g) {
+ #ifdef DEBUG
+     std::cerr << std::scientific << std::setprecision(20);
+@@ -26468,6 +26473,9 @@ Entering " << __func__ << " in " << __FILE__ << std::endl;
+ #endif
+     std::vector<double> e(8, 0.0);
+     for (int lane = 0; lane < 8; lane += 4) {
++#ifdef PSIQMD_TRIMER_EXPANSION
++        run_chunks(x + lane, a, g + lane, e.data() + lane, t);
++#else
+         chunk0(x + lane, a, g + lane, e.data() + lane, t);
+         chunk1(x + lane, a, g + lane, e.data() + lane, t);
+         chunk2(x + lane, a, g + lane, e.data() + lane, t);
+@@ -26512,6 +26520,7 @@ Entering " << __func__ << " in " << __FILE__ << std::endl;
+         chunk41(x + lane, a, g + lane, e.data() + lane, t);
+         chunk42(x + lane, a, g + lane, e.data() + lane, t);
+         chunk43(x + lane, a, g + lane, e.data() + lane, t);
++#endif
+     }
+ #ifdef DEBUG
+     std::cerr << std::scientific << std::setprecision(20);
+diff --git a/src/potential/3b/x3b-v2x.cpp b/src/potential/3b/x3b-v2x.cpp
+--- a/src/potential/3b/x3b-v2x.cpp
++++ b/src/potential/3b/x3b-v2x.cpp
+@@ -60,14 +60,15 @@ double var(const double& k, const double& r0, const double* a1, const double* a2
+ 
+ //----------------------------------------------------------------------------//
+ 
+-void g_var(const double& g, const double& k, const double& r0, const double* a1, const double* a2, double* g1,
++// Reuse the exponential from the same active lane in the forward pass.
++void g_var(const double& g, const double& k, const double& value, const double* a1, const double* a2, double* g1,
+            double* g2) {
+     const double dx[3] = {a1[0] - a2[0], a1[1] - a2[1], a1[2] - a2[2]};
+ 
+     const double dsq = dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2];
+     const double d = std::sqrt(dsq);
+ 
+-    const double gg = -k * g * std::exp(-k * (d - r0)) / d;
++    const double gg = -k * g * value / d;
+ 
+     for (int i = 0; i < 3; ++i) {
+         g1[i] += gg * dx[i];
+@@ -1290,6 +1291,7 @@ double x3b_v2x::f_switch(const double& r, double& g) {
+ //----------------------------------------------------------------------------//
+ 
+ double x3b_v2x::eval(const double* w1, const double* w2, const double* w3, const size_t nt) {
++    if (nt == 0) return 0.0;
+     std::vector<double> energy(nt, 0.0);
+     double rabsq[nt], racsq[nt], rbcsq[nt];
+     double rab[nt], rac[nt], rbc[nt];
+@@ -1402,6 +1404,7 @@ double x3b_v2x::eval(const double* w1, const double* w2, const double* w3, const
+ */
+ double x3b_v2x::eval(const double* w1, const double* w2, const double* w3, double* g1, double* g2, double* g3,
+                      size_t nt, std::vector<double>* virial) {
++    if (nt == 0) return 0.0;
+ #ifdef DEBUG
+     std::cerr << std::scientific << std::setprecision(10);
+     std::cerr << "\nEntering " << __func__ << " in " << __FILE__ << std::endl;
+@@ -1459,27 +1462,15 @@ double x3b_v2x::eval(const double* w1, const double* w2, const double* w3, doubl
+             for (size_t kk = 0; kk < 9; kk++) (*virial)[kk] = 0.0;
+ #endif
+ 
+-    std::vector<double> energy(nt, 0.0);
+     double rabsq[nt], racsq[nt], rbcsq[nt];
+     double rab[nt], rac[nt], rbc[nt];
+     double dab[3 * nt], dac[3 * nt], dbc[3 * nt];
+     double e = 0.0;
+ 
+-    // Allocate a bit more memory than required, so it can be aligned to 128 byte boundary
+-    constexpr size_t memory_reserved = 1580*8;
+-    // Amount of temporary memory actually required for vectorized PIP evaluation
+-    constexpr size_t memory_required = 1457*8;
+-
+-    double bigmem[memory_reserved];
+-
+-    void* pool = reinterpret_cast<void *>(bigmem);
+-
+-    size_t space = memory_reserved*sizeof(double);
+-
+-    double* t = reinterpret_cast<double *>(std::align(128, memory_required*sizeof(double), pool, space));
+-
+-    double x[36*8];
+-    double gg[36*8];
++    // The external stride stays eight. Scratch only holds four lanes at a time.
++    alignas(128) double t[1457 * 4];
++    alignas(64) double x[36 * 8] = {};
++    alignas(64) double gg[36 * 8];
+ 
+     int eval_sh[8];
+     const double* eval_oa[8];
+@@ -1493,7 +1484,6 @@ double x3b_v2x::eval(const double* w1, const double* w2, const double* w3, doubl
+     const double* eval_hc2[8];
+ 
+     int idx = 0;
+-    int copyIdx = 0;
+ 
+     for (size_t i = 0; i < nt; i++) {
+         for (size_t j = 0; j < 3; j++) {
+@@ -1594,12 +1584,10 @@ double x3b_v2x::eval(const double* w1, const double* w2, const double* w3, doubl
+         if(!skip || (skip && i >= nt - 1 && idx > 0)) {
+             int numEvals = (idx == 0) ? 8 : idx;
+             std::vector<double> e3b = poly_3b_v2x::eval(thefit, x, t, gg);  // Now returns size 8 array
+-            std::copy(e3b.begin(), e3b.begin() + numEvals, energy.begin() + copyIdx);
+ 
+             for(size_t j = 0; j < numEvals; j++) {
+                 sh = eval_sh[j];
+                 sh9 = 9 * sh;
+-                int energyIdx = copyIdx + j;
+ 
+                 const double* Oa_new = eval_oa[j];
+                 const double* Ha1_new = eval_ha1[j];
+@@ -1637,49 +1625,49 @@ double x3b_v2x::eval(const double* w1, const double* w2, const double* w3, doubl
+                 double* gHc1 = g3 + sh9 + 3;
+                 double* gHc2 = g3 + sh9 + 6;
+ 
+-                g_var(gg[0*8 + j], kHH_intra, dHH_intra, Ha1_new, Ha2_new, gHa1, gHa2);
+-                g_var(gg[1*8 + j], kHH_intra, dHH_intra, Hb1_new, Hb2_new, gHb1, gHb2);
+-                g_var(gg[2*8 + j], kHH_intra, dHH_intra, Hc1_new, Hc2_new, gHc1, gHc2);
+-                g_var(gg[3*8 + j], kOH_intra, dOH_intra, Oa_new, Ha1_new, gOa, gHa1);
+-                g_var(gg[4*8 + j], kOH_intra, dOH_intra, Oa_new, Ha2_new, gOa, gHa2);
+-                g_var(gg[5*8 + j], kOH_intra, dOH_intra, Ob_new, Hb1_new, gOb, gHb1);
+-                g_var(gg[6*8 + j], kOH_intra, dOH_intra, Ob_new, Hb2_new, gOb, gHb2);
+-                g_var(gg[7*8 + j], kOH_intra, dOH_intra, Oc_new, Hc1_new, gOc, gHc1);
+-                g_var(gg[8*8 + j], kOH_intra, dOH_intra, Oc_new, Hc2_new, gOc, gHc2);
+-
+-                g_var(gg[9*8 + j], kHH, dHH, Ha1_new, Hb1_new, gHa1, gHb1);
+-                g_var(gg[10*8 + j], kHH, dHH, Ha1_new, Hb2_new, gHa1, gHb2);
+-                g_var(gg[11*8 + j], kHH, dHH, Ha1_new, Hc1_new, gHa1, gHc1);
+-                g_var(gg[12*8 + j], kHH, dHH, Ha1_new, Hc2_new, gHa1, gHc2);
+-                g_var(gg[13*8 + j], kHH, dHH, Ha2_new, Hb1_new, gHa2, gHb1);
+-                g_var(gg[14*8 + j], kHH, dHH, Ha2_new, Hb2_new, gHa2, gHb2);
+-                g_var(gg[15*8 + j], kHH, dHH, Ha2_new, Hc1_new, gHa2, gHc1);
+-                g_var(gg[16*8 + j], kHH, dHH, Ha2_new, Hc2_new, gHa2, gHc2);
+-                g_var(gg[17*8 + j], kHH, dHH, Hb1_new, Hc1_new, gHb1, gHc1);
+-                g_var(gg[18*8 + j], kHH, dHH, Hb1_new, Hc2_new, gHb1, gHc2);
+-                g_var(gg[19*8 + j], kHH, dHH, Hb2_new, Hc1_new, gHb2, gHc1);
+-                g_var(gg[20*8 + j], kHH, dHH, Hb2_new, Hc2_new, gHb2, gHc2);
+-                g_var(gg[21*8 + j], kOH, dOH, Oa_new, Hb1_new, gOa, gHb1);
+-                g_var(gg[22*8 + j], kOH, dOH, Oa_new, Hb2_new, gOa, gHb2);
+-                g_var(gg[23*8 + j], kOH, dOH, Oa_new, Hc1_new, gOa, gHc1);
+-                g_var(gg[24*8 + j], kOH, dOH, Oa_new, Hc2_new, gOa, gHc2);
+-                g_var(gg[25*8 + j], kOH, dOH, Ob_new, Ha1_new, gOb, gHa1);
+-                g_var(gg[26*8 + j], kOH, dOH, Ob_new, Ha2_new, gOb, gHa2);
+-                g_var(gg[27*8 + j], kOH, dOH, Ob_new, Hc1_new, gOb, gHc1);
+-                g_var(gg[28*8 + j], kOH, dOH, Ob_new, Hc2_new, gOb, gHc2);
+-                g_var(gg[29*8 + j], kOH, dOH, Oc_new, Ha1_new, gOc, gHa1);
+-                g_var(gg[30*8 + j], kOH, dOH, Oc_new, Ha2_new, gOc, gHa2);
+-                g_var(gg[31*8 + j], kOH, dOH, Oc_new, Hb1_new, gOc, gHb1);
+-                g_var(gg[32*8 + j], kOH, dOH, Oc_new, Hb2_new, gOc, gHb2);
+-                g_var(gg[33*8 + j], kOO, dOO, Oa_new, Ob_new, gOa, gOb);
+-                g_var(gg[34*8 + j], kOO, dOO, Oa_new, Oc_new, gOa, gOc);
+-                g_var(gg[35*8 + j], kOO, dOO, Ob_new, Oc_new, gOb, gOc);
+-
+-                gab *= (sac + sbc) * energy[energyIdx] / rab[sh];
+-                gac *= (sab + sbc) * energy[energyIdx] / rac[sh];
+-                gbc *= (sab + sac) * energy[energyIdx] / rbc[sh];
+-
+-                e += s * energy[energyIdx];
++                g_var(gg[0*8 + j], kHH_intra, x[0*8 + j], Ha1_new, Ha2_new, gHa1, gHa2);
++                g_var(gg[1*8 + j], kHH_intra, x[1*8 + j], Hb1_new, Hb2_new, gHb1, gHb2);
++                g_var(gg[2*8 + j], kHH_intra, x[2*8 + j], Hc1_new, Hc2_new, gHc1, gHc2);
++                g_var(gg[3*8 + j], kOH_intra, x[3*8 + j], Oa_new, Ha1_new, gOa, gHa1);
++                g_var(gg[4*8 + j], kOH_intra, x[4*8 + j], Oa_new, Ha2_new, gOa, gHa2);
++                g_var(gg[5*8 + j], kOH_intra, x[5*8 + j], Ob_new, Hb1_new, gOb, gHb1);
++                g_var(gg[6*8 + j], kOH_intra, x[6*8 + j], Ob_new, Hb2_new, gOb, gHb2);
++                g_var(gg[7*8 + j], kOH_intra, x[7*8 + j], Oc_new, Hc1_new, gOc, gHc1);
++                g_var(gg[8*8 + j], kOH_intra, x[8*8 + j], Oc_new, Hc2_new, gOc, gHc2);
++
++                g_var(gg[9*8 + j], kHH, x[9*8 + j], Ha1_new, Hb1_new, gHa1, gHb1);
++                g_var(gg[10*8 + j], kHH, x[10*8 + j], Ha1_new, Hb2_new, gHa1, gHb2);
++                g_var(gg[11*8 + j], kHH, x[11*8 + j], Ha1_new, Hc1_new, gHa1, gHc1);
++                g_var(gg[12*8 + j], kHH, x[12*8 + j], Ha1_new, Hc2_new, gHa1, gHc2);
++                g_var(gg[13*8 + j], kHH, x[13*8 + j], Ha2_new, Hb1_new, gHa2, gHb1);
++                g_var(gg[14*8 + j], kHH, x[14*8 + j], Ha2_new, Hb2_new, gHa2, gHb2);
++                g_var(gg[15*8 + j], kHH, x[15*8 + j], Ha2_new, Hc1_new, gHa2, gHc1);
++                g_var(gg[16*8 + j], kHH, x[16*8 + j], Ha2_new, Hc2_new, gHa2, gHc2);
++                g_var(gg[17*8 + j], kHH, x[17*8 + j], Hb1_new, Hc1_new, gHb1, gHc1);
++                g_var(gg[18*8 + j], kHH, x[18*8 + j], Hb1_new, Hc2_new, gHb1, gHc2);
++                g_var(gg[19*8 + j], kHH, x[19*8 + j], Hb2_new, Hc1_new, gHb2, gHc1);
++                g_var(gg[20*8 + j], kHH, x[20*8 + j], Hb2_new, Hc2_new, gHb2, gHc2);
++                g_var(gg[21*8 + j], kOH, x[21*8 + j], Oa_new, Hb1_new, gOa, gHb1);
++                g_var(gg[22*8 + j], kOH, x[22*8 + j], Oa_new, Hb2_new, gOa, gHb2);
++                g_var(gg[23*8 + j], kOH, x[23*8 + j], Oa_new, Hc1_new, gOa, gHc1);
++                g_var(gg[24*8 + j], kOH, x[24*8 + j], Oa_new, Hc2_new, gOa, gHc2);
++                g_var(gg[25*8 + j], kOH, x[25*8 + j], Ob_new, Ha1_new, gOb, gHa1);
++                g_var(gg[26*8 + j], kOH, x[26*8 + j], Ob_new, Ha2_new, gOb, gHa2);
++                g_var(gg[27*8 + j], kOH, x[27*8 + j], Ob_new, Hc1_new, gOb, gHc1);
++                g_var(gg[28*8 + j], kOH, x[28*8 + j], Ob_new, Hc2_new, gOb, gHc2);
++                g_var(gg[29*8 + j], kOH, x[29*8 + j], Oc_new, Ha1_new, gOc, gHa1);
++                g_var(gg[30*8 + j], kOH, x[30*8 + j], Oc_new, Ha2_new, gOc, gHa2);
++                g_var(gg[31*8 + j], kOH, x[31*8 + j], Oc_new, Hb1_new, gOc, gHb1);
++                g_var(gg[32*8 + j], kOH, x[32*8 + j], Oc_new, Hb2_new, gOc, gHb2);
++                g_var(gg[33*8 + j], kOO, x[33*8 + j], Oa_new, Ob_new, gOa, gOb);
++                g_var(gg[34*8 + j], kOO, x[34*8 + j], Oa_new, Oc_new, gOa, gOc);
++                g_var(gg[35*8 + j], kOO, x[35*8 + j], Ob_new, Oc_new, gOb, gOc);
++
++                gab *= (sac + sbc) * e3b[j] / rab[sh];
++                gac *= (sab + sbc) * e3b[j] / rac[sh];
++                gbc *= (sab + sac) * e3b[j] / rbc[sh];
++
++                e += s * e3b[j];
+ 
+                 for (int n = 0; n < 3; ++n) {
+                     gOa[n] += gab * dab[3 * sh + n] + gac * dac[3 * sh + n];
+@@ -1729,7 +1717,6 @@ double x3b_v2x::eval(const double* w1, const double* w2, const double* w3, doubl
+                 }
+             }
+ 
+-            copyIdx += numEvals;
+         }
+     }
+ 
+diff --git a/src/potential/electrostatics/electrostatics.cpp b/src/potential/electrostatics/electrostatics.cpp
+--- a/src/potential/electrostatics/electrostatics.cpp
++++ b/src/potential/electrostatics/electrostatics.cpp
+@@ -38,6 +38,7 @@
+ //#define TIMING
+ //#define PRINT_TERMS
+ 
++#include <algorithm>
+ #include <iomanip>
+ #ifdef DEBUG
+ #include <iostream>
+@@ -2331,11 +2332,14 @@
+             vector<vector<double>> Efq_1_pool(nthreads);
+             vector<vector<double>> Efq_2_pool(nthreads);
+             vector<vector<double>> phi_1_pool(nthreads);
++            // One packed row per thread. At most nmon2 distinct neighbors enter a row.
++            vector<vector<double>> scratch(nthreads);
+             vector<vector<double>> phi_2_pool(nthreads);
+             vector<vector<double>> virial_pool(nthreads);
+ 
+             #pragma omp parallel for schedule(static, 1)
+             for (size_t i = 0; i < nthreads; i++) {
++                scratch[i].resize(5 * nmon2);
+                 field_pool[i] = std::make_shared<ElectricFieldHolder>(maxnmon);
+                 Efq_1_pool[i] = vector<double>(nmon1 * ns1 * 3, 0.0);
+                 Efq_2_pool[i] = vector<double>(nmon2 * ns2 * 3, 0.0);
+@@ -2364,11 +2368,6 @@
+                     size_t inmon1 = i * nmon1;
+                     size_t inmon13 = inmon1 * 3;
+ 
+-                    std::vector<double> xyz_sitei(3);
+-                    xyz_sitei[0] = xyz_all_[fi_crd1 + inmon13 + m1];
+-                    xyz_sitei[1] = xyz_all_[fi_crd1 + inmon13 + nmon1 + m1];
+-                    xyz_sitei[2] = xyz_all_[fi_crd1 + inmon13 + 2 * nmon1 + m1];
+-
+                     for (size_t j = 0; j < ns2; j++) {
+                         size_t jnmon2 = j * nmon2;
+                         size_t jnmon23 = jnmon2 * 3;
+@@ -2376,13 +2375,6 @@
+                         // all the monomer2 sites j
+                         // What we are going to do here is to get all sites j of all m2
+                         // that are close to site i of the monomer m1 we are looking at
+-                        size_t start_j = fi_crd2 + jnmon23;
+-                        size_t size_j = nmon2 - m2init;
+-
+-                        // declare temporary virial for each pair
+-                        std::vector<double> virial_thread(9, 0.0);
+-
+-                        // Check if A = 0 and call the proper field calculation
+                         double A = polfac_all_[fi_sites1 + i] * polfac_all_[fi_sites2 + j];
+                         double Ai = 0.0;
+                         double Asqsqi = 0.0;
+@@ -2399,40 +2391,36 @@
+                         // contains precomputed atom coordinate-dependant calculations
+                         PrecomputedInfo& precomp_info = *(precomputedInformation[(fi_sites1 + m1*ns1 + i)*nsite_types + fi_sitetypes2 + j]);
+                         //contains all indices of monomer type 2s which are withing a 9A cutoff
+-                        vector<size_t>& good_mon2_indices = precomp_info.good_mon2; 
+-                        int reordered_mon2_size = good_mon2_indices.size();
++                        const auto& good_mon2_indices = precomp_info.good_mon2;
++                        const size_t reordered_mon2_size = good_mon2_indices.size();
++                        if (!reordered_mon2_size) continue;
++                        const auto& reordered_islocal = precomp_info.reordered_islocal;
++                        double* reordered_chg = scratch[rank].data();
++                        double* reordered_phi2 = reordered_chg + reordered_mon2_size;
++                        double* reordered_Efq2 = reordered_phi2 + reordered_mon2_size;
++                        // The potential and three response components are additive.
++                        std::fill_n(reordered_phi2, 4 * reordered_mon2_size, 0.0);
++                        double *chg = chg_all_.data() + fi_sites2 + nmon2 * j;
++                        for (size_t new_mon2_index = 0; new_mon2_index < reordered_mon2_size; new_mon2_index++){
++                            const size_t old_mon2_index = good_mon2_indices[new_mon2_index];
+ 
+-
+-                        // Reordered versions of xyz2, islocal,...  which only contain monomers of type 2 which are within a twobody_cutoff from monomer 1
+-                        // All calculations between mon1 and  mon2's which are outside of 9A cutoff are useless-- eliminating them saves CPU time
+-                        vector<double>& reordered_xyz2 = precomp_info.reordered_xyz2; 
+-                        vector<size_t>& reordered_islocal = precomp_info.reordered_islocal;
+-                        vector<double> reordered_Efq2(reordered_xyz2.size(), 0.0);
+-                        vector<double> reordered_phi2(reordered_mon2_size, 0.0);
+-                        vector<double> reordered_chg(reordered_mon2_size, 0.0);
+-
+-                        // populates reordered_chg
+-                        double *chg = chg_all_.data() + fi_sites2 + nmon2 * j + m2init;
+-                        for (int new_mon2_index = 0; new_mon2_index < reordered_mon2_size; new_mon2_index++){
+-                            int old_mon2_index = good_mon2_indices[new_mon2_index];
+-
+-                            reordered_chg[new_mon2_index] = chg[old_mon2_index - m2init];
++                            reordered_chg[new_mon2_index] = chg[old_mon2_index];
+                         }
+                         
+                         // populates reordered_phi2 (potential on monomer 2) and reordered_Efq2 (electric field on monomer 2)
+                         local_field->CalcPermanentElecField_Optimized(
+-                            xyz_all_.data() + fi_crd1, reordered_xyz2.data(), chg_all_.data() + fi_sites1, reordered_chg.data(),
++                            xyz_all_.data() + fi_crd1, nullptr, chg_all_.data() + fi_sites1, reordered_chg,
+                             m1, 0, reordered_mon2_size, nmon1, reordered_mon2_size, i, 0, Ai, Asqsqi, aCC_, aCC1_4_, g34_, &ex_thread, &ey_thread,
+-                            &ez_thread, &phi1_thread, reordered_phi2.data(), reordered_Efq2.data(), elec_scale_factor,
++                            &ez_thread, &phi1_thread, reordered_phi2, reordered_Efq2, elec_scale_factor,
+                             ewald_alpha_, use_pbc_, box_, box_inverse_, cutoff_, use_ghost, reordered_islocal, 0,
+-                            1, 0, precomp_info, &virial_thread);
++                            1, 0, precomp_info, &virial_pool[rank]);
+                         
+                         double *Efq2 = Efq_2_pool[rank].data() + jnmon23;
+                         double *phi2 = phi_2_pool[rank].data() + jnmon2;
+ 
+                         // Update the original phi2 and Efq2 (unreorder reordered_phi2 and reordered_Efq2 and add their values)
+-                        for (int new_mon2_index = 0; new_mon2_index < reordered_mon2_size; new_mon2_index++ ){
+-                            int old_mon2_index = good_mon2_indices[new_mon2_index];
++                        for (size_t new_mon2_index = 0; new_mon2_index < reordered_mon2_size; new_mon2_index++ ){
++                            const size_t old_mon2_index = good_mon2_indices[new_mon2_index];
+                             
+                             phi2[old_mon2_index] += reordered_phi2[new_mon2_index];
+                             Efq2[old_mon2_index] += reordered_Efq2[new_mon2_index];
+@@ -2455,9 +2443,7 @@
+                         Efq_1_pool[rank][inmon13 + nmon12 + m1] += ez_thread;
+ 
+                         // update virial_pool from virial_threads
+-                        for (size_t k = 0; k < 9; k++) {
+-                            virial_pool[rank][k] += virial_thread[k];
+-                        }
++
+                     }
+                 }
+             }
+@@ -2745,7 +2731,7 @@
+ #endif
+     if (dip_method_ == "iter")
+         CalculateDipolesIterative(precomputedInformation, pme_solver_);
+-    else if (dip_method_ == "cg")
++    else if (dip_method_ == "cg" || dip_method_ == "pcg")
+         CalculateDipolesConjugateGradient(precomputedInformation, pme_solver_);
+     else if (dip_method_ == "aspc")
+         CalculateDipolesAspc(precomputedInformation, pme_solver_);
+@@ -2932,8 +2918,145 @@
+         out_v[i] += in_v[i];
+     }
+ }
++
++// Geometry and compact PME buffers belong to one solve, including its final field.
++struct Electrostatics::CGWorkspace {
++    using Matrix = helpme::Matrix<double>;
++    helpme::PMEInstance<double>::DipoleSplines splines;
++    std::vector<size_t> active;
++    Matrix xyz, mu, field;
++
++    // One 3x3 block per active intramolecular pair. The monomer index
++    // is the unit-stride coordinate in MBX's internal dipole vectors.
++    struct Block {
++        size_t i, j;
++        double t[3][3];
++    };
++    size_t waters = 0;
++    std::vector<Block> realBlocks, scaledBlocks;
++    std::vector<double> tmp, z;
++
++    static bool supportsWater(const Electrostatics& sys) {
++        if (sys.num_mpi_ranks_ != 1 || sys.mon_type_count_.size() != 1 || !sys.external_charge_.empty())
++            return false;
++        const auto& type = sys.mon_type_count_.front();
++        return (type.first == "h2o" || type.first == "h2o_pifs") && type.second > 0 &&
++               sys.sites_[0] == 4 && sys.nsites_ == 4 * type.second;
++    }
++
++    // Probe the existing intramolecular operator on Cartesian basis vectors.
++    // This keeps the minimum image, exclusions, Thole damping and cutoff in
++    // one implementation. Only the preconditioner uses the unsplit tensor.
++    void prepareWater(Electrostatics& sys, bool pcg) {
++        waters = sys.mon_type_count_[0].second;
++        const size_t n = waters;
++        const size_t size = 3 * sys.nsites_;
++        realBlocks.reserve(3*n);
++        if (pcg) scaledBlocks.reserve(3*n);
++        std::vector<double> basis(size), zero(size), scratch(size);
++        ElectricFieldHolder holder(n);
++        excluded_set_type exc12, exc13, exc14;
++        systools::GetExcluded(sys.mon_id_[0], sys.mon_j_, exc12, exc13, exc14);
++        if (pcg) {
++            tmp.resize(size);
++            z.resize(size);
++        }
++
++        for (size_t i = 0; i < 3; ++i) {
++            if (sys.pol_[i] == 0.0) continue;
++            for (size_t j = i+1; j < 4; ++j) {
++                if (sys.pol_[j] == 0.0) continue;
++                const double add = systools::GetAdd(systools::IsExcluded(exc12, i, j),
++                    systools::IsExcluded(exc13, i, j), systools::IsExcluded(exc14, i, j), sys.mon_id_[0]);
++                const double product = sys.polfac_[i] * sys.polfac_[j];
++                const double inv = product > constants::EPS ? 1 / std::pow(product, 1.0/6.0) : 0.0;
++                const double inv4 = product > constants::EPS ? inv*inv*inv*inv : BIGNUM;
++                for (size_t m = 0; m < n; ++m) {
++                    Block block{3*n*i+m, 3*n*j+m, {}};
++                    auto probe = [&](double alpha) {
++                        for (size_t c = 0; c < 3; ++c) {
++                            basis[block.j+c*n] = 1.0;
++                            holder.CalcDipoleElecField(sys.xyz_.data(), sys.xyz_.data(), zero.data(), basis.data(),
++                                m, m, m+1, n, n, i, j, inv4, add, scratch.data(),
++                                &block.t[0][c], &block.t[1][c], &block.t[2][c], alpha, sys.use_pbc_,
++                                sys.box_, sys.box_inverse_, sys.cutoff_, false, sys.islocal_, m, 0);
++                            basis[block.j+c*n] = 0.0;
++                        }
++                    };
++                    probe(sys.ewald_alpha_);
++                    realBlocks.push_back(block);
++                    if (!pcg) continue;
++                    if (sys.ewald_alpha_ != 0.0) probe(0.0);
++                    const double scale = sys.pol_sqrt_[block.i] * sys.pol_sqrt_[block.j];
++                    for (auto& row : block.t)
++                        for (double& value : row) value *= scale;
++                    scaledBlocks.push_back(block);
++                }
++            }
++        }
++    }
++
++    void accumulate(const std::vector<Block>& blocks, const std::vector<double>& in,
++                    std::vector<double>& out) const {
++        const size_t n = waters;
++        for (const auto& block : blocks) {
++            const size_t i = block.i, j = block.j;
++            const auto& t = block.t;
++            for (size_t c = 0; c < 3; ++c) {
++                out[i+c*n] += t[c][0]*in[j] + t[c][1]*in[j+n] + t[c][2]*in[j+2*n];
++                out[j+c*n] += t[0][c]*in[i] + t[1][c]*in[i+n] + t[2][c]*in[i+2*n];
++            }
++        }
++    }
++
++    // S is the symmetric intramolecular sqrt(alpha) T sqrt(alpha).
++    // I + S + S^2 = (S + I/2)^2 + 3 I/4 is positive definite for any S.
++    void precondition(const std::vector<double>& r) {
++        tmp = r;
++        accumulate(scaledBlocks, r, tmp);
++        z = r;
++        accumulate(scaledBlocks, tmp, z);
++    }
++
++    void prepare(const Electrostatics &system) {
++        // Match the per-type scaling in DipolesCGIterationOptimized, retaining
++        // system order for the reciprocal-space sum.
++        size_t first = 0, mon = 0;
++        active.reserve(system.nsites_);
++        for (const auto &type : system.mon_type_count_) {
++            const size_t ns = system.sites_[mon];
++            for (size_t m = 0; m < type.second; ++m) {
++                for (size_t i = 0; i < ns; ++i) {
++                    if (system.pol_[first + i] != 0.0) active.push_back(first + m * ns + i);
++                }
++            }
++            first += ns * type.second;
++            mon += type.second;
++        }
++        if (active.size() == system.nsites_ || active.empty()) return;
++        xyz = Matrix(active.size(), 3);
++        mu = Matrix(active.size(), 3);
++        field = Matrix(active.size(), 3);
++        for (size_t k = 0; k < active.size(); ++k)
++            std::copy_n(system.sys_xyz_.data() + 3 * active[k], 3, xyz[k]);
++    }
++
++    void apply(helpme::PMEInstance<double> &pme, const Matrix &dipoles, const Matrix &coords, Matrix &result) {
++        if (active.empty()) return;
++        if (active.size() == coords.nRows()) {
++            pme.computeFixedDipoleField(dipoles, coords, result, splines);
++            return;
++        }
++        for (size_t k = 0; k < active.size(); ++k) std::copy_n(dipoles[active[k]], 3, mu[k]);
++        field.setZero();
++        pme.computeFixedDipoleField(mu, xyz, field, splines);
++        for (size_t k = 0; k < active.size(); ++k) std::copy_n(field[k], 3, result[active[k]]);
++    }
++};
++
+ void Electrostatics::DipolesCGIterationOptimized(std::vector<double> &in_v, std::vector<double> &out_v, 
+-                                        std::vector<PrecomputedInfo*>& precomputedInformation, helpme::PMEInstance<double>& pme_solver_){
++                                        std::vector<PrecomputedInfo*>& precomputedInformation, helpme::PMEInstance<double>& pme_solver_,
++                                        CGWorkspace &cg) {
+     // Apply sqrt(pol) to the dipoles
+     int fi_sites = 0;
+     int fi_crd = 0;
+@@ -2959,7 +3082,7 @@
+ 
+ 
+     // Compute the field from the modified dipoles
+-    ComputeDipoleFieldOptimized(in_v, out_v, precomputedInformation, pme_solver_);
++    ComputeDipoleFieldOptimized(in_v, out_v, precomputedInformation, pme_solver_, false, &cg);
+ 
+ 
+     // Apply sqrt(pol) to the field product, and revert the changes to mu
+@@ -3300,9 +3423,13 @@
+     }
+ #endif
+ 
++    CGWorkspace cg;
++    const bool pcg = dip_method_ == "pcg";
++    if (CGWorkspace::supportsWater(*this)) cg.prepareWater(*this, pcg);
++    if (ewald_alpha_ > 0 && use_pbc_) cg.prepare(*this);
+     std::vector<double> ts2v(nsites3);
+ 
+-    DipolesCGIterationOptimized(mu_, ts2v, precomputedInformation, pme_solver_);
++    DipolesCGIterationOptimized(mu_, ts2v, precomputedInformation, pme_solver_, cg);
+ 
+     std::vector<double> rv(nsites3);
+     std::vector<double> pv(nsites3);
+@@ -3371,14 +3498,23 @@
+     // Start iterations
+     size_t iter = 1;
+     double rvrv = DotProduct(rv, rv);
+-    double residual = 0.0;
++    double rho = rvrv;
++    if (pcg) {
++        cg.precondition(rv);
++        pv = cg.z;
++        rho = DotProduct(rv, pv);
++    }
+     while (true) {
+-        DipolesCGIterationOptimized(pv, ts2v, precomputedInformation, pme_solver_);
++        if (rvrv < tolerance_) break;
++        if (pcg && iter > maxit_)
++            throw CUException(__func__, __FILE__, __LINE__, "pcg reached dipole_max_it before convergence");
++        DipolesCGIterationOptimized(pv, ts2v, precomputedInformation, pme_solver_, cg);
+         double pvts2pv = DotProduct(pv, ts2v);
+ 
+-        if (rvrv < tolerance_) break;
+-        double alphak = rvrv / pvts2pv;
+-        residual = 0.0;
++        if (pcg && (!(rho > 0.0) || !(pvts2pv > 0.0) || !std::isfinite(rho) || !std::isfinite(pvts2pv)))
++            throw CUException(__func__, __FILE__, __LINE__, "pcg requires finite positive residual and curvature");
++        double alphak = rho / pvts2pv;
++        double residual = 0.0;
+         for (size_t i = 0; i < nsites3; i++) {
+             mu_[i] = mu_[i] + alphak * pv[i];
+         }
+@@ -3389,9 +3525,7 @@
+             residual += r_new[i] * r_new[i];
+         }
+ 
+-        double rvrv_new = residual;
+-
+-        // Check if converged
++        // Keep the same unpreconditioned squared residual for both methods.
+         if (residual < tolerance_) break;
+ 
+ #ifdef _DEBUG_ITERATION
+@@ -3408,13 +3542,16 @@
+             break;
+         }
+ 
+-        // Prepare next iteration
+-        double betak = rvrv_new / rvrv;
++        rv.swap(r_new);
++        rvrv = residual;
++        if (pcg) cg.precondition(rv);
++        const auto& z = pcg ? cg.z : rv;
++        const double next = pcg ? DotProduct(rv, z) : rvrv;
++        const double betak = next / rho;
+         for (size_t i = 0; i < nsites3; i++) {
+-            pv[i] = r_new[i] + betak * pv[i];
++            pv[i] = z[i] + betak * pv[i];
+         }
+-        rvrv = rvrv_new;
+-        rv = r_new;
++        rho = next;
+         iter++;
+     }
+ 
+@@ -3427,7 +3564,7 @@
+ #endif
+     }
+ 
+-    DipolesCGIterationOptimized(mu_, Efd_, precomputedInformation, pme_solver_);
++    DipolesCGIterationOptimized(mu_, Efd_, precomputedInformation, pme_solver_, cg);
+ 
+ #ifdef _DEBUG_DIPOLE
+     {  // debug print
+@@ -6383,6 +6520,8 @@
+                                                            bool use_ghost, bool MPI) { // change parameters
+ 
+ 
++    // The MPI-local and unprojected solvers still consume the full tensor.
++    const bool projected = !MPI && (dip_method_ == "cg" || dip_method_ == "pcg");
+     size_t nthreads = 1;
+ #ifdef _OPENMP
+ #pragma omp parallel  // omp_get_num_threads() needs to be inside
+@@ -6607,10 +6746,13 @@
+             // Prepare for parallelization
+             std::vector<std::shared_ptr<ElectricFieldHolder>> field_pool(nthreads);
+             std::vector<std::shared_ptr<std::vector<size_t>>> bool_mon2_indices_pool(nthreads);
++            // Only the displacement survives the non-MPI gather. Each thread reuses one coordinate buffer.
++            std::vector<std::vector<double>> coords(nthreads);
+ 
+             #pragma omp parallel for schedule(static, 1)
+             for (size_t i = 0; i < nthreads; i++) {
+                 field_pool[i] = std::make_shared<ElectricFieldHolder>(maxnmon);
++                if (!MPI) coords[i].resize(3 * nmon2);
+                 bool_mon2_indices_pool[i] = std::make_shared<std::vector<size_t>>(nmon2);
+             }
+             
+@@ -6663,27 +6805,21 @@
+                         if (total_sites <= algorithm_configuration_parameters::KDTREE_CUTOFF) {
+                             precomputedInformation[(fi_sites1 + m1*ns1 + i)*nsite_types + fi_sitetypes2 + j] = new PrecomputedInfo();
+                             std::vector<size_t>& bool_mon2_indices = *bool_mon2_indices_pool[rank];
+-                            std::fill(bool_mon2_indices.begin(), bool_mon2_indices.end(), 0.0);
++                            std::fill(bool_mon2_indices.begin() + m2init, bool_mon2_indices.end(), size_t(0));
+                             local_field->FindMonomersWithinCutoff(bool_mon2_indices.data(), xyz_all_.data() + fi_crd1, xyz_all_.data() + fi_crd2, m2init, 
+                                                                         nmon1, nmon2, use_pbc, box, box_inverse, cutoff_, i, j,
+                                                                         m1, use_ghost, islocal_all_, fi_mon1 + m1, fi_mon2);
+ 
+-                            int num_good_mon2 = 0;
+-                            for (int ind = 0; ind < nmon2; ind++) {
+-                                if (bool_mon2_indices[ind] == 1) {
+-                                    num_good_mon2++;
+-                                }
+-                            }
+-
+-                            precomputedInformation[(fi_sites1 + m1*ns1 + i)*nsite_types + fi_sitetypes2 + j]->good_mon2.resize(num_good_mon2);
+-                            int current_good_mon2_index = 0;
+-                            // monomer 2s within the cutoff are stored in good_mon2_indices
+-                            for (int ind = 0; ind < nmon2; ind++) {
+-                                if (bool_mon2_indices[ind] == 1) {
+-                                    precomputedInformation[(fi_sites1 + m1*ns1 + i)*nsite_types + fi_sitetypes2 + j]->good_mon2[current_good_mon2_index] = ind;
+-                                    current_good_mon2_index++;
+-                                }
++                            // The write cursor never exceeds the read cursor.
++                            // Compact into the thread's mask in increasing neighbor order.
++                            size_t count = 0;
++                            for (size_t k = m2init; k < nmon2; ++k) {
++                                const size_t keep = bool_mon2_indices[k];
++                                bool_mon2_indices[count] = k;
++                                count += keep;
+                             }
++                            auto& indices = precomputedInformation[(fi_sites1 + m1*ns1 + i)*nsite_types + fi_sitetypes2 + j]->good_mon2;
++                            indices.assign(bool_mon2_indices.begin(), bool_mon2_indices.begin() + count);
+                         }
+ 
+                         PrecomputedInfo& precomp_info = *(precomputedInformation[(fi_sites1 + m1*ns1 + i)*nsite_types + fi_sitetypes2 + j]);
+@@ -6695,16 +6831,20 @@
+ 
+                         // Store versions of xyz2 and islocal which only include monomers within the cutoff
+                         // and a list of monomers within the cutoff in precomputedInformation
+-                        precomp_info.reordered_xyz2 = vector<double>(3*reordered_mon2_size, 0.0);
+-                        precomp_info.reordered_islocal = vector<size_t>(reordered_mon2_size + 1, 0.0);
++                        if (!MPI && !reordered_mon2_size) continue;
++                        auto& reordered_xyz2 = MPI ? precomp_info.reordered_xyz2 : coords[rank];
++                        if (MPI) reordered_xyz2.resize(3 * reordered_mon2_size);
++
+                         // precomp_info.reordered_mu2 = vector<double>(3*reordered_mon2_size, 0.0);
+                         // precomp_info.reordered_Efd2 = vector<double>(3*reordered_mon2_size, 0.0);
+ 
+-                        vector<double>& reordered_xyz2 = precomp_info.reordered_xyz2;
+                         vector<size_t>& reordered_islocal = precomp_info.reordered_islocal;
+                         size_t site_j3 = j * 3;
+                         size_t site_jnmon23 = nmon2 * site_j3;
+-                        reordered_islocal[0] = islocal_all_[fi_mon1 + m1];
++                        if (MPI || use_ghost) {
++                            reordered_islocal.resize(reordered_mon2_size + 1);
++                            reordered_islocal[0] = islocal_all_[fi_mon1 + m1];
++                        }
+                         double *xyz2 = xyz_all_.data() + fi_crd2;
+                         
+                         // reorder the vector of monomers and islocal to only include monomer 2s within the cutoff
+@@ -6713,15 +6853,17 @@
+                             reordered_xyz2[new_mon2_index] = xyz2[old_mon2_index + site_jnmon23];
+                             reordered_xyz2[new_mon2_index + reordered_mon2_size] = xyz2[old_mon2_index + nmon2 + site_jnmon23];
+                             reordered_xyz2[new_mon2_index + 2*reordered_mon2_size] = xyz2[old_mon2_index + 2*nmon2 + site_jnmon23];
+-                            reordered_islocal[new_mon2_index + 1] = islocal_all_[fi_mon2 + old_mon2_index];
++                            if (MPI || use_ghost) reordered_islocal[new_mon2_index + 1] = islocal_all_[fi_mon2 + old_mon2_index];
+                         }
+ 
+-                        // Calculate ts2x, ts2y, ts2z, rijx, rijy, rijz, slr3 values and store them in precomputedInformation
++                        // Retain displacements for charges and gradients even on inactive sites.
++                        const bool need_tensor = !projected || mt2 >= mon_type_count_cp.size() ||
++                                                 (pol_[fi_sites1 + i] != 0.0 && pol_[fi_sites2 + j] != 0.0);
+                         local_field->CalcPrecomputedDipoleElec(xyz_all_.data() + fi_crd1, reordered_xyz2.data(),
+                                                          m1, 0, reordered_mon2_size, nmon1, reordered_mon2_size, i,0,
+                                                          Asqsqi, aDD, ewald_alpha_, use_pbc, box, box_inverse,
+                                                          cutoff_, use_ghost, reordered_islocal, 0, 1, precomp_info,
+-                                                         mt1, mt2, m1, i, j); 
++                                                         mt1, mt2, m1, i, j, need_tensor);
+                         
+                     }
+                 }
+@@ -7319,7 +7461,11 @@
+ 
+ void Electrostatics::ComputeDipoleFieldOptimized(std::vector<double> &in_v, std::vector<double> &out_v, 
+                                         std::vector<PrecomputedInfo*>& precomputedInformation, helpme::PMEInstance<double>& pme_solver_,
+-                                        bool use_ghost) {
++                                        bool use_ghost, CGWorkspace *cg) {
++    // CG applies sqrt(alpha) on both sides of the field operator. A site with
++    // zero polarizability neither sources nor receives a projected field.
++    // Unscaled field evaluations still require all sites.
++    const bool projected = cg != nullptr;
+     // Parallelization
+     size_t nthreads = 1;
+ #ifdef _OPENMP
+@@ -7383,11 +7529,9 @@
+ 
+     // Max number of monomers
+     size_t maxnmon = (nsites_ == 0) ? 1 : mon_type_count_.back().second;
+-    ElectricFieldHolder elec_field(maxnmon);
+ 
+     std::fill(out_v.begin(), out_v.end(), 0);
+     double *in_ptr = in_v.data();
+-    double aDD = 0.0;
+ 
+     // Excluded sets
+     excluded_set_type exc12;
+@@ -7399,7 +7543,9 @@
+     size_t fi_sites = 0;
+     size_t fi_crd = 0;
+ 
+-    for (size_t mt = 0; mt < mon_type_count_.size(); mt++) {
++    if (cg && cg->waters) {
++        cg->accumulate(cg->realBlocks, in_v, out_v);
++    } else for (size_t mt = 0; mt < mon_type_count_.size(); mt++) {
+         size_t ns = sites_[fi_mon];
+         size_t nmon = mon_type_count_[mt].second;
+         size_t nmon2 = 2 * nmon;
+@@ -7415,11 +7561,12 @@
+ 
+         //                for (size_t m = 0; m < nmon; m++) {
+         size_t mstart = (mpi_rank_ < nmon) ? mpi_rank_ : nmon;
+-        #pragma omp parallel for
++        #pragma omp parallel for num_threads(nthreads)
+         for (size_t m = mstart; m < nmon; m += num_mpi_ranks_) {
+             for (size_t i = 0; i < ns - 1; i++) {
+                 size_t inmon3 = 3 * i * nmon;
+                 for (size_t j = i + 1; j < ns; j++) {
++                    if (projected && (pol_[fi_sites + i] == 0.0 || pol_[fi_sites + j] == 0.0)) continue;
+                     // Set the proper aDD
+                     bool is12 = systools::IsExcluded(exc12, i, j);
+                     bool is13 = systools::IsExcluded(exc13, i, j);
+@@ -7526,8 +7673,7 @@
+     
+     fi_mon1 = 0;
+ 
+-    // Thole damping aDD intermolecular is always 0.055
+-    aDD = 0.055;
++    // Intermolecular real-space field from the precomputed pair lists.
+     for (size_t mt1 = 0; mt1 < mon_type_count_.size(); mt1++) {
+         size_t ns1 = sites_[fi_mon1];
+         size_t nmon1 = mon_type_count_[mt1].second;
+@@ -7541,101 +7687,52 @@
+         for (size_t mt2 = mt1; mt2 < mon_type_count_.size(); mt2++) {
+             size_t ns2 = sites_[fi_mon2];
+             size_t nmon2 = mon_type_count_[mt2].second;
+-            bool same = (mt1 == mt2);
+             // Prepare for parallelization
+-            std::vector<std::shared_ptr<ElectricFieldHolder>> field_pool(nthreads);
+             vector<vector<double>> Efd_1_pool(nthreads);
+             vector<vector<double>> Efd_2_pool(nthreads);
+-            vector<vector<double>> temp_pool(nthreads);
+-            vector<vector<double>> temp_pool2(nthreads);
+ 
+             #pragma omp parallel for schedule(static, 1)
+             for (size_t i = 0; i < nthreads; i++) {
+-                field_pool[i] = std::make_shared<ElectricFieldHolder>(maxnmon);
+-                Efd_1_pool[i] = vector<double>(nmon1 * ns1 * 3, 0.0);
+-                Efd_2_pool[i] = vector<double>(nmon2 * ns2 * 3, 0.0);
+-                temp_pool[i] = vector<double>(nmon2 * ns2 * 3, 0.0);
+-                temp_pool2[i] = vector<double>(nmon2 * ns2 * 3, 0.0);
++                Efd_1_pool[i].resize(nmon1 * ns1 * 3);
++                Efd_2_pool[i].resize(nmon2 * ns2 * 3);
+             }
+ 
+             // Parallel loop
+             size_t m1start = (mpi_rank_ < nmon1) ? mpi_rank_ : nmon1;
+ #ifdef _OPENMP
+-#pragma omp parallel for schedule(dynamic)
++#pragma omp parallel for num_threads(nthreads) schedule(dynamic)
+ #endif
+             for (size_t m1 = m1start; m1 < nmon1; m1 += num_mpi_ranks_) {
+-                //            for (size_t m1 = 0; m1 < nmon1; m1++) {
+                 int rank = 0;
+ #ifdef _OPENMP
+                 rank = omp_get_thread_num();
+ #endif
+-                std::shared_ptr<ElectricFieldHolder> local_field = field_pool[rank];
+-                size_t m2init = same ? m1 + 1 : 0;
+-                double ex_thread = 0.0;
+-                double ey_thread = 0.0;
+-                double ez_thread = 0.0;
+                 for (size_t i = 0; i < ns1; i++) {
++                    if (projected && pol_[fi_sites1 + i] == 0.0) continue;
+                     size_t inmon13 = 3 * nmon1 * i;
+                     for (size_t j = 0; j < ns2; j++) {
+-                        double A = polfac_[fi_sites1 + i] * polfac_[fi_sites2 + j];
+-                        double Ai = 0.0;
+-                        double Asqsqi = 0.0;
+-                        if (A > constants::EPS) {
+-                            A = std::pow(A, 1.0 / 6.0);
+-                            Ai = 1 / A;
+-                            Asqsqi = Ai * Ai * Ai * Ai;
+-                        } else {
+-                            Ai = BIGNUM;
+-                            Asqsqi = Ai;
+-                        }
+-                        
+-
+-                        // contains precomputed atom coordinate-dependant calculations
+-                        PrecomputedInfo& precomp_info = *(precomputedInformation[(fi_sites1 + m1*ns1 + i)*nsite_types + fi_sitetypes2 + j]);
+-                        // contains indices of all mon 2s which are within a 9A cutoff from mon1
+-                        vector<size_t>& good_mon2_indices = precomp_info.good_mon2;
+-                        int reordered_mon2_size = precomp_info.good_mon2_size;
+-                        
+-                        // Reordered versions of xyz2, islocal,...  which only contain mon 2s which are within a twobody_cutoff from mon 1
+-                        // All calculations between mon1 and  mon2's which are outside of 9A cutoff are useless-- eliminating them saves CPU time
+-                        vector<double>& reordered_xyz2 = precomp_info.reordered_xyz2;
+-                        vector<size_t>& reordered_islocal = precomp_info.reordered_islocal;
+-                        // vector<double>& reordered_mu2 = precomp_info.reordered_mu2;
+-                        vector<double>& reordered_mu2 = temp_pool2[rank];
+-                        // vector<double>& reordered_Efd2 = precomp_info.reordered_Efd2;
+-                        vector<double>& reordered_Efd2 = temp_pool[rank];
+-                        // std::fill(reordered_Efd2.begin(), reordered_Efd2.end(), 0.0);
+-                        const size_t site_jnmon23 = nmon2 * j * 3;
+-                        double *mu2 = in_ptr + fi_crd2;
+-
+-                        size_t old_offset2 = nmon2 + site_jnmon23;
+-                        size_t old_offset3 = 2*nmon2 + site_jnmon23;
+-
+-                        size_t new_offset3 = 2*reordered_mon2_size;
+-
+-                        // populates reordered_mu2
+-                        for (int new_mon2_index = 0; new_mon2_index < reordered_mon2_size; new_mon2_index++){
+-                            int old_mon2_index = good_mon2_indices[new_mon2_index];
+-
+-                            reordered_mu2[new_mon2_index] = mu2[site_jnmon23 + old_mon2_index];
+-                            reordered_mu2[reordered_mon2_size + new_mon2_index] = mu2[old_offset2 + old_mon2_index];
+-                            reordered_mu2[new_offset3 + new_mon2_index] = mu2[old_offset3 + old_mon2_index];
+-                        }
+-
+-                        // populates reordered_Efd2 (electric field on mon 2)
+-                        local_field->CalcDipoleElecField_Optimized(xyz_.data() + fi_crd1, reordered_xyz2.data(), in_ptr + fi_crd1,
+-                                                         reordered_mu2.data(), m1, 0, reordered_mon2_size, nmon1, reordered_mon2_size, i,0, 
+-                                                         aDD, reordered_Efd2.data(), &ex_thread, &ey_thread,
+-                                                         &ez_thread, precomp_info, mt1, mt2, m1, i, j);
+-
+-                        
+-                        // reverts reordering of Efd2
+-                        double *Efd2 = Efd_2_pool[rank].data();
+-                        for (int new_mon2_index = 0; new_mon2_index < reordered_mon2_size; new_mon2_index++ ){
+-                            int old_mon2_index = good_mon2_indices[new_mon2_index];
+-                            Efd2[site_jnmon23 + old_mon2_index] += reordered_Efd2[new_mon2_index];
+-                            Efd2[site_jnmon23 + nmon2 + old_mon2_index] += reordered_Efd2[reordered_mon2_size + new_mon2_index];
+-                            Efd2[site_jnmon23 + 2*nmon2 + old_mon2_index] += reordered_Efd2[2*reordered_mon2_size + new_mon2_index];
++                        if (projected && pol_[fi_sites2 + j] == 0.0) continue;
++                        const auto& row = *precomputedInformation[(fi_sites1 + m1*ns1 + i)*nsite_types + fi_sitetypes2 + j];
++                        const double* local = in_ptr + fi_crd1 + inmon13 + m1;
++                        const double ix = local[0], iy = local[nmon1], iz = local[nmon12];
++                        const double* other = in_ptr + fi_crd2 + 3*nmon2*j;
++                        double* reverse = Efd_2_pool[rank].data() + 3*nmon2*j;
++                        double ex_thread = 0.0, ey_thread = 0.0, ez_thread = 0.0;
++                        // Each row contains unique neighbor indices. Scatter into
++                        // this thread's field only, then reduce the thread fields.
++                        for (size_t k = 0; k < row.good_mon2_size; ++k) {
++                            const size_t m = row.good_mon2[k];
++                            const double x = row.rijx[k], y = row.rijy[k], z = row.rijz[k];
++                            const double s1 = row.s1r3[k], s2 = row.ts2x[k];
++                            const double jx = other[m], jy = other[m+nmon2], jz = other[m+2*nmon2];
++                            const double di = s2 * (x*ix + y*iy + z*iz);
++                            const double dj = s2 * (x*jx + y*jy + z*jz);
++                            ex_thread += x*dj - s1*jx;
++                            ey_thread += y*dj - s1*jy;
++                            ez_thread += z*dj - s1*jz;
++                            reverse[m] += x*di - s1*ix;
++                            reverse[m+nmon2] += y*di - s1*iy;
++                            reverse[m+2*nmon2] += z*di - s1*iz;
+                         }
+ 
+                         Efd_1_pool[rank][inmon13 + m1] += ex_thread;
+@@ -7788,7 +7885,8 @@
+ #if HAVE_MPI == 1
+         double _time1 = MPI_Wtime();
+ #endif
+-        pme_solver_.computePRec(-1, dipoles, coords, coords, -1, result);
++        if (cg) cg->apply(pme_solver_, dipoles, coords, result);
++        else pme_solver_.computePRec(-1, dipoles, coords, coords, -1, result);
+         mbxt_ele_count_[ELE_PME_PRD]++;
+ #if HAVE_MPI == 1
+         mbxt_ele_time_[ELE_PME_PRD] += MPI_Wtime() - _time1;
+@@ -9267,11 +9365,14 @@
+             vector<vector<double>> grad_1_pool(nthreads);
+             vector<vector<double>> grad_2_pool(nthreads);
+             vector<vector<double>> phi_1_pool(nthreads);
++            // One packed row per thread. At most nmon2 distinct neighbors enter a row.
++            vector<vector<double>> scratch(nthreads);
+             vector<vector<double>> phi_2_pool(nthreads);
+             std::vector<std::vector<double>> virial_pool(nthreads);
+ 
+             #pragma omp parallel for schedule(static, 1)
+             for (size_t i = 0; i < nthreads; i++) {
++                scratch[i].resize(8 * nmon2);
+                 field_pool[i] = std::make_shared<ElectricFieldHolder>(maxnmon);
+                 grad_1_pool[i] = vector<double>(nmon1 * ns1 * 3, 0.0);
+                 grad_2_pool[i] = vector<double>(nmon2 * ns2 * 3, 0.0);
+@@ -9311,19 +9412,16 @@
+                         // contains precomputed atom coordinate-dependant calculations
+                         PrecomputedInfo& precomp_info = *(precomputedInformation[(fi_sites1 + m1*ns1 + i)*nsite_types + fi_sitetypes2 + j]);
+                         // contains indices of all mon 2s which are within a 9A cutoff from mon1
+-                        vector<size_t>& good_mon2_indices = precomp_info.good_mon2; 
+-                        int reordered_mon2_size = good_mon2_indices.size();
+-
+-                        // Reordered versions of xyz2, islocal ,..., chg  so they only contain monomers of type 2 which are within a twobody_cutoff from monomer 1
+-                        // All calculations between mon1 and  mon2's which are outside of 9A cutoff are useless-- eliminating them saves CPU time
+-                        vector<double>& reordered_xyz2 = precomp_info.reordered_xyz2;
+-                        vector<size_t>& reordered_islocal = precomp_info.reordered_islocal; 
+-                        vector<double> reordered_grad2(reordered_xyz2.size(), 0.0);
+-                        vector<double> reordered_mu(reordered_xyz2.size(), 0.0);
+-                        vector<double> reordered_phi2(reordered_mon2_size, 0.0);
+-                        vector<double> reordered_chg(reordered_mon2_size, 0.0);
+-                        
+-                
++                        const auto& good_mon2_indices = precomp_info.good_mon2;
++                        const size_t reordered_mon2_size = good_mon2_indices.size();
++                        if (!reordered_mon2_size) continue;
++                        const auto& reordered_islocal = precomp_info.reordered_islocal;
++                        double* reordered_chg = scratch[rank].data();
++                        double* reordered_phi2 = reordered_chg + reordered_mon2_size;
++                        double* reordered_grad2 = reordered_phi2 + reordered_mon2_size;
++                        double* reordered_mu = reordered_grad2 + 3 * reordered_mon2_size;
++                        // The potential and three response components are additive.
++                        std::fill_n(reordered_phi2, 4 * reordered_mon2_size, 0.0);
+                         double *chg = chg_all_.data() + fi_sites2;
+                         double *mu = mu_all_.data() + fi_crd2;
+                         const size_t site_j3 = j * 3;
+@@ -9331,8 +9429,8 @@
+                         const size_t site_jnmon2 = nmon2 * j;
+             
+                         // Populates reordered_chg and reordered_mu
+-                        for (int new_mon2_index = 0; new_mon2_index < reordered_mon2_size; new_mon2_index++){
+-                            int old_mon2_index = good_mon2_indices[new_mon2_index];
++                        for (size_t new_mon2_index = 0; new_mon2_index < reordered_mon2_size; new_mon2_index++){
++                            const size_t old_mon2_index = good_mon2_indices[new_mon2_index];
+                             reordered_chg[new_mon2_index] = chg[old_mon2_index + site_jnmon2];
+                             reordered_mu[new_mon2_index] = mu[old_mon2_index + site_jnmon23 ];
+                             reordered_mu[new_mon2_index + reordered_mon2_size] = mu[old_mon2_index + nmon2 + site_jnmon23];
+@@ -9341,10 +9439,10 @@
+                         
+                         // Populates reordered_grad2 (gradient on site j on monomer 2) and reordered_phi2 (field on site j of mon2)
+                         local_field->CalcElecFieldGrads_Optimized(
+-                            xyz_all_.data() + fi_crd1, reordered_xyz2.data(), chg_all_.data() + fi_sites1,
+-                            reordered_chg.data(), mu_all_.data() + fi_crd1, reordered_mu.data(), m1, 0,
++                            xyz_all_.data() + fi_crd1, nullptr, chg_all_.data() + fi_sites1,
++                            reordered_chg, mu_all_.data() + fi_crd1, reordered_mu, m1, 0,
+                             reordered_mon2_size, nmon1, reordered_mon2_size, i, 0, aDD, aCD_, Asqsqi, &ex_thread, &ey_thread, &ez_thread,
+-                            &phi1_thread, reordered_phi2.data(), reordered_grad2.data(), 1, ewald_alpha_, use_pbc_,
++                            &phi1_thread, reordered_phi2, reordered_grad2, 1, ewald_alpha_, use_pbc_,
+                             box_, box_inverse_, cutoff_, use_ghost, reordered_islocal, 0, 1, precomp_info,
+                             &virial_pool[rank]);
+                         
+@@ -9353,12 +9451,12 @@
+ 
+  
+                         // Revert the reordering of grad2 and phi2
+-                        for (int new_mon2_index = 0; new_mon2_index < reordered_mon2_size; new_mon2_index++ ){
+-                            int old_mon2_index = good_mon2_indices[new_mon2_index];
+-                            phi_2_pool[rank][site_jnmon2 + old_mon2_index] += reordered_phi2[new_mon2_index];
+-                            grad_2_pool[rank][site_jnmon23 + old_mon2_index] += reordered_grad2[new_mon2_index];
+-                            grad_2_pool[rank][site_jnmon23 + nmon2 + old_mon2_index] += reordered_grad2[reordered_mon2_size + new_mon2_index];
+-                            grad_2_pool[rank][site_jnmon23 + 2*nmon2 + old_mon2_index] += reordered_grad2[2*reordered_mon2_size + new_mon2_index];
++                        for (size_t new_mon2_index = 0; new_mon2_index < reordered_mon2_size; new_mon2_index++ ){
++                            const size_t old_mon2_index = good_mon2_indices[new_mon2_index];
++                            phi2[site_jnmon2 + old_mon2_index] += reordered_phi2[new_mon2_index];
++                            grad2[site_jnmon23 + old_mon2_index] += reordered_grad2[new_mon2_index];
++                            grad2[site_jnmon23 + nmon2 + old_mon2_index] += reordered_grad2[reordered_mon2_size + new_mon2_index];
++                            grad2[site_jnmon23 + 2*nmon2 + old_mon2_index] += reordered_grad2[2*reordered_mon2_size + new_mon2_index];
+                         }
+                         
+ 
+@@ -10000,6 +10098,14 @@
+ #endif
+ 
+ 
++#if DIRECT_ONLY
++    if (dip_method_ == "pcg")
++        throw CUException(__func__, __FILE__, __LINE__, "pcg requires a mutually polarizable build");
++#endif
++    if (dip_method_ == "pcg" && (use_ghost || !CGWorkspace::supportsWater(*this))) {
++        throw CUException(__func__, __FILE__, __LINE__,
++                          "pcg requires pure h2o or h2o_pifs without ghost sites, external charges or domain decomposition");
++    }
+     size_t nsites3 = nsites_ * 3;
+     std::vector<double> ts2v(nsites3);
+ 
+@@ -10013,6 +10119,12 @@
+     }
+ 
+     std::vector<PrecomputedInfo*> precomputedInformation((nsites_ + external_charge_.size()) * nsite_types);
++    struct PairRows {
++        std::vector<PrecomputedInfo*>& rows;
++        ~PairRows() {
++            for (auto* row : rows) delete row;
++        }
++    } owner{precomputedInformation};
+     PrecomputeDipoleIterationsInformation(ts2v, precomputedInformation, use_ghost, 0);
+ 
+     helpme::PMEInstance<double> pme_solver_;
+@@ -10047,10 +10159,6 @@
+     CalculateElecEnergy();
+     if (do_grads_) CalculateGradients(precomputedInformation, grad, pme_solver_);
+ 
+-    for(size_t i = 0; i < precomputedInformation.size(); i++) {
+-        delete precomputedInformation[i];
+-    }
+-
+     if (do_grads_ and external_def_.size()) CalculateInducedGradientsExternal(grad);
+     // update viral
+     if (virial != 0) {
+@@ -10095,6 +10203,8 @@
+ 
+ double Electrostatics::GetElectrostaticsMPIlocal(std::vector<double> &grad, std::vector<double> *virial,
+                                                  bool use_ghost) {
++    if (dip_method_ == "pcg")
++        throw CUException(__func__, __FILE__, __LINE__, "pcg does not support MPI-local electrostatics");
+     std::fill(virial_.begin(), virial_.end(), 0.0);
+     // key- check : remove as argument.
+     size_t nsites3 = nsites_ * 3;
+diff --git a/src/potential/electrostatics/electrostatics.h b/src/potential/electrostatics/electrostatics.h
+--- a/src/potential/electrostatics/electrostatics.h
++++ b/src/potential/electrostatics/electrostatics.h
+@@ -543,10 +543,11 @@
+      * the optimized versions of this function retrieves them from the precomputedInformation hashmap generated in the function
+      * PrecomputeDipoleIterationsInformation.
+      */
++    struct CGWorkspace;
+     void ComputeDipoleField(std::vector<double> &in_v, std::vector<double> &out_v, bool use_ghost = 0);
+     void ComputeDipoleFieldOptimized(std::vector<double> &in_v, std::vector<double> &out_v,
+                             std::vector<PrecomputedInfo*>& precomputedInformation, helpme::PMEInstance<double>& pme_solver_,
+-                            bool use_ghost = 0);
++                            bool use_ghost = 0, CGWorkspace *cg = nullptr);
+     void ComputeDipoleFieldMPIlocal(std::vector<double> &in_v, std::vector<double> &out_v, bool use_ghost = 0);
+     void ComputeDipoleFieldMPIlocalOptimized(std::vector<double> &in_v, std::vector<double> &out_v,
+                             std::vector<PrecomputedInfo*>& precomputedInformation, helpme::PMEInstance<double>& pme_solver_,
+@@ -562,7 +563,8 @@
+      * These are a single dipole iteration for conjugate gradient method (called by CalculateDipolesConjugateGradient).
+      */
+     void DipolesCGIteration(std::vector<double> &in_v, std::vector<double> &out_v);
+-    void DipolesCGIterationOptimized(std::vector<double> &in_v, std::vector<double> &out_v, std::vector<PrecomputedInfo*>& precomputedInformation, helpme::PMEInstance<double>& pme_solver_);
++    void DipolesCGIterationOptimized(std::vector<double> &in_v, std::vector<double> &out_v, std::vector<PrecomputedInfo*>& precomputedInformation, helpme::PMEInstance<double>& pme_solver_,
++                                    CGWorkspace &cg);
+     void DipolesCGIterationMPIlocal(std::vector<double> &in_v, std::vector<double> &out_v, bool use_ghost = 0);
+     void DipolesCGIterationMPIlocalOptimized(std::vector<double> &in_v, std::vector<double> &out_v, std::vector<PrecomputedInfo*>& precomputedInformation, helpme::PMEInstance<double>& pme_solver_, bool use_ghost = 0);
+     
+diff --git a/src/potential/electrostatics/fields.cpp b/src/potential/electrostatics/fields.cpp
+--- a/src/potential/electrostatics/fields.cpp
++++ b/src/potential/electrostatics/fields.cpp
+@@ -237,7 +237,7 @@ void ElectricFieldHolder::CalcPermanentElecField(
+ 
+ 
+ void ElectricFieldHolder::CalcPermanentElecField_Optimized(
+-    double *xyz1, double *xyz2, double *chg1, double *chg2, size_t mon1_index, size_t mon2_index_start,
++    double *xyz1, double* /*xyz2*/, double *chg1, double *chg2, size_t mon1_index, size_t mon2_index_start,
+     size_t mon2_index_end, size_t nmon1, size_t nmon2, size_t site_i, size_t site_j, double Ai, double Asqsqi,
+     double aCC, double aCC1_4, double g34, double *Efqx_mon1, double *Efqy_mon1, double *Efqz_mon1, double *phi1,
+     double *phi2, double *Efq2, double elec_scale_factor, double ewald_alpha, bool use_pbc,
+@@ -828,14 +828,11 @@ void ElectricFieldHolder::CalcDipoleElecField_Optimized(double *xyz1, double *xy
+                                               int mt1, int mt2, int m1, int i, int j) {
+ 
+     double *rijx_vec = precomputedInformation.rijx.data();
+-    double *rijy_vec = precomputedInformation.rijy.data(); 
++    double *rijy_vec = precomputedInformation.rijy.data();
+     double *rijz_vec = precomputedInformation.rijz.data();
+     double *ts2x_vec = precomputedInformation.ts2x.data();
+-    // double *ts2y_vec = precomputedInformation.ts2y.data();
+-    // double *ts2z_vec = precomputedInformation.ts2z.data();
+     double *s1r3_vec = precomputedInformation.s1r3.data();
+-    
+-    
++
+     // Shifts that will be useful in the loops
+     const size_t nmon12 = nmon1 * 2;
+     const size_t nmon22 = nmon2 * 2;
+@@ -854,59 +851,26 @@ void ElectricFieldHolder::CalcDipoleElecField_Optimized(double *xyz1, double *xy
+         double rijx = rijx_vec[m - mon2_index_start];
+         double rijy = rijy_vec[m - mon2_index_start];
+         double rijz = rijz_vec[m - mon2_index_start];
+-        // double ts2x = ts2x_vec[m - mon2_index_start];
+-        // double ts2y = ts2y_vec[m - mon2_index_start];
+-        // double ts2z = ts2z_vec[m - mon2_index_start];
+-        double s1r3 = s1r3_vec[m - mon2_index_start];
+-        
+-        double s2r5_3 = ts2x_vec[m - mon2_index_start];
+-        const double ts2x = s2r5_3 * rijx;
+-        const double ts2y = s2r5_3 * rijy;
+-        const double ts2z = s2r5_3 * rijz;
+-
+-        double ts2x_rijx_s1r3 = ts2x * rijx - s1r3;
+-        double ts2z_rijz_s1r3 = ts2z * rijz - s1r3;
+-        double ts2y_rijy_s1r3 = ts2y * rijy - s1r3;
+-        
+-        double ts2x_rijy = ts2x * rijy;
+-        double ts2x_rijz = ts2x * rijz;
+-        double ts2y_rijx = ts2y * rijx;
+-        double ts2y_rijz = ts2y * rijz;
+-        double ts2z_rijx = ts2z * rijx;
+-        double ts2z_rijy = ts2z * rijy;
+-
+-        // Get screening functions
+-        // Contributions to the dipole electric field to site i of mon1
+-        // Stored in vectors to make the loop vectorizable
+-        
+-        // Component x
+-        v0 += ts2x_rijx_s1r3 * mu2[site_jnmon23 + m] + ts2x_rijy * mu2[site_jnmon23 + nmon2 + m] +
+-                ts2x_rijz * mu2[site_jnmon23 + nmon22 + m];
+-
+-        // Component y
+-        v1 += ts2y_rijx * mu2[site_jnmon23 + m] + ts2y_rijy_s1r3 * mu2[site_jnmon23 + nmon2 + m] +
+-                ts2y_rijz * mu2[site_jnmon23 + nmon22 + m];
+-
+-        // Component z
+-        v2 += ts2z_rijx * mu2[site_jnmon23 + m] + ts2z_rijy * mu2[site_jnmon23 + nmon2 + m] +
+-                ts2z_rijz_s1r3 * mu2[site_jnmon23 + nmon22 + m];
+-
+-        // Contributions to the dipole electric field to site j of mon2
+-        // Component x
+-        Efd2[site_jnmon23 + m] = ts2x_rijx_s1r3 * mu1[site_inmon13 + mon1_index] +
+-                                    ts2x_rijy * mu1[site_inmon13 + nmon1 + mon1_index] +
+-                                    ts2x_rijz * mu1[site_inmon13 + nmon12 + mon1_index];
+-
+-        // Component y
+-        Efd2[site_jnmon23 + nmon2 + m] = ts2y_rijx * mu1[site_inmon13 + mon1_index] +
+-                                    ts2y_rijy_s1r3 * mu1[site_inmon13 + nmon1 + mon1_index] +
+-                                    ts2y_rijz * mu1[site_inmon13 + nmon12 + mon1_index];
+-
+-        // Component z
+-        Efd2[site_jnmon23 + nmon22 + m] = ts2z_rijx * mu1[site_inmon13 + mon1_index] +
+-                                    ts2z_rijy * mu1[site_inmon13 + nmon1 + mon1_index] +
+-                                    ts2z_rijz_s1r3 * mu1[site_inmon13 + nmon12 + mon1_index];
+-    
++        const double s1r3 = s1r3_vec[m - mon2_index_start];
++
++        const double s2r5_3 = ts2x_vec[m - mon2_index_start];
++        // Apply (s2 r r^T - s1 I) to both dipoles without materializing
++        // the nine tensor entries. The second site uses the same tensor.
++        const double ix = mu1[site_inmon13 + mon1_index];
++        const double iy = mu1[site_inmon13 + nmon1 + mon1_index];
++        const double iz = mu1[site_inmon13 + nmon12 + mon1_index];
++        const double jx = mu2[site_jnmon23 + m];
++        const double jy = mu2[site_jnmon23 + nmon2 + m];
++        const double jz = mu2[site_jnmon23 + nmon22 + m];
++        const double di = s2r5_3 * (rijx * ix + rijy * iy + rijz * iz);
++        const double dj = s2r5_3 * (rijx * jx + rijy * jy + rijz * jz);
++
++        v0 += rijx * dj - s1r3 * jx;
++        v1 += rijy * dj - s1r3 * jy;
++        v2 += rijz * dj - s1r3 * jz;
++        Efd2[site_jnmon23 + m] = rijx * di - s1r3 * ix;
++        Efd2[site_jnmon23 + nmon2 + m] = rijy * di - s1r3 * iy;
++        Efd2[site_jnmon23 + nmon22 + m] = rijz * di - s1r3 * iz;
+     }
+ 
+     // Setting the values to the output
+@@ -1002,7 +966,7 @@ void ElectricFieldHolder::CalcPrecomputedDipoleElec(double *xyz1, double *xyz2,
+                                               const vector<size_t> &islocal, const size_t isl1_offset,
+                                               const size_t isl2_offset,
+                                               PrecomputedInfo& precomputedInformation,
+-                                              int mt1, int mt2, int m1, int i, int j) {
++                                              int mt1, int mt2, int m1, int i, int j, bool need_tensor) {
+ 
+     const size_t nmon12 = nmon1 * 2;
+     const size_t nmon22 = nmon2 * 2;
+@@ -1025,18 +989,9 @@ void ElectricFieldHolder::CalcPrecomputedDipoleElec(double *xyz1, double *xyz2,
+     precomputedInformation.rijx = vector<double>(mon2_index_end - mon2_index_start, 0.0);
+     precomputedInformation.rijy = vector<double>(mon2_index_end - mon2_index_start, 0.0);
+     precomputedInformation.rijz = vector<double>(mon2_index_end - mon2_index_start, 0.0);
+-    precomputedInformation.ts2x = vector<double>(mon2_index_end - mon2_index_start, 0.0);
+-    // precomputedInformation.ts2y = vector<double>(mon2_index_end - mon2_index_start, 0.0);
+-    // precomputedInformation.ts2z = vector<double>(mon2_index_end - mon2_index_start, 0.0);
+-    precomputedInformation.s1r3 = vector<double>(mon2_index_end - mon2_index_start, 0.0);
+-
+     double *rijx_vec = precomputedInformation.rijx.data();
+     double *rijy_vec = precomputedInformation.rijy.data();
+     double *rijz_vec = precomputedInformation.rijz.data();
+-    double *ts2x_vec = precomputedInformation.ts2x.data();
+-    double *ts2y_vec = precomputedInformation.ts2y.data();
+-    double *ts2z_vec = precomputedInformation.ts2z.data();
+-    double *s1r3_vec = precomputedInformation.s1r3.data();
+ 
+     #pragma omp simd simdlen(8)
+     for (size_t m = mon2_index_start; m < mon2_index_end; m++) {
+@@ -1066,6 +1021,12 @@ void ElectricFieldHolder::CalcPrecomputedDipoleElec(double *xyz1, double *xyz2,
+         }
+     }
+ 
++    if (!need_tensor) return;
++    precomputedInformation.ts2x.resize(mon2_index_end - mon2_index_start);
++    precomputedInformation.s1r3.resize(mon2_index_end - mon2_index_start);
++    double *ts2x_vec = precomputedInformation.ts2x.data();
++    double *s1r3_vec = precomputedInformation.s1r3.data();
++
+     double vscale[mon2_index_end - mon2_index_start];
+     double rsq[mon2_index_end - mon2_index_start];
+     double ri[mon2_index_end - mon2_index_start];
+@@ -1443,7 +1404,7 @@ void ElectricFieldHolder::CalcElecFieldGrads(
+ 
+ 
+ void ElectricFieldHolder::CalcElecFieldGrads_Optimized(
+-    double *xyz1, double *xyz2, double *chg1, double *chg2, double *mu1, double *mu2, size_t mon1_index,
++    double *xyz1, double* /*xyz2*/, double *chg1, double *chg2, double *mu1, double *mu2, size_t mon1_index,
+     size_t mon2_index_start, size_t mon2_index_end, size_t nmon1, size_t nmon2, size_t site_i, size_t site_j,
+     double aDD, double aCD, double Asqsqi, double *grdx, double *grdy, double *grdz, double *phi1, double *phi2,
+     double *grd2, double elec_scale_factor, double ewald_alpha, bool use_pbc, const std::vector<double> &box,
+@@ -1482,9 +1443,6 @@ void ElectricFieldHolder::CalcElecFieldGrads_Optimized(
+     double rijx[mon2_index_end];
+     double rijy[mon2_index_end];
+     double rijz[mon2_index_end];
+-    double rijx2[mon2_index_end];
+-    double rijy2[mon2_index_end];
+-    double rijz2[mon2_index_end];
+     double r[mon2_index_end];
+     double ri[mon2_index_end];
+     double risq[mon2_index_end];
+@@ -1507,10 +1465,7 @@ void ElectricFieldHolder::CalcElecFieldGrads_Optimized(
+ 
+         vscale[m] = (use_ghost && (isls == 1)) ? 0.5 : 1.0;
+ 
+-        rijx2[m] = rijx[m] * rijx[m];
+-        rijy2[m] = rijy[m] * rijy[m];
+-        rijz2[m] = rijz[m] * rijz[m];
+-        const double rsq = rijx2[m] + rijy2[m] + rijz2[m];
++        const double rsq = rijx[m]*rijx[m] + rijy[m]*rijy[m] + rijz[m]*rijz[m];
+         r[m] = std::sqrt(rsq);
+         ri[m] = r[m] < cutoff ? 1 / r[m] : 0;
+         risq[m] = ri[m] * ri[m];
+@@ -1608,126 +1563,33 @@ void ElectricFieldHolder::CalcElecFieldGrads_Optimized(
+         const double s2r5_3d = bn2 - (3 + adrA4[m]) * exp1d[m] * ri[m] * risq[m] * risq[m];
+ 
+         const double s3r7_15d = bn3 - (15 + 4 * adrA4[m] + adrA4[m] * adrA4[m]) * exp1d[m] * risq[m] * risq[m] * ri[m] * risq[m];
+-        const double s3r7_15x2 = s3r7_15d * rijx2[m];
+-        const double s3r7_15y2 = s3r7_15d * rijy2[m];
+-        const double s3r7_15z2 = s3r7_15d * rijz2[m];
+         const double s1r3c = bn1_cd - exp1c[m] * ri[m] * risq[m];
+-        const double rxs1r3c = rijx[m] * s1r3c;
+-        const double rys1r3c = rijy[m] * s1r3c;
+-        const double rzs1r3c = rijz[m] * s1r3c;
+         const double s2r5_3c = bn2_cd - (3 + acrA4[m]) * exp1c[m] * risq[m] * ri[m] * risq[m];
+-        // Tensors
+-        const double ts2x = s2r5_3c * rijx[m];
+-        const double ts2y = s2r5_3c * rijy[m];
+-        const double ts2z = s2r5_3c * rijz[m];
+-
+-        // T_alpha_beta_gamma tensor
+-        const double t3_0 = s3r7_15x2 * rijx[m] - s2r5_3d * 3.0 * rijx[m];         // x x x
+-        const double t3_1 = s3r7_15x2 * rijy[m] - s2r5_3d * rijy[m];               // x x y
+-        const double t3_2 = s3r7_15x2 * rijz[m] - s2r5_3d * rijz[m];               // x x z
+-        const double t3_3 = s3r7_15y2 * rijx[m] - s2r5_3d * rijx[m];               // x y y
+-        const double t3_4 = s3r7_15d * rijx[m] * rijy[m] * rijz[m];                   // x y z
+-        const double t3_5 = s3r7_15z2 * rijx[m] - s2r5_3d * rijx[m];               // x z z
+-        const double t3_6 = s3r7_15d * rijy2[m] * rijy[m] - s2r5_3d * 3.0 * rijy[m];  // y y y
+-        const double t3_7 = s3r7_15y2 * rijz[m] - s2r5_3d * rijz[m];               // y y z
+-        const double t3_8 = s3r7_15z2 * rijy[m] - s2r5_3d * rijy[m];               // y z z
+-        const double t3_9 = s3r7_15z2 * rijz[m] - s2r5_3d * 3.0 * rijz[m];         // z z z
+-
+-        // T_alpha_beta tensor
+-        const double t2_0 = ts2x * rijx[m] - s1r3c;  // alpha = x, beta = x
+-        const double t2_1 = ts2x * rijy[m];
+-        const double t2_2 = ts2x * rijz[m];
+-        const double t2_3 = ts2y * rijy[m] - s1r3c;
+-        const double t2_4 = ts2y * rijz[m];
+-        const double t2_5 = ts2z * rijz[m] - s1r3c;
+-
+-        // Charge times the dipole component
+-        const double ci_mjx = chg1[site_inmon1 + mon1_index] * mu2[site_jnmon23 + m];
+-        const double cj_mix = chg2[site_jnmon2 + m] * mu1[site_inmon13 + mon1_index];
+-        const double ci_mjy = chg1[site_inmon1 + mon1_index] * mu2[site_jnmon23 + nmon2 + m];
+-        const double cj_miy = chg2[site_jnmon2 + m] * mu1[site_inmon13 + nmon1 + mon1_index];
+-        const double ci_mjz = chg1[site_inmon1 + mon1_index] * mu2[site_jnmon23 + nmon22 + m];
+-        const double cj_miz = chg2[site_jnmon2 + m] * mu1[site_inmon13 + nmon12 + mon1_index];
+-
+-        // Dipole times dipole
+-        const double mu1xmu2x = mu1[site_inmon13 + mon1_index] * mu2[site_jnmon23 + m];
+-        const double mu1xmu2y = mu1[site_inmon13 + mon1_index] * mu2[site_jnmon23 + nmon2 + m];
+-        const double mu1xmu2z = mu1[site_inmon13 + mon1_index] * mu2[site_jnmon23 + nmon22 + m];
+-        const double mu1ymu2x = mu1[site_inmon13 + nmon1 + mon1_index] * mu2[site_jnmon23 + m];
+-        const double mu1ymu2y = mu1[site_inmon13 + nmon1 + mon1_index] * mu2[site_jnmon23 + nmon2 + m];
+-        const double mu1ymu2z = mu1[site_inmon13 + nmon1 + mon1_index] * mu2[site_jnmon23 + nmon22 + m];
+-        const double mu1zmu2x = mu1[site_inmon13 + nmon12 + mon1_index] * mu2[site_jnmon23 + m];
+-        const double mu1zmu2y = mu1[site_inmon13 + nmon12 + mon1_index] * mu2[site_jnmon23 + nmon2 + m];
+-        const double mu1zmu2z = mu1[site_inmon13 + nmon12 + mon1_index] * mu2[site_jnmon23 + nmon22 + m];
+-
+-        // Gradients Charge-Dipole
+-        // Site site_i
+-        // Note. Sign changed
+-        individual_gradx[m] = vscale[m] * ((cj_mix - ci_mjx) * t2_0      // x x
+-                            + (cj_miy - ci_mjy) * t2_1    // x y
+-                            + (cj_miz - ci_mjz) * t2_2);  // x z
+-        individual_grady[m] = vscale[m] * ((cj_mix - ci_mjx) * t2_1      // y x
+-                            + (cj_miy - ci_mjy) * t2_3    // y y
+-                            + (cj_miz - ci_mjz) * t2_4);  // y z
+-        individual_gradz[m] = vscale[m] * ((cj_mix - ci_mjx) * t2_2      // z x
+-                            + (cj_miy - ci_mjy) * t2_4    // z y
+-                            + (cj_miz - ci_mjz) * t2_5);  // z z
+-
+-        // Update field
+-        // Site site_i
+-        phi_temp += vscale[m] * (rxs1r3c * mu2[site_jnmon23 + m] + rys1r3c * mu2[site_jnmon23 + nmon2 + m] +
+-                            rzs1r3c * mu2[site_jnmon23 + nmon22 + m]);
+-
+-        // Site site_j
+-        phi2[site_jnmon2 + m] -=
+-            vscale[m] * (rxs1r3c * mu1[site_inmon13 + mon1_index] + rys1r3c * mu1[site_inmon13 + nmon1 + mon1_index] +
+-                        rzs1r3c * mu1[site_inmon13 + nmon12 + mon1_index]);
+-
+-        // Gradients Dipole-Dipole
+-#if DIRECT_ONLY
+-        const double gx = 0;
+-        const double gy = 0;
+-        const double gz = 0;
+-#else
+-        const double gx = mu1xmu2x * t3_0     // x x x
+-                            + mu1xmu2y * t3_1   // x x y
+-                            + mu1xmu2z * t3_2   // x x z
+-                            + mu1ymu2x * t3_1   // x y x
+-                            + mu1ymu2y * t3_3   // x y y
+-                            + mu1ymu2z * t3_4   // x y z
+-                            + mu1zmu2x * t3_2   // x z x
+-                            + mu1zmu2y * t3_4   // x z y
+-                            + mu1zmu2z * t3_5;  // x z z
+-
+-        const double gy = mu1xmu2x * t3_1     // y x x
+-                            + mu1xmu2y * t3_3   // y x y
+-                            + mu1xmu2z * t3_4   // y x z
+-                            + mu1ymu2x * t3_3   // y y x
+-                            + mu1ymu2y * t3_6   // y y y
+-                            + mu1ymu2z * t3_7   // y y z
+-                            + mu1zmu2x * t3_4   // y z x
+-                            + mu1zmu2y * t3_7   // y z y
+-                            + mu1zmu2z * t3_8;  // y z z
+-
+-        const double gz = mu1xmu2x * t3_2     // z x x
+-                            + mu1xmu2y * t3_4   // z x y
+-                            + mu1xmu2z * t3_5   // z x z
+-                            + mu1ymu2x * t3_4   // z y x
+-                            + mu1ymu2y * t3_7   // z y y
+-                            + mu1ymu2z * t3_8   // z y z
+-                            + mu1zmu2x * t3_5   // z z x
+-                            + mu1zmu2y * t3_8   // z z y
+-                            + mu1zmu2z * t3_9;  // z z z
++        const double ix = mu1[site_inmon13 + mon1_index];
++        const double iy = mu1[site_inmon13 + nmon1 + mon1_index];
++        const double iz = mu1[site_inmon13 + nmon12 + mon1_index];
++        const double jx = mu2[site_jnmon23 + m];
++        const double jy = mu2[site_jnmon23 + nmon2 + m];
++        const double jz = mu2[site_jnmon23 + nmon22 + m];
++        const double qi = chg1[site_inmon1 + mon1_index], qj = chg2[site_jnmon2 + m];
++        const double ri_mu = rijx[m]*ix + rijy[m]*iy + rijz[m]*iz;
++        const double rj_mu = rijx[m]*jx + rijy[m]*jy + rijz[m]*jz;
++
++        // Contract the radial tensors first. The three delta terms of the
++        // dipole derivative contribute along r, mu_i and mu_j respectively.
++        double radial = s2r5_3c * (qj*ri_mu - qi*rj_mu);
++        double along_i = -s1r3c * qj;
++        double along_j = s1r3c * qi;
++#if !DIRECT_ONLY
++        radial += s3r7_15d * ri_mu * rj_mu - s2r5_3d * (ix*jx + iy*jy + iz*jz);
++        along_i -= s2r5_3d * rj_mu;
++        along_j -= s2r5_3d * ri_mu;
+ #endif
+-        // Site site_i
+-        individual_gradx[m] += vscale[m] * gx;
+-        individual_grady[m] += vscale[m] * gy;
+-        individual_gradz[m] += vscale[m] * gz;
+-
+-        // // Site site_j
+-        // grd2[site_jnmon23 + m] -= vscale[m] * gx;
+-        // grd2[site_jnmon23 + nmon2 + m] -= vscale[m] * gy;
+-        // grd2[site_jnmon23 + nmon22 + m] -= vscale[m] * gz;
++        individual_gradx[m] = vscale[m] * (radial*rijx[m] + along_i*ix + along_j*jx);
++        individual_grady[m] = vscale[m] * (radial*rijy[m] + along_i*iy + along_j*jy);
++        individual_gradz[m] = vscale[m] * (radial*rijz[m] + along_i*iz + along_j*jz);
++        phi_temp += vscale[m] * s1r3c * rj_mu;
++        phi2[site_jnmon2 + m] -= vscale[m] * s1r3c * ri_mu;
+ 
+         gradx += individual_gradx[m];
+         grady += individual_grady[m];
+diff --git a/src/potential/electrostatics/fields.h b/src/potential/electrostatics/fields.h
+--- a/src/potential/electrostatics/fields.h
++++ b/src/potential/electrostatics/fields.h
+@@ -333,7 +333,7 @@ class ElectricFieldHolder {
+                                     const size_t isl1_offset,
+                                     const size_t isl2_offset,
+                                     PrecomputedInfo& precomputedInformation, // Contains precomputed coordinate-dependant calculations
+-                                    int mt1, int mt2, int m1, int i, int j);
++                                    int mt1, int mt2, int m1, int i, int j, bool need_tensor = true);
+     ////////////////////////////////////////////////////////////////////////////////
+     // GRADIENTS AND ADD DIPOLE CONTRIBUTIONS TO POTENTIAL /////////////////////////
+     ////////////////////////////////////////////////////////////////////////////////
+diff --git a/src/potential/electrostatics/gammq.cpp b/src/potential/electrostatics/gammq.cpp
+--- a/src/potential/electrostatics/gammq.cpp
++++ b/src/potential/electrostatics/gammq.cpp
+@@ -319,7 +319,15 @@ void gammq_optimized(const double a, const double* x, const double gammlna, cons
+             output[i] = 1.0;
+         else if (x[i] > BIG)
+             output[i] = 0.0;
+-        else if (x[i] < a + 1.0) {
++        else if (a == 0.75 && x[i] >= 64.0) {
++            // Repeated integration by parts for Q(3/4,x). After factoring
++            // exp_parts/x, the remainder is bounded by the next term:
++            // (1/4)(5/4)...(57/4)/x^15 <= 3.80e-17 for x >= 64.
++            const double inverse = 1.0 / x[i];
++            double series = 1.0;
++            for (int k = 14; k > 0; --k) series = 1.0 + (0.75 - k) * inverse * series;
++            output[i] = (exp_parts[i] * inverse) * series;
++        } else if (x[i] < a + 1.0) {
+             output[i] = 1.0 - exp_parts[i]*GammaPseIterations(a, x[i]);
+         } else {
+             output[i] = exp_parts[i]/GammaCfIterations(a, x[i]);
+diff --git a/src/potential/electrostatics/helpme.h b/src/potential/electrostatics/helpme.h
+--- a/src/potential/electrostatics/helpme.h
++++ b/src/potential/electrostatics/helpme.h
+@@ -1275,21 +1275,21 @@
+ 
+    protected:
+     /// An FFTW plan object, describing out of place complex to complex forward transforms.
+-    typename typeinfo::Plan forwardPlan_;
++    typename typeinfo::Plan forwardPlan_{};
+     /// An FFTW plan object, describing out of place complex to complex inverse transforms.
+-    typename typeinfo::Plan inversePlan_;
++    typename typeinfo::Plan inversePlan_{};
+     /// An FFTW plan object, describing in place complex to complex forward transforms.
+-    typename typeinfo::Plan forwardInPlacePlan_;
++    typename typeinfo::Plan forwardInPlacePlan_{};
+     /// An FFTW plan object, describing in place complex to complex inverse transforms.
+-    typename typeinfo::Plan inverseInPlacePlan_;
++    typename typeinfo::Plan inverseInPlacePlan_{};
+     /// An FFTW plan object, describing out of place real to complex forward transforms.
+-    typename typeinfo::Plan realToComplexPlan_;
++    typename typeinfo::Plan realToComplexPlan_{};
+     /// An FFTW plan object, describing out of place complex to real inverse transforms.
+-    typename typeinfo::Plan complexToRealPlan_;
++    typename typeinfo::Plan complexToRealPlan_{};
+     /// The size of the real data.
+-    size_t fftDimension_;
++    size_t fftDimension_{};
+     /// The flags to be passed to the FFTW plan creator, to determine startup cost.
+-    unsigned transformFlags_;
++    unsigned transformFlags_{};
+ 
+    public:
+     FFTWWrapper() {}
+@@ -1318,6 +1318,8 @@
+         complexToRealPlan_ = typeinfo::MakeComplexToRealPlan(fftDimension_, complexPtr1, realPtr, transformFlags_);
+     }
+     void destroy() {
++        // Compressed PME and an unconfigured instance own no FFTW plans.
++        if (fftDimension_ == 0) return;
+         typeinfo::DestroyPlan(forwardPlan_);
+         typeinfo::DestroyPlan(inversePlan_);
+         typeinfo::DestroyPlan(forwardInPlacePlan_);
+@@ -2529,6 +2531,10 @@
+      */
+     enum class PolarizationType : int { Mutual = 0, Direct = 1 };
+ 
++    // Owned by one induced-dipole solve, whose sites, lattice, mesh and
++    // spline order stay fixed while the trial dipoles change.
++    using DipoleSplines = std::vector<std::tuple<Spline, Spline, Spline>>;
++
+    protected:
+     /// The FFT grid dimensions in the {A,B,C} grid dimensions.
+     int gridDimensionA_ = 0, gridDimensionB_ = 0, gridDimensionC_ = 0;
+@@ -2738,8 +2744,9 @@
+      *                                calculation in this case and therefore the influence function changes every time.
+      */
+     void updateInfluenceFunction() {
+-        if (unitCellHasChanged_ || kappaHasChanged_ || reciprocalSumDimensionHasChanged_ || splineOrderHasChanged_ ||
+-            scaleFactorHasChanged_ || numNodesHasChanged_ || algorithmHasChanged_) {
++        // Configuration change flags describe the last setup, not whether
++        // another field evaluation already computed these coefficients.
++        if (cachedInfluenceFunction_.empty()) {
+             cacheInfluenceFunctionFxn_(myNumKSumTermsA_, myNumKSumTermsB_, myNumKSumTermsC_, firstKSumTermA_,
+                                        firstKSumTermB_, firstKSumTermC_, scaleFactor_, cachedInfluenceFunction_,
+                                        recVecs_, cellVolume(), kappa_, &splineModA_[0], &splineModB_[0],
+@@ -2747,6 +2754,27 @@
+         }
+     }
+ 
++    // The field-only PRec call consumes the convolved grid and discards the
++    // scalar energy. Preserve convolveE's zero mode for both PME variants.
++    template <class GridValue>
++    void convolvePotential(GridValue *grid) {
++        updateInfluenceFunction();
++        if (myNodeRankA_ == 0 && myNodeRankB_ == 0 && myNodeRankC_ == 0) grid[0] = GridValue{};
++        const size_t count = static_cast<size_t>(myNumKSumTermsA_) * myNumKSumTermsB_ * myNumKSumTermsC_;
++#pragma omp parallel for num_threads(nThreads_)
++        for (size_t index = 0; index < count; ++index) grid[index] *= cachedInfluenceFunction_[index];
++    }
++
++    // The A axis is unit-stride except at a periodic wrap or a local grid
++    // boundary. Require both grid and spline indices to have the expected order.
++    template<class Iterator>
++    static bool contiguousSix(const Iterator &points) {
++        if (points.size() != 6) return false;
++        for (int k = 0; k < 6; ++k)
++            if (points[k].first != points[0].first + k || points[k].second != k) return false;
++        return true;
++    }
++
+     /*!
+      * \brief Runs a PME reciprocal space calculation, computing the potential and, optionally, its derivatives as
+      *        well as the volume dependent part of the virial that comes from the structure factor.
+@@ -2783,7 +2811,8 @@
+      *        This vector is incremented, not assigned.
+      */
+     void computePRecHelper(int parameterAngMom, const RealMat &parameters, const RealMat &coordinates,
+-                           const RealMat &gridPoints, int derivativeLevel, RealMat &potential, RealMat &virial) {
++                           const RealMat &gridPoints, int derivativeLevel, RealMat &potential, RealMat &virial,
++                           DipoleSplines *fixedDipoleSplines = nullptr) {
+         bool onlyOneShellForInput = parameterAngMom < 0;
+         bool onlyOneShellForOutput = derivativeLevel < 0;
+         parameterAngMom = std::abs(parameterAngMom);
+@@ -2791,11 +2820,6 @@
+         int cartesianOffset = onlyOneShellForInput ? nCartesian(parameterAngMom - 1) : 0;
+         sanityChecks(parameterAngMom, parameters, coordinates, cartesianOffset);
+         updateAngMomIterator(std::max(parameterAngMom, derivativeLevel));
+-        // Note: we're calling the version of spread parameters that computes its own splines here.
+-        // This is quite inefficient, but allow the potential to be computed at arbitrary locations by
+-        // simply regenerating splines on demand in the probing stage.  If this becomes too slow, it's
+-        // easy to write some logic to check whether gridPoints and coordinates are the same, and
+-        // handle that special case using spline cacheing machinery for efficiency.
+         Real *realGrid = reinterpret_cast<Real *>(workSpace1_.data());
+         int realGrid_size = workSpace1_.size() * 2;
+ 
+@@ -2810,11 +2834,19 @@
+         int nComponents = nCartesian(parameterAngMom) - cartesianOffset;
+         size_t nAtoms = coordinates.nRows();
+ 
+-        std::vector<std::tuple<Spline, Spline, Spline>> bSplines(nAtoms);
+-
+-        #pragma omp parallel for
+-        for (size_t atom = 0; atom < nAtoms; ++atom) {
+-            bSplines[atom] = makeBSplines(coordinates[atom], parameterAngMom);
++        // Higher BSpline derivative levels contain all lower levels.
++        // Reuse only this call's identical point set (fixed dipoles use level 1).
++        const bool probeWithSpreadSplines = &coordinates == &gridPoints;
++        const int level = probeWithSpreadSplines ? std::max(parameterAngMom, derivativeLevel) : parameterAngMom;
++        DipoleSplines localSplines;
++        auto &bSplines = fixedDipoleSplines ? *fixedDipoleSplines : localSplines;
++        const bool prepareGeometry = bSplines.empty();
++        if (prepareGeometry) {
++            bSplines.resize(nAtoms);
++#pragma omp parallel for
++            for (size_t atom = 0; atom < nAtoms; ++atom) {
++                bSplines[atom] = makeBSplines(coordinates[atom], level);
++            }
+         }
+ 
+ #pragma omp parallel num_threads(nThreads_)
+@@ -2826,9 +2858,6 @@
+ #endif
+ 
+             for (size_t atom = 0; atom < nAtoms; ++atom) {
+-                // Blindly reconstruct splines for this atom, assuming nothing about the validity of the cache.
+-                // Note that this incurs a somewhat steep cost due to repeated memory allocations.
+-                // auto bSplines = makeBSplines(coordinates[atom], parameterAngMom);
+                 const auto &splineA = std::get<0>(bSplines[atom]);
+                 const auto &splineB = std::get<1>(bSplines[atom]);
+                 const auto &splineC = std::get<2>(bSplines[atom]);
+@@ -2842,6 +2871,32 @@
+                 const auto *iteratorDataB = bGridIterator.data();
+                 const auto *iteratorDataC = cGridIterator.data();
+     
++                if (parameterAngMom == 1) {
++                    // A charge and all three dipoles share one interpolation row.
++                    const Real *mu = fractionalParameters[atom] + (onlyOneShellForInput ? 0 : 1);
++                    const Real q = onlyOneShellForInput ? 0 : fractionalParameters(atom, 0);
++                    const bool contiguous = splineOrder_ == 6 && contiguousSix(aGridIterator);
++                    for (const auto &c : cGridIterator) {
++                        for (const auto &b : bGridIterator) {
++                            const Real bc = splineB[0][b.second] * splineC[0][c.second];
++                            const Real dA = mu[0] * bc;
++                            const Real a = mu[1] * splineB[1][b.second] * splineC[0][c.second]
++                                         + mu[2] * splineB[0][b.second] * splineC[1][c.second] + q * bc;
++                            Real *row = realGrid + (c.first * myGridDimensionB_ + b.first) * myGridDimensionA_;
++                            if (contiguous) {
++                                Real *line = row + aGridIterator[0].first;
++                                const Real *w = splineA[0], *dw = splineA[1];
++#pragma omp simd
++                                for (int k = 0; k < 6; ++k) line[k] += dA * dw[k] + a * w[k];
++                            } else {
++                                for (const auto &point : aGridIterator)
++                                    row[point.first] += dA * splineA[1][point.second] + a * splineA[0][point.second];
++                            }
++                        }
++                    }
++                    continue;
++                }
++
+                 for (int component = 0; component < nComponents; ++component) {
+                     const auto &quanta = angMomIterator_[component + cartesianOffset];
+                     Real param = fractionalParameters(atom, component);
+@@ -2867,16 +2922,13 @@
+         }
+ 
+         
+-        #pragma omp parallel for
+-        for (size_t atom = 0; atom < nAtoms; ++atom) {
+-            bSplines[atom] = std::make_tuple<Spline, Spline, Spline>(Spline(), Spline(), Spline());
+-        }
++        if (!probeWithSpreadSplines) localSplines.clear();
+ 
+         Real *potentialGrid;
+         if (algorithmType_ == AlgorithmType::PME) {
+             auto gridAddress = forwardTransform(realGrid);
+             if (virial.nRows() == 0 && virial.nCols() == 0) {
+-                convolveE(gridAddress);
++                convolvePotential(gridAddress);
+             } else {
+                 convolveEV(gridAddress, virial);
+             }
+@@ -2884,7 +2936,7 @@
+         } else if (algorithmType_ == AlgorithmType::CompressedPME) {
+             auto gridAddress = compressedForwardTransform(realGrid);
+             if (virial.nRows() == 0 && virial.nCols() == 0) {
+-                convolveE(gridAddress);
++                convolvePotential(gridAddress);
+                 potentialGrid = compressedInverseTransform(gridAddress);
+             } else {
+                 Real *convolvedGrid;
+@@ -2900,19 +2952,113 @@
+         int nPotentialComponents = nCartesian(derivativeLevel) - cartesianOffset;
+         size_t nPoints = gridPoints.nRows();
+ 
+-        #pragma omp parallel for
+-        for (size_t point = 0; point < nPoints; ++point) {
++        auto probePoint = [&](size_t point, const std::tuple<Spline, Spline, Spline> &splines) {
+             Real *phiPtr = fracPotential[point];
+-            const auto bSplines = makeBSplines(gridPoints[point], derivativeLevel);
+-            const auto &splineA = std::get<0>(bSplines);
+-            const auto &splineB = std::get<1>(bSplines);
+-            const auto &splineC = std::get<2>(bSplines);
++            const auto &splineA = std::get<0>(splines);
++            const auto &splineB = std::get<1>(splines);
++            const auto &splineC = std::get<2>(splines);
+             const auto &aGridIterator = gridIteratorA_[splineA.startingGridPoint()];
+             const auto &bGridIterator = gridIteratorB_[splineB.startingGridPoint()];
+             const auto &cGridIterator = gridIteratorC_[splineC.startingGridPoint()];
+             const Real *splineStartA = splineA[0];
+             const Real *splineStartB = splineB[0];
+             const Real *splineStartC = splineC[0];
++            if (fixedDipoleSplines) {
++                // Transpose of dipole spreading. The y and z components share
++                // the same contraction along A; x uses the derivative along A.
++                Real gx = phiPtr[0], gy = phiPtr[1], gz = phiPtr[2];
++                if (splineOrder_ == 6 && contiguousSix(aGridIterator)) {
++                    // Contract B first so all six adjacent grid values are reused
++                    // across the three derivatives without changing grid ownership.
++                    for (const auto &c : cGridIterator) {
++                        Real u[6]{}, du[6]{};
++                        for (const auto &b : bGridIterator) {
++                            const Real *row = potentialGrid + (c.first * myGridDimensionB_ + b.first) *
++                                              myGridDimensionA_ + aGridIterator[0].first;
++                            const Real w = splineB[0][b.second], dw = splineB[1][b.second];
++#pragma omp simd
++                            for (int k = 0; k < 6; ++k) {
++                                u[k] += w * row[k];
++                                du[k] += dw * row[k];
++                            }
++                        }
++                        Real x = 0, y = 0, z = 0;
++                        for (int k = 0; k < 6; ++k) {
++                            x += u[k] * splineA[1][k];
++                            y += du[k] * splineA[0][k];
++                            z += u[k] * splineA[0][k];
++                        }
++                        gx += x * splineC[0][c.second];
++                        gy += y * splineC[0][c.second];
++                        gz += z * splineC[1][c.second];
++                    }
++                } else {
++                    for (const auto &c : cGridIterator) {
++                        for (const auto &b : bGridIterator) {
++                            const Real *row = potentialGrid + (c.first * myGridDimensionB_ + b.first) * myGridDimensionA_;
++                            Real value = 0, derivative = 0;
++                            for (const auto &point : aGridIterator) {
++                                const Real v = row[point.first];
++                                value += v * splineA[0][point.second];
++                                derivative += v * splineA[1][point.second];
++                            }
++                            gx += derivative * splineB[0][b.second] * splineC[0][c.second];
++                            gy += value * splineB[1][b.second] * splineC[0][c.second];
++                            gz += value * splineB[0][b.second] * splineC[1][c.second];
++                        }
++                    }
++                }
++                phiPtr[0] = gx;
++                phiPtr[1] = gy;
++                phiPtr[2] = gz;
++                return;
++            }
++            if (derivativeLevel == 1 || derivativeLevel == 2) {
++                // Reduce A once per grid row, then B once per plane. Reuse those
++                // contractions for mixed derivatives. Respect wrapped and local
++                // spline indices on all axes, including an empty local segment.
++                const auto probe = [&](auto order) {
++                    constexpr bool second = decltype(order)::value == 2;
++                    Real terms[10]{}; // 0 X Y Z XX XY YY XZ YZ ZZ
++                    for (const auto &c : cGridIterator) {
++                        Real v = 0, x = 0, y = 0, xx = 0, xy = 0, yy = 0;
++                        for (const auto &b : bGridIterator) {
++                            const Real *row = potentialGrid + (c.first * myGridDimensionB_ + b.first) * myGridDimensionA_;
++                            Real u = 0, du = 0, ddu = 0;
++                            for (const auto &a : aGridIterator) {
++                                const Real g = row[a.first];
++                                u += g * splineA[0][a.second];
++                                du += g * splineA[1][a.second];
++                                if constexpr (second) ddu += g * splineA[2][a.second];
++                            }
++                            v += u * splineB[0][b.second];
++                            x += du * splineB[0][b.second];
++                            y += u * splineB[1][b.second];
++                            if constexpr (second) {
++                                xx += ddu * splineB[0][b.second];
++                                xy += du * splineB[1][b.second];
++                                yy += u * splineB[2][b.second];
++                            }
++                        }
++                        terms[0] += v * splineC[0][c.second];
++                        terms[1] += x * splineC[0][c.second];
++                        terms[2] += y * splineC[0][c.second];
++                        terms[3] += v * splineC[1][c.second];
++                        if constexpr (second) {
++                            terms[4] += xx * splineC[0][c.second];
++                            terms[5] += xy * splineC[0][c.second];
++                            terms[6] += yy * splineC[0][c.second];
++                            terms[7] += x * splineC[1][c.second];
++                            terms[8] += y * splineC[1][c.second];
++                            terms[9] += v * splineC[2][c.second];
++                        }
++                    }
++                    for (int j = 0; j < nPotentialComponents; ++j) phiPtr[j] += terms[cartesianOffset + j];
++                };
++                if (derivativeLevel == 1) probe(std::integral_constant<int, 1>{});
++                else probe(std::integral_constant<int, 2>{});
++                return;
++            }
+             for (const auto &cPoint : cGridIterator) {
+                 for (const auto &bPoint : bGridIterator) {
+                     const Real *cbRow = potentialGrid + cPoint.first * myGridDimensionA_ * myGridDimensionB_ +
+@@ -2930,8 +3076,13 @@
+                     }
+                 }
+             }
++        };
++#pragma omp parallel for
++        for (size_t point = 0; point < nPoints; ++point) {
++            if (probeWithSpreadSplines) probePoint(point, bSplines[point]);
++            else probePoint(point, makeBSplines(gridPoints[point], derivativeLevel));
+         }
+-        
++
+         potential += cartesianTransform(derivativeLevel, onlyOneShellForOutput, scaledRecVecs_, fracPotential);
+     }
+ 
+@@ -3623,7 +3774,9 @@
+         scaleFactorHasChanged_ = scaleFactor_ != scaleFactor;
+         if (kappaHasChanged_ || rPowerHasChanged_ || gridDimensionHasChanged_ || splineOrderHasChanged_ ||
+             numNodesHasChanged_ || scaleFactorHasChanged_ || algorithmHasChanged_ ||
++            (algorithm == AlgorithmType::CompressedPME && reciprocalSumDimensionHasChanged_) ||
+             requestedNumberOfThreads_ != nThreads) {
++            cachedInfluenceFunction_.clear();
+             numNodesA_ = numNodesA;
+             numNodesB_ = numNodesB;
+             numNodesC_ = numNodesC;
+@@ -4154,6 +4307,7 @@
+     void setLatticeVectors(Real A, Real B, Real C, Real alpha, Real beta, Real gamma, LatticeType latticeType) {
+         if (A != cellA_ || B != cellB_ || C != cellC_ || alpha != cellAlpha_ || beta != cellBeta_ ||
+             gamma != cellGamma_ || latticeType != latticeType_) {
++            cachedInfluenceFunction_.clear();
+             if (latticeType == LatticeType::ShapeMatrix) {
+                 RealMat HtH(3, 3);
+                 HtH(0, 0) = A * A;
+@@ -5228,6 +5382,14 @@
+                           emptyMatrix);
+     }
+ 
++    // Reuse only within one solve on this instance with unchanged coordinates
++    // and mesh. Both spreading and probing request first derivatives at the sites.
++    void computeFixedDipoleField(const RealMat &dipoles, const RealMat &sites, RealMat &field,
++                                 DipoleSplines &splines) {
++        RealMat emptyVirial(0, 0);
++        computePRecHelper(-1, dipoles, sites, sites, -1, field, emptyVirial, &splines);
++    }
++
+     /*!
+      * \brief Runs a PME reciprocal space calculation, computing energies.
+      * \param parameterAngMom the angular momentum of the parameters (0 for charges, C6 coefficients, 2 for
+diff --git a/src/potential/pifs_projection.inc b/src/potential/pifs_projection.inc
+new file mode 100644
+--- /dev/null
++++ b/src/potential/pifs_projection.inc
+@@ -0,0 +1,180 @@
++// Included in each fixed-fit namespace. Rows in a group project the same
++// consecutive products of harmonics. Distinct groups must partition all products.
++struct ProjectionGroup {
++    int first;
++    int end;
++    int offset;
++    int width;
++};
++
++struct ProjectionLayout {
++    std::array<ProjectionGroup, nfeat> groups{};
++    int count = 0;
++    bool valid = false;
++};
++
++static constexpr ProjectionLayout projection_layout() {
++    ProjectionLayout result;
++    int next = 0;
++    for (int i = 0; i < nfeat; ++i) {
++        const int start = projection_offset[i];
++        const int width = projection_offset[i+1] - start;
++        if (width < 1 || width > 16 || (width & (width-1))) return result;
++        const int offset = projection_index[start];
++        for (int k = 0; k < width; ++k)
++            if (projection_index[start+k] != offset+k) return result;
++
++        if (offset == next) {
++            result.groups[result.count++] = {i, i+1, offset, width};
++            next += width;
++        } else {
++            if (!result.count) return result;
++            auto& last = result.groups[result.count-1];
++            if (last.offset != offset || last.width != width) return result;
++            last.end = i+1;
++        }
++    }
++    result.valid = next == nraw;
++    return result;
++}
++
++static constexpr auto layout = projection_layout();
++static_assert(layout.valid, "PIFS projection rows no longer form disjoint groups");
++
++template<class Operation>
++static inline void for_groups(Operation operation) {
++    for (int g = 0; g < layout.count; ++g) {
++        const auto& group = layout.groups[g];
++        switch (group.width) {
++            case 1: operation(group, std::integral_constant<int, 1>{}); break;
++            case 2: operation(group, std::integral_constant<int, 2>{}); break;
++            case 4: operation(group, std::integral_constant<int, 4>{}); break;
++            case 8: operation(group, std::integral_constant<int, 8>{}); break;
++            case 16: operation(group, std::integral_constant<int, 16>{}); break;
++        }
++    }
++}
++
++// For symmetric M the derivative of f^T M f / 2 is M f. Independent
++// partial sums shorten the dependency chains of the longer sparse rows.
++static inline void matrix_row(int i, const Vec* feature, Vec& adj) {
++    Vec odd{};
++    int j = matrix_offset[i];
++    const int end = matrix_offset[i+1];
++#ifdef PSIQMD_PIFS_UNROLL
++#pragma unroll PSIQMD_PIFS_UNROLL
++#endif
++    for (; j+1 < end; j += 2) {
++        adj += matrix_value[j]*feature[matrix_index[j]];
++        odd += matrix_value[j+1]*feature[matrix_index[j+1]];
++    }
++    if (j < end) adj += matrix_value[j]*feature[matrix_index[j]];
++    adj += odd;
++}
++
++#ifdef PSIQMD_PIFS_PAIR
++#include <psiqmd-pairs.inc>
++
++// Row i computes its own result and that of its later partner. A missing
++// coefficient in the union is exactly zero. Keep all unpaired rows in CSR.
++constexpr int npair = sizeof(pair_rows) / sizeof(pair_rows[0]);
++constexpr int nnz = sizeof(matrix_index) / sizeof(matrix_index[0]);
++static_assert(sizeof(pair_id) / sizeof(pair_id[0]) == nfeat);
++static_assert(sizeof(matrix_value) / sizeof(matrix_value[0]) == nnz);
++struct PairTable {
++    int start[npair + 1]{};
++    unsigned short column[nnz]{};
++    double weights[2*nnz]{};
++    bool valid = false;
++};
++
++static constexpr PairTable merge_rows() {
++    PairTable result;
++    int count = 0, assigned = 0;
++    for (int i = 0; i < nfeat; ++i) assigned += pair_id[i] != 0;
++    if (assigned != 2*npair || matrix_offset[nfeat] != nnz) return result;
++    for (int p = 0; p < npair; ++p) {
++        const int i = pair_rows[p][0], j = pair_rows[p][1];
++        if (i < 0 || i >= j || j >= nfeat || pair_id[i] != p+1 || pair_id[j] != -p-1) return result;
++        int a = matrix_offset[i], b = matrix_offset[j];
++        const int end_a = matrix_offset[i+1], end_b = matrix_offset[j+1];
++        while (a < end_a || b < end_b) {
++            const int left = a < end_a ? matrix_index[a] : nfeat;
++            const int right = b < end_b ? matrix_index[b] : nfeat;
++            const int col = left < right ? left : right;
++            if (col >= nfeat || (count > result.start[p] && col <= result.column[count-1])) return result;
++            result.column[count] = col;
++            if (left == col) result.weights[2*count] = matrix_value[a++];
++            if (right == col) result.weights[2*count+1] = matrix_value[b++];
++            ++count;
++        }
++        result.start[p+1] = count;
++    }
++    result.valid = true;
++    return result;
++}
++static constexpr auto paired = merge_rows();
++static_assert(paired.valid, "Invalid pairing or unexpected PIFS matrix structure");
++#endif
++
++template<bool gradient>
++static inline void quadratic_form(const Vec* sine, Vec* adjoint_sine, Vec& energy) {
++    Vec feature[nfeat];
++#ifdef PSIQMD_PIFS_PAIR
++    Vec secondary[npair];
++#endif
++    for_groups([&](const ProjectionGroup& group, auto size) {
++        constexpr int width = decltype(size)::value;
++        Vec raw[width];
++        for (int k = 0; k < width; ++k) {
++            const int j = group.offset + k;
++            raw[k] = sine[factor0[j]] * sine[factor1[j]];
++        }
++        for (int i = group.first; i < group.end; ++i) {
++            Vec sum{};
++            for (int k = 0; k < width; ++k)
++                sum += double(projection_value[projection_offset[i]+k])*raw[k];
++            feature[i] = sum;
++        }
++    });
++
++    // Complete P^T (M f) for each group before propagating its product
++    // derivatives to the shared harmonics.
++    for_groups([&](const ProjectionGroup& group, auto size) {
++        constexpr int width = decltype(size)::value;
++        Vec adjoint_raw[width]{};
++        for (int i = group.first; i < group.end; ++i) {
++            Vec adj{};
++#ifdef PSIQMD_PIFS_PAIR
++            const int id = pair_id[i];
++            if (id < 0) {
++                adj = secondary[-id-1];
++            } else if (id > 0) {
++                Vec other{};
++                for (int k = paired.start[id-1]; k < paired.start[id]; ++k) {
++                    const Vec f = feature[paired.column[k]];
++                    adj += paired.weights[2*k] * f;
++                    other += paired.weights[2*k+1] * f;
++                }
++                secondary[id-1] = other;
++            } else
++#endif
++            {
++                matrix_row(i, feature, adj);
++            }
++            energy += feature[i]*adj;
++            if constexpr (gradient) {
++                for (int k = 0; k < width; ++k)
++                    adjoint_raw[k] += double(projection_value[projection_offset[i]+k])*adj;
++            }
++        }
++        if constexpr (gradient) {
++            for (int k = 0; k < width; ++k) {
++                const int j = group.offset + k;
++                adjoint_sine[factor0[j]] += adjoint_raw[k]*sine[factor1[j]];
++                adjoint_sine[factor1[j]] += adjoint_raw[k]*sine[factor0[j]];
++            }
++        }
++    });
++    energy *= 0.5;
++}
+diff --git a/src/unittests/unittest-electrostatics.cpp b/src/unittests/unittest-electrostatics.cpp
+--- a/src/unittests/unittest-electrostatics.cpp
++++ b/src/unittests/unittest-electrostatics.cpp
+@@ -686,3 +686,53 @@ TEST_CASE("Setters") {
+ 
+     SECTION("Set Periodicity") { d.SetPeriodicity(false); }
+ }
++
++TEST_CASE("Real-space contractions agree with explicit Cartesian tensors") {
++    const std::vector<double> cell{16., 0., 0., 0., 16., 0., 0., 0., 16.};
++    const std::vector<double> inverse{0.0625, 0., 0., 0., 0.0625, 0., 0., 0., 0.0625};
++    double x[] = {0.25, -0.5, 0.125}, q = -0.61, mu[] = {0.21, -0.13, 0.03};
++    const double dd = 0.055, cd = 0.4, factor = 0.9, cutoff = 5.;
++    for (size_t n : {1, 7, 8, 9, 17}) {
++        elec::ElectricFieldHolder holder(n);
++        std::vector<double> y(3 * n), charges(n), dipoles(3 * n);
++        std::vector<size_t> local(n + 1, 1);
++        for (size_t k = 0; k < n; ++k) {
++            y[k] = x[0] + (k % 3 == 1 ? 14. : 1.25 + 0.14 * k);
++            y[n + k] = x[1] - 0.8 + 0.06 * k;
++            y[2 * n + k] = x[2] + 1.3 - 0.1 * k;
++            if (k % 5 == 2) {
++                y[k] = x[0] + cutoff;
++                y[n + k] = x[1];
++                y[2 * n + k] = x[2];
++            }
++            charges[k] = -0.44 + 0.07 * k;
++            dipoles[k] = 0.08 + 0.01 * k;
++            dipoles[n + k] = -0.29 + 0.02 * k;
++            dipoles[2 * n + k] = 0.25 - 0.015 * k;
++            local[k + 1] = k % 2;
++        }
++        for (bool periodic : {false, true}) {
++            for (bool ghosts : {false, true}) {
++                for (double alpha : {0., 0.31}) {
++                    INFO("n=" << n << " periodic=" << periodic << " ghosts=" << ghosts << " alpha=" << alpha);
++                    elec::PrecomputedInfo row;
++                    holder.CalcPrecomputedDipoleElec(x, y.data(), 0, 0, n, 1, n, 0, 0, factor, dd, alpha, periodic,
++                                                     cell, inverse, cutoff, ghosts, local, 0, 1, row, 0, 0, 0, 0, 0, false);
++                    // Centre outputs, additive site potentials and additive site gradients.
++                    std::vector<double> ref(4 + 4 * n, 0.43), out = ref;
++                    std::vector<double> vref(9, -0.24), vout = vref;
++                    holder.CalcElecFieldGrads(x, y.data(), &q, charges.data(), mu, dipoles.data(), 0, 0, n, 1, n,
++                                              0, 0, dd, cd, factor, &ref[0], &ref[1], &ref[2], &ref[3], &ref[4],
++                                              &ref[4 + n], 1., alpha, periodic, cell, inverse, cutoff, ghosts,
++                                              local, 0, 1, &vref);
++                    holder.CalcElecFieldGrads_Optimized(
++                        x, nullptr, &q, charges.data(), mu, dipoles.data(), 0, 0, n, 1, n, 0, 0, dd, cd, factor,
++                        &out[0], &out[1], &out[2], &out[3], &out[4], &out[4 + n], 1., alpha, periodic, cell,
++                        inverse, cutoff, ghosts, local, 0, 1, row, &vout);
++                    for (size_t k = 0; k < ref.size(); ++k) REQUIRE(std::abs(ref[k] - out[k]) < 1.e-11);
++                    for (size_t k = 0; k < 9; ++k) REQUIRE(std::abs(vref[k] - vout[k]) < 1.e-11);
++                }
++            }
++        }
++    }
++}
+diff --git a/src/unittests/unittest-gamma.cpp b/src/unittests/unittest-gamma.cpp
+--- a/src/unittests/unittest-gamma.cpp
++++ b/src/unittests/unittest-gamma.cpp
+@@ -112,3 +112,13 @@ TEST_CASE("test the gamma function") {
+     elec::gammq_optimized(a, x_inp.data(), gammlna, 3, gammq_out.data());
+     REQUIRE(VectorsAreEqual(gammq_out, gammq_out_ref));
+ }
++
++TEST_CASE("Thole Q(3/4,x) across the large-x branch") {
++    // 75-digit regularized upper incomplete gamma values, rounded to double.
++    const std::vector<double> x{63.999999, 64., 64.000001, 128., 200., 650.};
++    const std::vector<double> ref{4.6095355570577926e-29, 4.6095309297905105e-29, 4.609526302527874e-29,
++                                  6.2284377030443900e-57, 2.9993177440475804e-88, 8.258627538560187e-284};
++    std::vector<double> q(x.size());
++    elec::gammq_optimized(0.75, x.data(), elec::gammln(0.75), x.size(), q.data());
++    for (size_t i = 0; i < x.size(); ++i) REQUIRE(q[i] / ref[i] == Approx(1.0).epsilon(3e-13));
++}
+diff --git a/src/unittests/unittest-pme-withpolarization.cpp b/src/unittests/unittest-pme-withpolarization.cpp
+--- a/src/unittests/unittest-pme-withpolarization.cpp
++++ b/src/unittests/unittest-pme-withpolarization.cpp
+@@ -36,6 +36,7 @@
+ 
+ #include "potential/electrostatics/electrostatics.h"
+ #include "setup_h2o_216.h"
++#include "setup_h2o_2.h"
+ 
+ #include <vector>
+ #include <iostream>
+@@ -119,3 +120,206 @@
+     SECTION("CG algorithm") { run_test("cg"); }
+     SECTION("iter algorithm") { run_test("iter"); }
+ }
++
++
++TEST_CASE("Water PCG uses only the current geometry and preserves fields and derivatives") {
++    const double qO = 0.0, qH = 0.52, qM = -1.04;
++    const double polfacO = 1.310, polfacH = 0.294, polfacM = 1.310;
++    SETUP_H2O_2
++    pol[3] = pol[7] = 0.0;
++    for (const std::string name : {"h2o", "h2o_pifs"}) {
++        CAPTURE(name);
++        monomer_names.assign(2, name);
++        mon_type_count[0].first = name;
++        const std::vector<double> cell{24, 0, 0, 1, 25, 0, 0, -0.5, 24};
++        auto init = [&](elec::Electrostatics& solver, const char* method) {
++            solver.Initialize(charges, chg_grad, polfac, pol, coords, monomer_names, sites, first_ind,
++                              mon_type_count, islocal, sys_at_tag, true, 1e-24, 100, method, cell);
++        };
++        elec::Electrostatics pcg;
++        init(pcg, "pcg");
++        for (int frame : {0, 1, 2, 0}) {
++            CAPTURE(frame);
++            auto q = coords;
++            q[4] += 0.03*frame;
++            const bool periodic = frame != 1;
++            const auto box = periodic ? cell : std::vector<double>{};
++            auto evaluate = [&](elec::Electrostatics& solver, const char* method) {
++                solver.SetNewParameters(q, charges, chg_grad, pol, polfac, method, true, box, 10);
++                solver.SetEwaldAlpha(periodic ? 0.35 : 0.0);
++                solver.SetEwaldGridDensity(1.5);
++                solver.SetEwaldSplineOrder(6);
++                std::vector<double> result(3*n_atoms), virial(9);
++                const double energy = solver.GetElectrostatics(result, &virial);
++                result.push_back(energy);
++                for (const auto& v : {virial, solver.GetInducedDipoles(), solver.GetSysEfd()})
++                    result.insert(result.end(), v.begin(), v.end());
++                return result;
++            };
++            elec::Electrostatics cg;
++            init(cg, "cg");
++            const auto expected = evaluate(cg, "cg");
++            const auto actual = evaluate(pcg, "pcg");
++            REQUIRE(actual.size() == expected.size());
++            for (size_t k = 0; k < expected.size(); ++k)
++                REQUIRE(std::abs(actual[k] - expected[k]) < 1e-9);
++        }
++
++        std::vector<double> grad(3*n_atoms), virial(9);
++        REQUIRE_THROWS(pcg.GetElectrostatics(grad, &virial, true));
++        pcg.SetDipoleMaxIt(1);
++        REQUIRE_THROWS(pcg.GetElectrostatics(grad, &virial));
++        // With zero right-hand side the initial residual already vanishes.
++        std::vector<double> zeros(n_atoms, 0.0);
++        pcg.SetNewParameters(coords, zeros, chg_grad, pol, polfac, "pcg", true, cell, 10);
++        REQUIRE(pcg.GetElectrostatics(grad, &virial) == 0.0);
++        for (double value : pcg.GetInducedDipoles()) REQUIRE(value == 0.0);
++    }
++}
++
++TEST_CASE("Fixed-geometry dipole field matches independent spread and probe splines") {
++    using PME = helpme::PMEInstance<double>;
++    for (bool compressed : {false, true}) {
++        PME pme;
++        if (compressed) pme.setupCompressed(1, 0.4, 5, 20, 24, 18, 5, 5, 5, 1.0, 1);
++        else pme.setup(1, 0.4, 5, 20, 24, 18, 1.0, 1);
++        helpme::Matrix<double> sites{{0.02, 0.13, 0.11}, {4.1, 6.1, 8.25}, {11.9, 13.2, 0.02}};
++        helpme::Matrix<double> moments{{0.8, -0.3, 0.9}, {-0.14, 0.72, 0.51}, {0.42, 0.07, -0.63}};
++        for (int frame = 0; frame < 2; ++frame) {
++            pme.setLatticeVectors(12.0 + frame, 14.0, 16.0, 89.0, 95.0, 86.0, PME::LatticeType::XAligned);
++            sites(1, 0) += 0.3;
++            const auto probes = sites.clone();
++            PME::DipoleSplines splines;
++            for (int iteration = 0; iteration < 3; ++iteration) {
++                moments(2, 1) += 0.17;
++                helpme::Matrix<double> cached(3, 3), reference(3, 3);
++                pme.computeFixedDipoleField(moments, sites, cached, splines);
++                pme.computePRec(-1, moments, sites, probes, -1, reference);
++                for (int i = 0; i < 3; ++i)
++                    for (int d = 0; d < 3; ++d)
++                        REQUIRE(std::abs(cached(i, d) - reference(i, d)) <= 2e-13);
++            }
++        }
++    }
++}
++
++
++TEST_CASE("Projected CG matches the unprojected iteration for charged inactive sites") {
++    const double qO = 0.0, qH = 0.52, qM = -1.04;
++    const double polfacO = 1.310, polfacH = 0.294, polfacM = 1.310;
++    SETUP_H2O_2
++    std::vector<double> box{24, 0, 0, 0, 24, 0, 0, 0, 24};
++    // Keep the Thole factors fixed. Move the inactive site and test full and empty projections.
++    for (int inactive : {3, 1, -1, 4}) {
++        CAPTURE(inactive);
++        for (int k = 0; k < n_atoms; ++k)
++            pol[k] = (inactive == 4 || k % 4 == inactive) ? 0.0 : 0.18;
++
++        auto evaluate = [&](const char *method) {
++            elec::Electrostatics solver;
++            solver.Initialize(charges, chg_grad, polfac, pol, coords, monomer_names, sites, first_ind,
++                              mon_type_count, islocal, sys_at_tag, true, 1e-24, 100, method, box);
++            solver.SetCutoff(10);
++            solver.SetEwaldAlpha(0.35);
++            solver.SetEwaldGridDensity(2.0);
++            solver.SetEwaldSplineOrder(6);
++            std::vector<double> gradient(3 * n_atoms), virial(9);
++            const double energy = solver.GetElectrostatics(gradient, &virial);
++            gradient.push_back(energy);
++            gradient.insert(gradient.end(), virial.begin(), virial.end());
++            return gradient;
++        };
++        const auto cg = evaluate("cg");
++        const auto iter = evaluate("iter");
++        for (size_t k = 0; k < cg.size(); ++k) REQUIRE(cg[k] == Approx(iter[k]).margin(1e-9));
++    }
++}
++
++TEST_CASE("Fixed dipole spline rows preserve reciprocity and independent interpolation") {
++    using PME = helpme::PMEInstance<double>;
++    using Matrix = helpme::Matrix<double>;
++    for (bool compressed : {false, true}) {
++        for (int order : {5, 6}) {
++            for (int threads : {1, 2}) {
++                CAPTURE(compressed, order, threads);
++                PME pme;
++                if (compressed) pme.setupCompressed(1, 0.4, order, 24, 20, 24, 6, 6, 6, 1.0, threads);
++                else pme.setup(1, 0.4, order, 24, 20, 24, 1.0, threads);
++                Matrix u{{0.8, -0.3, 0.9}, {-0.14, 0.72, 0.51}, {0.42, 0.07, -0.63}, {0.2, -0.4, 0.1}};
++                Matrix v{{0.31, -0.24, 0.13}, {0.91, -0.3, 0.07}, {-0.17, 0.5, 0.8}, {0.7, 0.1, -0.9}};
++                for (bool skew : {false, true}) {
++                    CAPTURE(skew);
++                    pme.setLatticeVectors(12, 14, 16, skew ? 89 : 90, skew ? 95 : 90, skew ? 86 : 90,
++                                          PME::LatticeType::XAligned);
++                    // Interior rows, wrapped stencils and sites outside the primary cell.
++                    Matrix sites{{4.25, 6.1, 8.25}, {11.96, 0.01, 15.99}, {-0.04, 13.8, 0.02}, {16.0, 4.5, -0.3}};
++                    const auto probes = sites.clone();
++                    PME::DipoleSplines cache;
++                    Matrix fu(4, 3), fv(4, 3);
++                    pme.computeFixedDipoleField(u, sites, fu, cache);
++                    pme.computeFixedDipoleField(v, sites, fv, cache);
++                    Matrix reference(4, 3);
++                    pme.computePRec(-1, v, sites, probes, -1, reference);
++                    double uFv = 0, vFu = 0;
++                    for (int i = 0; i < 4; ++i) {
++                        for (int d = 0; d < 3; ++d) {
++                            REQUIRE(std::abs(fv(i,d) - reference(i,d)) < 3e-13);
++                            uFv += u(i,d)*fv(i,d);
++                            vFu += v(i,d)*fu(i,d);
++                        }
++                    }
++                    REQUIRE(std::abs(uFv - vFu) < 3e-13);
++                    // Both field entry points also accept nonzero destination matrices.
++                    auto repeat = fu.clone();
++                    pme.computeFixedDipoleField(v, sites, repeat, cache);
++                    pme.computePRec(-1, v, sites, probes, -1, fu);
++                    for (int i = 0; i < 4; ++i)
++                        for (int d = 0; d < 3; ++d)
++                            REQUIRE(std::abs(fu(i,d) - repeat(i,d)) < 3e-13);
++                }
++            }
++        }
++    }
++}
++
++TEST_CASE("PME field and Hessian rows agree with independent third-order probes after reconfiguration") {
++    using PME = helpme::PMEInstance<double>;
++    using Matrix = helpme::Matrix<double>;
++    Matrix sites{{4.25, 6.1, 8.25}, {11.96, 0.01, 15.99}, {-0.04, 13.8, 0.02}};
++    Matrix params{{1., 0.8, -0.3, 0.9}, {-0.7, -0.14, 0.72, 0.51}, {-0.3, 0.42, 0.07, -0.63}};
++    // Zero quadrupoles force generic spreading with identical physical multipoles.
++    Matrix padded(3, 10);
++    for (int i = 0; i < 3; ++i)
++        for (int j = 0; j < 4; ++j) padded(i, j) = params(i, j);
++    const auto probes = sites.clone();
++    const auto setup = [](PME &pme, int frame) {
++        const int order = frame == 3 ? 5 : 6;
++        const int grid = frame >= 4 ? 30 : 24;
++        if (frame < 5) pme.setup(1, frame >= 2 ? 0.34 : 0.4, order, grid, 20, 24, 1., 2);
++        else pme.setupCompressed(1, 0.34, order, grid, 20, 24, frame, frame, frame, 1., 2);
++        pme.setLatticeVectors(frame ? 12. : 11., 14., 16., 89., 95., 86., PME::LatticeType::XAligned);
++    };
++    // Level 3 uses the general Cartesian loop. Compute fresh references first
++    // because the external FFTW owner cleans up global plans on destruction.
++    std::vector<Matrix> references;
++    for (int frame = 0; frame < 7; ++frame) {
++        PME pme;
++        setup(pme, frame);
++        references.emplace_back(3, 20);
++        pme.computePRec(2, padded, sites, probes, 3, references.back());
++    }
++    PME reused;
++    for (int frame : {0, 1, 2, 3, 4, 5, 6, 5, 0}) {
++        setup(reused, frame);
++        for (int derivative : {1, 2, -1, -2}) {
++            CAPTURE(frame, derivative);
++            const int offset = derivative == -2 ? 4 : (derivative == -1 ? 1 : 0);
++            const int size = (std::abs(derivative) == 2 ? 10 : 4) - offset;
++            Matrix result(3, size);
++            reused.computePRec(1, params, sites, sites, derivative, result);
++            for (int i = 0; i < 3; ++i)
++                for (int j = 0; j < size; ++j)
++                    REQUIRE(std::abs(result(i, j) - references[frame](i, offset + j)) < 3e-13);
++        }
++    }
++}

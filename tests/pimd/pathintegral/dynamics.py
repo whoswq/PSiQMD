@@ -211,7 +211,10 @@ def parallel(root):
     case = example("qspcfw-pimd-npt")
     case["control"]["ntraj"] = 5
     case["solver"]["nbead"] = 3
+    case["system"]["isotopes"] = ["16O", "2H", "2H", "16O", "1H", "1H"]
     run(case, root / "serial")
+    # Compare the same masses across the two input forms and all bead/trajectory layouts.
+    case["system"] = {"reader": "water_spcfw", "isotope_file": str(npt.GUIDE / "fluids/isotopes.txt")}
     for mode in ("calc_para", "traj_para", "hybrid_para"):
         run(case, root / mode, mode)
         for i in range(5):

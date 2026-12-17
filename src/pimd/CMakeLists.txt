@@ -43,8 +43,9 @@ add_library(pimd_core STATIC
     core/io/input.cpp
     core/io/snapshot.cpp)
 target_include_directories(pimd_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-# Vendored nlohmann JSON 3.11.3 supplies the input types shared by module readers.
-target_include_directories(pimd_core SYSTEM PUBLIC "${PROJECT_SOURCE_DIR}/thirdpart/nlohmann_json/include")
+# All readers use the bundled header, including builds without MBX.
+set(pimd_json_include "${PROJECT_SOURCE_DIR}/thirdpart/nlohmann_json/include")
+target_include_directories(pimd_core SYSTEM PUBLIC "${pimd_json_include}")
 
 add_library(pimd_evaluation STATIC cpprun/Trajectories.cpp)
 target_link_libraries(pimd_evaluation PUBLIC pimd_core pimd_parallel)
@@ -63,4 +64,5 @@ set_target_properties(psipimd PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
 install(TARGETS psipimd RUNTIME DESTINATION bin COMPONENT pimd)
 install(FILES "${PROJECT_SOURCE_DIR}/thirdpart/nlohmann_json/LICENSE.MIT"
+    "${PROJECT_SOURCE_DIR}/thirdpart/nlohmann_json/LICENSE.Apache-2.0"
     DESTINATION share/licenses/${PROJECT_NAME}/nlohmann_json COMPONENT pimd)

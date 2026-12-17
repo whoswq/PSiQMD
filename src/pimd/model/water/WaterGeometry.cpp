@@ -20,20 +20,18 @@ Real bonded(const Parameters& p, const Vector3& a, const Vector3& b, Real max_le
     const Real ra      = vector3::norm(a);
     const Real rb      = vector3::norm(b);
     const Real minimum = (p.qtip ? 1e-8 : 1e-4) / units::au_2_ang;
-    const bool valid   = p.intramolecular_only
-                             ? ra >= minimum && rb >= minimum
-                             : ra > minimum && rb > minimum && (p.qtip || (ra <= max_length && rb <= max_length));
+    const bool valid   = ra > minimum && rb > minimum && (p.qtip || (ra <= max_length && rb <= max_length));
     if (!valid) { throw std::domain_error("invalid water O-H length in molecule " + std::to_string(molecule)); }
     const Bond first   = p.qtip ? quartic_stretch(p, ra) : harmonic_stretch(p, ra);
     const Bond second  = p.qtip ? quartic_stretch(p, rb) : harmonic_stretch(p, rb);
     Real       energy  = first.energy + second.energy;
     Real       cosine  = 0;
     Real       angular = 0;
-    if (p.bend > 0 || p.intramolecular_only) {
+    if (p.bend > 0) {
         cosine           = std::clamp(vector3::dot(a, b) / (ra * rb), Real(-1), Real(1));
         const Real theta = std::acos(cosine);
         const Real sine  = std::sin(theta);
-        if (!(sine > 1e-8) || (p.intramolecular_only && 1 - cosine * cosine <= 1e-12)) {
+        if (!(sine > 1e-8)) {
             throw std::domain_error("undefined water angle in molecule " + std::to_string(molecule));
         }
         const Real deviation = theta - p.theta0;

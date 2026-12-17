@@ -71,6 +71,9 @@ void system_and_initial() {
     };
     reject("bonds", [&] { system.validate(); });
     system.bonds.clear();
+    system.atomic_numbers = {6};
+    reject("atomic_numbers", [&] { system.validate(); });
+    system.atomic_numbers.clear();
     system.atom_types.pop_back();
     reject("atom_types", [&] { system.validate(); });
     system.physical_mass[0] = std::numeric_limits<Real>::infinity();

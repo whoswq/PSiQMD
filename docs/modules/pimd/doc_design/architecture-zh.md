@@ -57,7 +57,7 @@ MD 和 PIMD 各自在对应的积分器头文件中定义 `NvtOperations` 和 `N
 
 ## 新增模型
 
-1. 在 `model/` 下直接继承 [AbstractModel](../../../../src/pimd/core/evaluation/AbstractModel.h)，将具体类标为 `final`。说明原子顺序、单位和支持的导数，实现单构型求值和体系检查。可参考 [SmallMoleculeModel](../../../../src/pimd/model/molecular_pes/SmallMoleculeModel.cpp)。
+1. 在 `model/` 下直接继承 [AbstractModel](../../../../src/pimd/core/evaluation/AbstractModel.h)，将具体类标为 `final`。说明原子顺序、单位和支持的导数，实现单构型求值和体系检查。需要批量调用的后端还要实现 `batch_size` 和 `evaluate_batch`，并验证分片边界。可参考 [SmallMoleculeModel](../../../../src/pimd/model/molecular_pes/SmallMoleculeModel.cpp)。
 2. 在[模型工厂](../../../../src/pimd/model/ModelFactory.cpp)解析 `model.type` 及专用参数，更新构建目标。用独立参考值验证能量和导数，并覆盖不支持的输入。
 3. 每个进程的 `Simulation` 独立构造并持有当前计算所需的模型对象。求解器为每项请求保存一个 `Evaluation`，借用本进程的模型，构造时按相同顺序调用 `register_evaluation`。开始运行后不能追加请求。多个请求可同时绑定到各自的输出数组，分别调用 `evaluate()`。参见[双模型测试](../../../../tests/pimd/parallel/group_evaluation.cpp)。命令行仍只支持一个模型和求解器组合，尚无跨阶段状态传递。
 
@@ -101,7 +101,7 @@ MD 和 PIMD 各自在对应的积分器头文件中定义 `NvtOperations` 和 `N
 
 ## 把动态选择放在完整操作的边界
 
-模型用普通类管理参数和私有资源，通过一次虚函数调用完成单构型求值。模型之间可以有完全不同的内部布局。原子对遍历、几何计算和静电数值内核可以在内部直接复用，无须对每个原子对做动态分派。
+模型用普通类管理参数和私有资源，每次虚函数调用求一个构型，或求本进程的一批独立构型。[批量接口](contracts-zh.md)保留逐珠的能量和导数。模型之间可以有完全不同的内部布局。原子对遍历、几何计算和静电数值内核可以在内部直接复用，无须对每个原子对做动态分派。
 
 积分器同样用普通函数表达。打开一个完整更新函数，应能读出子步次序、系数、随机抽样位置和求值点。控制流程只调用完整更新。输入可以选择已定义的流程和组件，不能拼写任意子步序列。一个新序列需要自己的算法定义、适用条件和独立测试。
 

@@ -58,6 +58,48 @@ const EvaluationLayout isolated{4, 2, false, {}};
 const Array            positions{1, 2, 3, 4, 5, 6, 7, 8};  // [2,4] two consecutive configurations
 const Array            cell{6, 0, 0, 7};                   // [2,2] common cell
 
+struct BatchTagger final : AbstractModel {
+    std::vector<std::size_t> counts;
+    ModelCapabilities        capabilities() const override { return {2, true, true, true}; }
+    std::size_t              batch_size() const override { return 3; }
+    void evaluate(ConfigurationView, ModelResult) override { throw std::logic_error("unexpected scalar fallback"); }
+    void evaluate_batch(ConstView x, ConstView box, ResultsView out) override {
+        counts.push_back(out.energy.size());
+        check(box.data() == cell.data() && box.size() == 4, "batch cell was offset");
+        check(x.size() == 4 * out.energy.size(), "batch position width");
+        const auto tag = [&](View field, std::size_t width) {
+            check(field.size() == width * out.energy.size(), "batch output width");
+            for (std::size_t i = 0; i < field.size(); ++i) { field[i] = x[4 * (i / width)] + i % width; }
+        };
+        tag(out.energy, 1);
+        if (!out.gradient.empty()) {
+            tag(out.gradient, 4);
+            tag(out.hessian, 16);
+            tag(out.virial, 4);
+            tag(out.cell_derivative, 4);
+        } else {
+            check(out.hessian.empty() && out.virial.empty() && out.cell_derivative.empty(), "optional batch outputs");
+        }
+    }
+};
+
+void check_batches() {
+    BatchTagger model;
+    Array       x(28);
+    for (std::size_t i = 0; i < 7; ++i) { x[4 * i] = 100 * i; }
+    EvaluationBuffers buffers(full, 7);
+    Evaluation(model, full, 7).evaluate(x, cell, buffers.view());
+    for (std::size_t i = 0; i < 7; ++i) {
+        check(buffers.energy[i] == 100 * i && buffers.gradient[4 * i + 1] == 100 * i + 1 &&
+                  buffers.hessian[16 * i + 15] == 100 * i + 15 && buffers.virial[4 * i + 2] == 100 * i + 2 &&
+                  buffers.cell_derivative[4 * i + 3] == 100 * i + 3,
+              "batch ordering");
+    }
+    Evaluation(model, full, 0).evaluate({}, cell, {});
+    Evaluation(model, {4, 2, true, {}}, 1).evaluate(ConstView(x).first(4), cell, {View(buffers.energy).first(1)});
+    check(model.counts == std::vector<std::size_t>{3, 3, 1, 1}, "unexpected batch sizes");
+}
+
 void check_bindings() {
     EvaluationBuffers results(isolated, 2);
     check(results.energy.size() == 2 && results.gradient.empty() && results.hessian.empty() && results.virial.empty() &&
@@ -194,6 +236,7 @@ void check_requests() {
 int main() {
     try {
         check_bindings();
+        check_batches();
         check_setup();
         check_fixed_storage();
         check_requests();

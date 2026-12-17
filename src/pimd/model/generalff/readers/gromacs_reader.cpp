@@ -1,6 +1,5 @@
 #include "gromacs_reader.h"
 
-#include <cctype>
 #include <climits>
 #include <cmath>
 #include <cstddef>
@@ -127,9 +126,10 @@ Topology read_gromacs(const std::string& top_path, const std::string& gro_path) 
 
     // ---- atom types: name -> LJ index, sigma/epsilon (au) ----
     std::map<std::string, int>                   type_index;
-    std::vector<Real>                            type_sigma;  // [types] in bohr
-    std::vector<Real>                            type_eps;    // [types] in hartree
-    std::map<std::string, std::pair<Real, Real>> type_mc;     // name -> (mass_amu, charge_e)
+    std::vector<Real>                            type_sigma;          // [types] in bohr
+    std::vector<Real>                            type_eps;            // [types] in hartree
+    std::vector<int>                             type_atomic_number;  // [types], zero if unavailable
+    std::map<std::string, std::pair<Real, Real>> type_mc;             // name -> (mass_amu, charge_e)
 
     std::vector<MolType>                     moltypes;
     std::vector<std::pair<std::string, int>> molecules;  // (moltype name, count)
@@ -192,24 +192,24 @@ Topology read_gromacs(const std::string& top_path, const std::string& gro_path) 
                 throw std::invalid_argument(message.str());
             }
         } else if (section == "atomtypes") {
-            // name [...] ptype sigma epsilon; ptype is the single-letter anchor.
-            std::size_t pt = t.size();
-            for (std::size_t i = 1; i < t.size(); ++i) {
-                if (t[i].size() == 1 && std::isalpha(static_cast<unsigned char>(t[i][0]))) { pt = i; }
-            }
-            if (!(pt >= 3 && pt + 3 == t.size() && t[pt] == "A")) {
-                throw std::invalid_argument("gromacs [atomtypes] line not understood: " + line);
-            }
-            const Real sigma  = gmx_length(real_number(t[pt + 1]));
-            const Real eps    = gmx_energy(real_number(t[pt + 2]));
-            const Real mass   = (pt >= 2) ? real_number(t[pt - 2]) : 0.0;
-            const Real charge = (pt >= 1) ? real_number(t[pt - 1]) : 0.0;
+            // name [bonded type] [atomic number] mass charge ptype sigma epsilon
+            check_fields(6, 8);
+            const auto pt = t.size() - 3;
+            if (t[pt] != "A") { throw std::invalid_argument("gromacs [atomtypes] line not understood: " + line); }
+            // A single optional field can also be a bonded type (e.g. CT).
+            const bool has_number = pt == 5 || (pt == 4 && t[1].find_first_not_of("+-0123456789") == std::string::npos);
+            const int  atomic_number = has_number ? integer(t[pt - 3]) : 0;
+            const Real sigma         = gmx_length(real_number(t[pt + 1]));
+            const Real eps           = gmx_energy(real_number(t[pt + 2]));
+            const Real mass          = real_number(t[pt - 2]);
+            const Real charge        = real_number(t[pt - 1]);
             if (sigma < 0 || eps < 0 || type_index.count(t[0])) {
                 throw std::invalid_argument("invalid GROMACS atom type " + t[0]);
             }
             type_index[t[0]] = static_cast<int>(type_sigma.size());
             type_sigma.push_back(sigma);
             type_eps.push_back(eps);
+            type_atomic_number.push_back(atomic_number > 0 ? atomic_number : 0);
             type_mc[t[0]] = {mass, charge};
         } else if (section == "moleculetype") {
             check_fields(2, 2);
@@ -389,11 +389,12 @@ Topology read_gromacs(const std::string& top_path, const std::string& gro_path) 
         for (int copy = 0; copy < mc.second; ++copy) {
             for (int a = 0; a < natom; ++a) {
                 AtomRecord ar;
-                ar.name    = mt.atom_names[a];
-                ar.lj_type = mt.lj_type[a];
-                ar.charge  = mt.charge[a];
-                ar.mass    = mt.mass[a];
-                ar.mol_id  = topo.nmol;
+                ar.name          = mt.atom_names[a];
+                ar.lj_type       = mt.lj_type[a];
+                ar.atomic_number = type_atomic_number[ar.lj_type];
+                ar.charge        = mt.charge[a];
+                ar.mass          = mt.mass[a];
+                ar.mol_id        = topo.nmol;
                 topo.atoms.push_back(ar);
             }
             for (auto b : mt.bonds) {

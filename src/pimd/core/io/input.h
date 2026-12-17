@@ -83,11 +83,12 @@ Array quantity_array(const Json& value, const char* key, units::Quantity kind);
 /// The result must be finite and, except for pressure, positive.
 Real quantity(const Json& value, const char* key, units::Quantity kind);
 
-/// Build a validated system from exactly one mass source, `physical_mass` or `isotopes`.
-System read_system(const Json& section);
+/// Read an explicit system or use the selected reader's defaults. The caller checks the reader name.
+/// Inline and file isotope labels select one mass per atom, repeated over its Cartesian components.
+/// Topology atomic numbers, when present, identify elements independently of the atom names.
+System read_system(const Json& section, System defaults = {});
 
-/// Resolve one isotope label per atom in system order, checking any existing element labels.
-/// Return a validated system with the mass in electron masses repeated for each Cartesian component.
+/// Apply an array of isotope labels to an existing system in atom order and validate the result.
 System isotope_system(System system, const Json& labels);
 
 }  // namespace input

@@ -1,6 +1,6 @@
 # Path integral molecular dynamics (PIMD)
 
-The `psipimd` executable runs classical MD and closed-path PIMD for isolated molecules, analytic potentials, periodic fluids and GeneralFF systems. With a [legacy opendf input](doc_guide/startup.md#check-an-opendf-input), the executable checks the parallel layout and writes a snapshot and log.
+The `psipimd` executable runs classical MD and closed-path PIMD for isolated molecules, analytic potentials, periodic fluids, GeneralFF systems and optional external potentials. With a [legacy opendf input](doc_guide/startup.md#check-an-opendf-input), the executable checks the parallel layout and writes a snapshot and log.
 
 The [opendf migration status (Chinese)](doc_design/migration-zh.md) lists runnable calculations, library interfaces, validation results and remaining work.
 
@@ -12,7 +12,9 @@ Follow the [umbrella sampling guide](doc_guide/umbrella.md) to run a single NHâ‚
 
 Use the [classical MD guide](doc_guide/md.md) to run the [water example](doc_guide/examples/water-md.json), select NVE, NVT or [periodic NPT](doc_guide/md.md#run-at-constant-pressure) and start a new simulation from a checkpoint.
 
-The [built-in potential guide](doc_guide/builtins.md) maps opendf inputs to structured examples for liquid Ne, LJ, SG, flexible water, analytic potentials and reference surfaces.
+The [built-in potential guide](doc_guide/builtins.md) maps opendf inputs to structured examples for liquid Ne, LJ, SG, flexible water and analytic potentials.
+
+Use the [external potential guide](doc_guide/external.md) to build each backend, batch a [PyTorch force field](doc_guide/examples/python/torch-pimd.json) or run [OpenMM](doc_guide/examples/python/openmm-md.json).
 
 Follow the [startup guide](doc_guide/startup.md) to build and install `psipimd`, run a minimal input, and inspect the snapshot and log.
 
@@ -30,13 +32,13 @@ See the [module layout and build targets (Chinese)](../../shared/doc_design/modu
 
 ### Models
 
-The [single-configuration binding](../../../src/pimd/core/evaluation/AbstractModel.h) supplies energy and requested derivatives. The [Evaluation](../../../src/pimd/core/evaluation/Evaluation.h) binds the model to a set of configurations. A model must specify units, sign, supported geometries and output capabilities. The [small-molecule contract](doc_design/model/smallmol.md) gives atom order, derivative conventions and comparison limits.
+The [model interface](../../../src/pimd/core/evaluation/AbstractModel.h) supplies energy and requested derivatives for a single configuration or a local batch. The [Evaluation](../../../src/pimd/core/evaluation/Evaluation.h) binds the model to a set of configurations. A model must specify units, sign, supported geometries and output capabilities. The [small-molecule contract](doc_design/model/smallmol.md) gives atom order, derivative conventions and comparison limits.
 
 The [built-in model contract](doc_design/model/builtins.md) describes pair potentials, flexible water, hard-cutoff pressure, analytic models and two-cell LJ derivatives.
 
 The [GeneralFF contract](doc_design/model/generalff.md) covers AMBER and GROMACS input, direct Ewald, optional helPME and the affine virial. The [OpenMM comparison](doc_design/model/generalff-openmm.md) separates force-field and trajectory errors in five periodic systems. Try the [periodic NVE](doc_guide/examples/generalff-nve.json), [periodic NVT](doc_guide/examples/generalff-nvt.json) and [periodic NPT](doc_guide/examples/generalff-npt.json) examples from the [MD guide](doc_guide/md.md#run-a-periodic-system).
 
-The [PACE contract](doc_design/model/pace.md) covers the optional libpace build, periodic ACE inputs, pressure derivatives and LAMMPS comparisons.
+The [MBX](doc_design/model/mbx.md) and [PACE](doc_design/model/pace.md) contracts cover the native libraries and pressure derivatives. The [Python and PyOpenMM contract](doc_design/model/python.md) defines the callback arrays and fixed-cell OpenMM bridge. The [QM contract](doc_design/model/qm.md) defines the single-state file protocol and workspaces.
 
 ### Solvers
 

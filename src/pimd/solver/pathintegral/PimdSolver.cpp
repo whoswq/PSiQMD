@@ -43,7 +43,7 @@ RunState& PimdSolver::initialize_trajectory(Step id) {
     auto&       s     = t.state;
     const auto& start = input_.start;
     if (start.initial) {
-        const auto& x = start.initial->position;
+        const auto x = start.positions(id, p.beads, p.ndof);
         for (std::size_t offset = 0; offset < s.position.size(); offset += x.size()) {
             std::copy(x.begin(), x.end(), s.position.begin() + offset);
         }

@@ -5,8 +5,6 @@
  * @brief Periodic SPC/Fw and q-TIP4P/F on contiguous O/H/H triples.
  */
 
-#include <optional>
-
 #include "WaterElectrostatics.h"
 #include "WaterInput.h"
 #include "core/evaluation/AbstractModel.h"
@@ -24,10 +22,8 @@ class FlexibleWaterModel final : public AbstractModel {
     void              validate_system(const System& system) const override;
     void              validate_cell(ConstView cell) const override { checked_cell(cell); }
     void              evaluate(ConfigurationView configuration, ModelResult result) override;
-    void              reset_evaluation_cache() override {
-        if (nonbonded_) { nonbonded_->reset(); }
-    }
-    Real cutoff_pressure_coefficient() const override { return tail_.pressure; }
+    void              reset_evaluation_cache() override { nonbonded_.reset(); }
+    Real              cutoff_pressure_coefficient() const override { return tail_.pressure; }
 
     input::Json parameters() const override { return metadata_; }
     System      default_system() const override;
@@ -42,9 +38,9 @@ class FlexibleWaterModel final : public AbstractModel {
     InitialConfiguration initial_;
     pair::Tail           tail_;  ///< O-O energy and mechanical pressure coefficients, hartree bohr^3
 
-    Array                           oxygen_;     ///< [N,3] oxygen coordinates, bohr
-    Array                           sites_;      ///< [3N,3] O/H/H or M/H/H charge coordinates, bohr
-    std::optional<water::Nonbonded> nonbonded_;  ///< Absent for the intramolecular reference.
+    Array            oxygen_;  ///< [N,3] oxygen coordinates, bohr
+    Array            sites_;   ///< [3N,3] O/H/H or M/H/H charge coordinates, bohr
+    water::Nonbonded nonbonded_;
 };
 
 }  // namespace psiqmd::pimd

@@ -76,7 +76,7 @@ RunState& MdSolver::initialize_trajectory(Step id) {
     auto& particles  = state.particles;
     if (parameters_.barostat) { state.npt.emplace(parameters_.barostat->mode); }
     if (start_.initial) {
-        particles.position = start_.initial->position;
+        particles.position = start_.positions(id, 1, parameters_.mass.size());
         state.cell.cell    = start_.initial->cell;
         if (!start_.initial->momentum.empty()) { particles.momentum = start_.initial->momentum; }
     } else {

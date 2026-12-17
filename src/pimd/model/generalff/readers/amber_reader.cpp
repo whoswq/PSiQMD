@@ -292,6 +292,14 @@ Topology read_amber(const std::string& prmtop_path, const std::string& inpcrd_pa
         topo.atoms[i].mass    = amber_mass(masses[i]);
         topo.atoms[i].lj_type = static_cast<int>(atype[i]) - 1;  // 1-based -> 0-based
     }
+    if (const auto* flag = optional_flag(blocks, "ATOMIC_NUMBER")) {
+        const auto numbers = as_ints(*flag);
+        if (numbers.size() != topo.atoms.size()) { throw std::invalid_argument("AMBER ATOMIC_NUMBER count"); }
+        for (int i = 0; i < natom; ++i) {
+            if (numbers[i] > INT_MAX) { throw std::invalid_argument("AMBER ATOMIC_NUMBER exceeds int"); }
+            if (numbers[i] > 0) { topo.atoms[i].atomic_number = static_cast<int>(numbers[i]); }
+        }
+    }
 
     // --- LJ pair table from ICO + ACOEF/BCOEF ---
     const auto ico   = as_ints(require(blocks, "NONBONDED_PARM_INDEX"));

@@ -22,11 +22,12 @@ namespace psiqmd::pimd::generalff {
 
 /// One atom. `lj_type` indexes the LJ type axis of LJTypeTable.
 struct AtomRecord {
-    int         lj_type = 0;    ///< 0-based LJ type index
-    Real        charge  = 0.0;  ///< partial charge, elementary-charge units (au)
-    Real        mass    = 0.0;  ///< mass in m_e (au)
-    int         mol_id  = 0;    ///< owning molecule index, [0, nmol)
-    std::string name;           ///< topology atom name in source order
+    int         lj_type = 0;        ///< 0-based LJ type index
+    Real        charge  = 0.0;      ///< partial charge, elementary-charge units (au)
+    Real        mass    = 0.0;      ///< mass in m_e (au)
+    int         mol_id  = 0;        ///< owning molecule index, [0, nmol)
+    std::string name;               ///< topology atom name in source order
+    int         atomic_number = 0;  ///< explicit topology element for isotope selection, zero if unavailable
 };
 
 /// Canonical LJ pair interaction, C12/C6 form: U(r) = C12/r^12 - C6/r^6.

@@ -153,8 +153,14 @@ option(PSINAD_BUILD_SHARED_LIB "Build shared PSiNaD libraries" ON)
 option(PSINAD_BUILD_STATIC_LIB "Build static PSiNaD libraries" OFF)
 option(PSINAD_BUILD_CXX_BACKENDS "Build the NAD executables" ON)
 option(PSIPIMD_BUILD "Build psipimd" ON)
+option(PSIPIMD_ENABLE_MBX "Enable the external MBX potential" OFF)
 option(PSIPIMD_ENABLE_PACE "Enable periodic ACE potentials with libpace" OFF)
 option(PSIPIMD_USE_EXTERNAL_PACE "Use an installed pace::pace instead of the bundled sources" OFF)
+option(PSIPIMD_ENABLE_PYTHON "Enable embedded Python force-field callbacks" OFF)
+option(PSIPIMD_ENABLE_PYOPENMM "Enable the Python OpenMM potential" OFF)
+option(PSIPIMD_ENABLE_QM "Enable the external QM.py single-point driver" OFF)
+option(BUILD_PYTHONLIB "Build wrappers for Python" OFF)
+option(PSND_ENABLE_SHARC "Embed CPython to drive SHARC interfaces" OFF)
 option(BUILD_TESTS "Build tests" OFF)
 set(SHARED_TARGET ${PSINAD_LIBRARY_NAME}_shared)
 set(STATIC_TARGET ${PSINAD_LIBRARY_NAME}_static)
@@ -175,6 +181,19 @@ endif()
 if(PSINAD_BUILD_CXX_BACKENDS)
     add_subdirectory(thirdpart/fparser)
 endif()
+
+# The embedded callbacks and the NAD bindings must use one Python installation.
+if(PSIPIMD_BUILD AND (PSIPIMD_ENABLE_PYTHON OR PSIPIMD_ENABLE_PYOPENMM))
+    set(pimd_embed_python ON)
+    if(NOT Python3_EXECUTABLE)
+        set(Python3_EXECUTABLE "${PYTHON_EXECUTABLE}")
+    endif()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter Development NumPy)
+    set(PYBIND11_FINDPYTHON ON)
+endif()
+if(BUILD_PYTHONLIB OR PSND_ENABLE_SHARC OR pimd_embed_python)
+    add_subdirectory(thirdpart/pybind11)
+endif()
 if(PSINAD_BUILD_SHARED_LIB OR PSINAD_BUILD_STATIC_LIB OR PSINAD_BUILD_CXX_BACKENDS)
     configure_file(version/version.h.in "${CMAKE_SOURCE_DIR}/generate/version.h" @ONLY)
     add_subdirectory(src/nad)
@@ -189,16 +208,6 @@ install(FILES LICENSE DESTINATION share/licenses/${PROJECT_NAME})
 
 ## Build python wrapper
 
-# Python wrappers
-option(BUILD_PYTHONLIB "Build wrappers for Python" OFF)
-
-# Embed CPython to drive SHARC4 electronic-structure backends
-# (Model_SHARC_Interface). Default OFF so existing build has no Python-dev dependency.
-option(PSND_ENABLE_SHARC "Embed CPython to drive SHARC interfaces" OFF)
-
-if(BUILD_PYTHONLIB OR PSND_ENABLE_SHARC)
-    add_subdirectory(thirdpart/pybind11)
-endif()
 if(BUILD_PYTHONLIB)
     add_subdirectory(wrappers/python)
 endif()

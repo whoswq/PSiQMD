@@ -6,7 +6,9 @@
 
 The [startup guide](../doc_guide/startup.md#choose-a-layout) defines the flags, counts and defaults. All ranks parse the same command line before MPI initialization. WORLD rank zero alone [reads the original bytes](../../../../src/pimd/core/io/snapshot.cpp), calls `parse_layout`, selects the mode and checks the group size against WORLD. The root retains the mode name for logging.
 
-Layout probes and calculations use [one JSON reader](../../../../src/pimd/core/io/input.cpp) with the bundled [nlohmann JSON 3.11.3 header](../../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp) and its [MIT license](../../../../thirdpart/nlohmann_json/LICENSE.MIT). Each call parses the original bytes once. The reader checks the entire document, including numeric overflow and duplicate keys within each object, before interpreting layout counts. It leaves number tokens and snapshot bytes intact.
+Layout probes and calculations use [one JSON reader](../../../../src/pimd/core/io/input.cpp) with the bundled [nlohmann JSON 3.12.0 header](../../../../thirdpart/nlohmann_json/include/nlohmann/json.hpp). Each call parses the original bytes once. The reader checks the entire document, including numeric overflow and duplicate keys within each object, before interpreting layout counts. It leaves number tokens and snapshot bytes intact.
+
+The PIMD installation includes the [MIT license](../../../../thirdpart/nlohmann_json/LICENSE.MIT) for nlohmann JSON and the [Apache 2.0 license](../../../../thirdpart/nlohmann_json/LICENSE.Apache-2.0) for the embedded Abseil code.
 
 | Input | `parse_layout` in startup | `read_layout` in run mode |
 | --- | --- | --- |
@@ -42,6 +44,10 @@ A rank assigned no beads in an active group participates in group collectives wi
 [Simulation::run_trajectories](../../../../src/pimd/cpprun/Trajectories.cpp) runs the same batch loop in the executable and the MPI tests. Each rank independently constructs the selected model and solver. A layout probe constructs neither. The solver registers its [Evaluation](../../../../src/pimd/core/evaluation/Evaluation.h) objects in a fixed order. Each borrows a model. A group must agree on the count, ordered names, positive bead counts and request layouts. Setup rejects incompatible models and oversized MPI fields before trajectories start.
 
 The executable runs one combination. C++ solvers can bind several requests to disjoint output buffers and issue them independently. Each request uses all ranks of its trajectory group, regardless of the number of models. The group leader uses the request index only for communication. For example, with eight beads and four ranks, each rank evaluates two beads with its own instance of the selected model.
+
+Before initialization, each rank calls `begin_trajectory` with the same global trajectory ID for its group. The hook resets trajectory caches. A model shared by multiple requests can receive the same ID several times. Only the leader obtains [reference coordinates](../../../../src/pimd/solver/Initialization.cpp) for a fresh start. Explicit coordinates and imports retain their existing sources. External interpreter state and electronic scratch files are outside the checkpoint.
+
+The [local evaluation loop](../../../../src/pimd/core/evaluation/Evaluation.cpp) calls `evaluate` once per bead when `batch_size()` is zero. Otherwise it splits the local interval into contiguous chunks up to that width. Each call to `evaluate_batch` receives the same cell and disjoint slices of all requested fields, including the final partial chunk. No call spans ranks, trajectories or evaluation requests. [Executable tests](../../../../tests/pimd/runtime/external.py) compare scalar and batched results, including empty ranks, worker failures and checkpoint replay.
 
 `bind` checks sizes, storage and overlap once. Call `evaluate()` for fixed storage and unbind before replacing arrays. The one-shot overload checks new views and finite inputs and results without changing the binding. Multi-bead calls check inputs before dispatch. Bound single-bead MD uses [scheduled state checks](solvers/md.md#validation-and-storage). An exception invalidates the request even if the solver catches it.
 

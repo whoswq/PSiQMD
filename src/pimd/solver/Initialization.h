@@ -24,9 +24,14 @@ struct Initialization {
 
     std::string restart_file;         ///< Checkpoint directory, checkpoint file or trajectory file
     bool        restore_rng = false;  ///< Read the checkpoint engine before the first step
+
+    /// Borrow the solver's model for a reference start only. The leader
+    /// resolves trajectory-dependent positions before sampling the momenta.
+    const AbstractModel* reference_source = nullptr;
+    Array                positions(Step trajectory, std::size_t beads, std::size_t ndof) const;
 };
 
-/// The optional model supplies reference coordinates only during parsing.
+/// Parse a fresh start or file import, keeping the selected model alive through propagation.
 void read_start(const input::Json& root, Initialization& options, const System& system, const AbstractModel* model,
                 std::optional<Real> bath_temperature);
 

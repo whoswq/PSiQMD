@@ -1,0 +1,41 @@
+--- a/src/potential/electrostatics/helpme.h
++++ b/src/potential/electrostatics/helpme.h
+@@ -2065,10 +2065,8 @@
+ #endif  // Header guard
+ #else
+ 
+-#if !defined(MPI_VERSION) && !defined(MPI_Comm)
+-// typedef struct ompi_communicator_t *MPI_Comm;
+-typedef int MPI_Comm;
+-#endif
++// Rank-local MBX still exposes MPI_Comm in the public System layout.
++#include <mpi.h>
+ 
+ #endif
+ // original file: ../src/powers.h
+--- a/src/potential/dispersion/dispersion.h
++++ b/src/potential/dispersion/dispersion.h
+@@ -63,10 +63,6 @@
+     DISP_NUM_TIMERS
+ };
+ 
+-#if !defined(MPI_VERSION) && !defined(MPI_Comm)
+-// typedef struct ompi_communicator_t *MPI_Comm;
+-typedef int MPI_Comm;
+-#endif
+ 
+ /**
+  * @file dispersion.h
+--- a/src/potential/lj/lj.h
++++ b/src/potential/lj/lj.h
+@@ -57,10 +57,6 @@
+ #include "tools/constants.h"
+ #include "kdtree/kdtree_utils.h"
+ 
+-#if !defined(MPI_VERSION) && !defined(MPI_Comm)
+-// typedef struct ompi_communicator_t *MPI_Comm;
+-typedef int MPI_Comm;
+-#endif
+ 
+ /**
+  * @file lj.h

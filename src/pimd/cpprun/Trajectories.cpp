@@ -181,7 +181,7 @@ bool Simulation::run_trajectories(const TrajectoryGroups& groups, AbstractSolver
         if (const auto id = groups.trajectory(batch)) {
             if (ranks > 1) {
                 ok = on_each_rank(comm, "reset model caches", [&] {
-                    for (auto& request : requests) { request.evaluation.model_.reset_evaluation_cache(); }
+                    for (auto& request : requests) { request.evaluation.model_.begin_trajectory(*id); }
                 });
             }
             if (ok && groups.is_leader()) {

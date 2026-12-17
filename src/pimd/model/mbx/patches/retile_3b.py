@@ -1,0 +1,137 @@
+"""Retile the 8-lane standard-water MBX 1.4.3 gradient DAGs, preserving its public layout."""
+import argparse
+from pathlib import Path
+import re
+
+WORKER = re.compile(
+    r"void f(?:2b)?(\d+)\(([^)]+)\) \{\s+#pragma omp simd simdlen\(8\)"
+    r"\s+for\(int i = 0; i < 8; i\+\+\) \{(.*?)\n    \}\s*\}", re.S
+)
+SLOT = re.compile(r"t\[\d+\*8 \+ i\]")
+INPUT = re.compile(r"(?:x\[i \+ 8 \* \d+\]|[tx]\[\d+\*8 \+ i\]|a\[\d+\])")
+
+
+def parse(source):
+    dimer = "void f2b0(" in source
+    name, count, variables, length = ("f2b", 46, 31, 9025) if dimer else ("f", 131, 36, 26157)
+    workers = list(WORKER.finditer(source))
+    if [int(w[1]) for w in workers] != list(range(count)):
+        raise ValueError("Expected the original MBX 1.4.3 gradient workers")
+    signature = workers[0][2]
+    expected = "const double* x, const double* a, double* g, double* e, double* t"
+    if signature.replace("__restrict__", "").split() != expected.split():
+        raise ValueError("Unexpected gradient worker signature")
+    statements = []
+    end = workers[0].start()
+    for worker in workers:
+        if worker[2] != signature or source[end:worker.start()].strip():
+            raise ValueError("Unexpected code between workers or inconsistent signatures")
+        for line in worker[3].strip().splitlines():
+            lhs, rhs = line.strip().split(" = ")
+            if not re.fullmatch(r"(?:[tg]\[\d+\*8 \+ i\]|e\[i\])", lhs):
+                raise ValueError(line)
+            if not re.fullmatch(r"[ +*().0-9]*;", INPUT.sub("", rhs)):
+                raise ValueError(line)
+            statements.append((lhs, rhs))
+        end = worker.end()
+    outputs = [lhs for lhs, _ in statements if not lhs.startswith("t[")]
+    if len(statements) != length or sorted(outputs) != sorted(["e[i]"] + [f"g[{i}*8 + i]" for i in range(variables)]):
+        raise ValueError("Incomplete standard-water energy or gradient")
+    start = source.index("    std::vector<double> e(8, 0.0);", end) + len("    std::vector<double> e(8, 0.0);")
+    stop = source.index("#ifdef DEBUG", start)
+    calls = [line.strip() for line in source[start:stop].splitlines() if line.strip()]
+    if calls != [f"{name}{i}(x, a, g, e.data(), t);" for i in range(len(workers))]:
+        raise ValueError("Unexpected gradient invocation order")
+    return statements, source[:workers[0].start()], source[end:start], source[stop:]
+
+
+def lower(statements, width, block):
+    # A slot may be assigned repeatedly. Only the last definition needed by
+    # a subsequent worker must reach scratch memory. Keep local values in SSA.
+    live = set()
+    bodies = []
+    for first in reversed(range(0, len(statements), block)):
+        local_reads = set()
+        kept = []
+        for lhs, rhs in reversed(statements[first:first + block]):
+            local = lhs.startswith("t[") and lhs not in live
+            live.discard(lhs)
+            local_reads.discard(lhs)
+            local_reads.update(SLOT.findall(rhs))
+            kept.append((lhs, rhs, local))
+        live.update(local_reads)
+
+        names = {}
+        lines = []
+        for k, (lhs, rhs, local) in enumerate(reversed(kept)):
+            rhs = SLOT.sub(lambda m: names.get(m[0], m[0]), rhs)
+            if local:
+                names[lhs] = f"v{k}"
+                lhs = "const double " + names[lhs]
+            else:
+                names.pop(lhs, None)
+            lines.append(f"        {lhs} = {rhs}")
+        bodies.append(SLOT.sub(lambda m: m[0].replace("*8", f"*{width}"), "\n".join(lines)))
+    if live:
+        raise ValueError(f"Undefined input slots: {sorted(live)}")
+    return bodies[::-1]
+
+
+def dependencies(bodies):
+    """Resolve each operand to its defining statement, independently of slot reuse."""
+    references = re.compile(r"t\[\d+\*[48] \+ i\]|v\d+")
+    scratch = {}
+    expressions = []
+    for body in bodies:
+        scalars = {}
+
+        def resolve(match):
+            key = match[0]
+            return (scratch if key.startswith("t[") else scalars)[key]
+
+        for line in body.splitlines():
+            lhs, rhs = line.strip().split(" = ")
+            rhs = references.sub(resolve, rhs)
+            value = f"@{len(expressions)}"
+            output = None
+            if lhs.startswith("t["):
+                scratch[lhs] = value
+            elif lhs.startswith("const double "):
+                scalars[lhs.split()[-1]] = value
+            else:
+                output = lhs
+            expressions.append((output, rhs))
+    return expressions
+
+
+def render(source, width, block):
+    statements, prefix, entry, suffix = parse(source)
+    bodies = lower(statements, width, block)
+    original = "\n".join(f"{lhs} = {rhs}" for lhs, rhs in statements)
+    if dependencies([original]) != dependencies(bodies):
+        raise ValueError("Retiling changed an expression, operand or output")
+    chunks = [prefix, "// Generated by retile_3b.py. Only scratch uses the internal SIMD width.\n"]
+    calls = []
+    for k, body in enumerate(bodies):
+        chunks.append(
+            f"static void chunk{k}(const double* __restrict__ x, const double* __restrict__ a, "
+            "double* __restrict__ g, double* __restrict__ e, double* __restrict__ t) {\n"
+            f"    #pragma omp simd simdlen({width})\n"
+            f"    for (int i = 0; i < {width}; ++i) {{\n{body}\n    }}\n}}\n\n"
+        )
+        calls.append(f"        chunk{k}(x + lane, a, g + lane, e.data() + lane, t);")
+    chunks.extend([entry, f"\n    for (int lane = 0; lane < 8; lane += {width}) {{\n",
+                   "\n".join(calls), "\n    }\n", suffix])
+    return "".join(chunks)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--width", type=int, choices=(4, 8), default=4)
+    parser.add_argument("--block", type=int, default=600, help="source assignments per worker")
+    args = parser.parse_args()
+    if args.block <= 0 or args.output.resolve() == args.source.resolve():
+        parser.error("provide a positive block size and a separate output path")
+    args.output.write_text(render(args.source.read_text(), args.width, args.block))

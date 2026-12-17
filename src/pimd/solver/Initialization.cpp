@@ -1,10 +1,22 @@
 #include "solver/Initialization.h"
 
+#include <cmath>
 #include <stdexcept>
 
 namespace psiqmd::pimd {
 
 using namespace input;
+
+Array Initialization::positions(Step trajectory, std::size_t beads, std::size_t ndof) const {
+    auto x = reference_source ? reference_source->initial_positions(trajectory, beads) : initial.value().position;
+    if (x.size() != ndof && x.size() != checked_product(beads, ndof)) {
+        throw std::invalid_argument("initial positions require one configuration or one per bead");
+    }
+    for (Real component : x) {
+        if (!std::isfinite(component)) { throw std::invalid_argument("nonfinite initial position"); }
+    }
+    return x;
+}
 
 Schedule read_schedule(const Json& control, const Json& output) {
     fields(control, "control",
@@ -68,6 +80,7 @@ void read_start(const Json& root, Initialization& input, const System& system, c
     auto&       initial  = input.initial.emplace();
     const auto& position = section.at("position");
     if (position == "reference" && model) {
+        input.reference_source = model;
         initial.position = model->reference_position();
     } else {
         initial.position = quantity_array(position, "initialization.position", units::Quantity::length);

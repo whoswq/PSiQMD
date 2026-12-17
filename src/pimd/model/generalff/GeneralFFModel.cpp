@@ -155,6 +155,7 @@ System GeneralFFModel::default_system() const {
     for (const auto& atom : topology_.atoms) {
         result.physical_mass.insert(result.physical_mass.end(), 3, atom.mass);
         result.atom_types.push_back(atom.name);
+        result.atomic_numbers.push_back(atom.atomic_number);
     }
     for (const auto& bond : topology_.bonds) {
         result.bonds.push_back({static_cast<std::size_t>(bond.i), static_cast<std::size_t>(bond.j)});
