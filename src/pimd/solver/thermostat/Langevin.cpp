@@ -41,9 +41,15 @@ Langevin::Langevin(ConstView mass, Real dt, LangevinInput bath) : noise_(mass.si
 }
 
 void Langevin::apply(View momentum, RandomEngine& rng) const {
-    for (std::size_t i = 0; i < momentum.size(); ++i) {
-        momentum[i] = decay_ * momentum[i] + noise_[i] * gaussian(rng);
+    GaussianBlock draws;
+    std::size_t   i = 0;
+    for (; momentum.size() - i >= draws.size(); i += draws.size()) {
+        gaussian_block(rng, draws);
+        for (std::size_t j = 0; j < draws.size(); ++j) {
+            momentum[i + j] = decay_ * momentum[i + j] + noise_[i + j] * draws[j];
+        }
     }
+    for (; i < momentum.size(); ++i) { momentum[i] = decay_ * momentum[i] + noise_[i] * gaussian(rng); }
 }
 
 Step bath_interval(const input::Json& section, const char* key) {

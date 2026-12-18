@@ -23,6 +23,10 @@ inline RandomEngine make_random_engine(std::uint64_t seed, std::uint64_t traject
 Real uniform_open(RandomEngine& engine);
 Real gaussian(RandomEngine& engine);
 
+/// Exactly 64 consecutive scalar draws. No unused words or cached partners.
+using GaussianBlock = std::array<Real, 64>;
+void gaussian_block(RandomEngine& engine, GaussianBlock& draws);
+
 // MT state followed by the cursor, as in opendf on libstdc++.
 using RandomWords = std::array<std::uint32_t, RandomEngine::state_size + 1>;
 RandomWords  serialize_engine(const RandomEngine& engine);

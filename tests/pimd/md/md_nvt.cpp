@@ -51,6 +51,37 @@ Real normal(RandomEngine& rng) {
     return std::sqrt(-2 * std::log(u)) * std::cos(2 * std::acos(-1.) * v);
 }
 
+// Start near an MT twist and resume between bath calls. Compare every
+// component to the original scalar update, including the partial last block.
+void block_replay() {
+    auto          stream    = make_random_engine(91, 3);
+    auto          reference = stream;
+    GaussianBlock draws;
+    for (int block = 0; block < 12; ++block) {
+        gaussian_block(stream, draws);
+        for (const Real draw : draws) { check(draw == gaussian(reference), "blocked Gaussian changed value"); }
+        check(stream == reference, "blocked Gaussian draw count");
+    }
+
+    for (const std::size_t n : {1, 63, 64, 65, 131, 18432}) {
+        const Array    mass(n, 2);
+        const Langevin thermostat(mass, 0.125, bath);
+        const Langevin single({mass.data(), 1}, 0.125, bath);
+        auto           scalar = make_random_engine(2026, n);
+        scalar.discard(RandomEngine::state_size - 3);
+        auto  rng = scalar;
+        Array expected(n, 0.25);
+        auto  actual = expected;
+        for (int call = 0; call < 3; ++call) {
+            for (auto& p : expected) { single.apply({&p, 1}, scalar); }
+            thermostat.apply(actual, rng);
+            check(actual == expected, "blocked Langevin differs from scalar update");
+            check(rng == scalar, "blocked Langevin changed random stream");
+            rng = deserialize_engine(serialize_engine(rng));
+        }
+    }
+}
+
 // Five free coordinates with distinct masses isolate the bath duration and draw order.
 void thermal_draws(const std::string& method) {
     std::array<std::uint32_t, RandomEngine::state_size> words{};
@@ -230,6 +261,7 @@ void equilibrium(const std::string& method, Real dt) {
 int main() {
     try {
         incompatible_steps();
+        block_replay();
         obabo_drift_rounding();
         // Direct affine maps at h = 0.8 with default mt19937 normals 0.42190827281960575 and 0.22646761490333558.
         const auto middle = probe(MdParameters(unit_mass, 0.8, "BAOAB", bath), {0.375, -0.625});

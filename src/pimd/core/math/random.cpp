@@ -11,10 +11,25 @@ Real uniform_open(RandomEngine& engine) {
     return (static_cast<Real>(engine()) + .5) / 4294967296.;
 }
 
-Real gaussian(RandomEngine& engine) {
-    const Real radius = std::sqrt(-2.0 * std::log(uniform_open(engine)));
-    const Real phase  = 6.283185307179586476925286766559 * uniform_open(engine);
+namespace {
+Real box_muller(Real u, Real v) {
+    const Real radius = std::sqrt(-2.0 * std::log(u));
+    const Real phase  = 6.283185307179586476925286766559 * v;
     return radius * std::cos(phase);
+}
+
+}  // namespace
+
+Real gaussian(RandomEngine& engine) {
+    const Real u = uniform_open(engine);
+    return box_muller(u, uniform_open(engine));
+}
+
+void gaussian_block(RandomEngine& engine, GaussianBlock& draws) {
+    // Separate MT state updates from the independent scalar transforms.
+    std::array<Real, 2 * std::tuple_size_v<GaussianBlock>> uniforms;
+    for (auto& u : uniforms) { u = uniform_open(engine); }
+    for (std::size_t i = 0; i < draws.size(); ++i) { draws[i] = box_muller(uniforms[2 * i], uniforms[2 * i + 1]); }
 }
 
 RandomWords serialize_engine(const RandomEngine& engine) {
