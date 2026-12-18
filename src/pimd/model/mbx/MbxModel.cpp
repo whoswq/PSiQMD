@@ -4,9 +4,14 @@
 #include <io_tools/read_nrg.h>
 #include <tools/properties.h>
 
+#ifdef __linux__
+#include <dlfcn.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -35,6 +40,56 @@ LatticeFrame checked_frame(ConstView cell, bool periodic) {
     const auto h = matrix3::from_view(cell);
     cell_volume(h);
     return align_lattice(h);
+}
+
+// Versioned C entry point in MBX-gpu/src/gpu/backend.h. As in System::Energy,
+// keep the library loaded for the lifetime of the per-thread CUDA workspaces.
+using WaterBatch = int(int, const char*, std::size_t, std::size_t, const double*, double*, double*, double*, char*,
+                       std::size_t);
+
+WaterBatch* water_batch() {
+#ifdef __linux__
+    static auto function = [] {
+        const char* path   = std::getenv("MBXGPU_LIBRARY");
+        auto*       handle = dlopen(path ? path : "libmbxgpu.so", RTLD_NOW | RTLD_LOCAL);
+        if (!handle) { throw std::runtime_error(dlerror()); }
+        auto fn = reinterpret_cast<WaterBatch*>(dlsym(handle, "mbx_gpu_water_batch_v1"));
+        if (!fn) {
+            dlclose(handle);
+            throw std::runtime_error("model.batch_size requires mbx_gpu_water_batch_v1 in MBXGPU_LIBRARY");
+        }
+        return fn;
+    }();
+    return function;
+#else
+    throw std::runtime_error("MBX CUDA batch loading requires Linux");
+#endif
+}
+
+void check_water_batch(bblock::System& native, const System& system) {
+    const auto ids   = native.GetMonId();
+    const auto sizes = native.GetMonNumAt();
+    if (ids.size() < 256 || ids.size() > 4096 || sizes.size() != ids.size() || system.ndof() != 9 * ids.size()) {
+        throw std::invalid_argument("MBX CUDA batch requires 256 to 4096 MB-pol waters");
+    }
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const auto& atoms = system.atom_types;
+        if (ids[i] != "h2o" || sizes[i] != 3 || atoms[3 * i] != "O" || atoms[3 * i + 1] != "H" ||
+            atoms[3 * i + 2] != "H") {
+            throw std::invalid_argument("MBX CUDA batch requires h2o in O,H,H order");
+        }
+    }
+    if (!native.GetExternalCharges().empty()) {
+        throw std::invalid_argument("MBX CUDA batch excludes external charges");
+    }
+}
+
+void convert_virial(const Matrix3& q, const Matrix3& qt, ConstView w, View output) {
+    const auto tensor = matrix3::multiply(matrix3::multiply(q, matrix3::from_view(w)), qt);
+    for (int k = 0; k < 9; ++k) {
+        if (!std::isfinite(tensor[k])) { throw std::domain_error("nonfinite MBX virial"); }
+        output[k] = -tensor[k] / units::au_2_kcal_per_mol;
+    }
 }
 
 void check_auxiliary_inputs(const Json& config) {
@@ -182,7 +237,7 @@ void rotate(const Matrix3& rotation, ConstView input, View output, Real scale) {
 }  // namespace
 
 MbxModel::MbxModel(const input::Json& section) {
-    input::fields(section, "model", {"type", "input_nrg", "input_mbx", "rdim"});
+    input::fields(section, "model", {"type", "input_nrg", "input_mbx", "rdim", "batch_size"});
     if (section.at("type") != "mbx") { throw std::invalid_argument("expected model.type mbx"); }
     const auto nrg  = input::name(section.value("input_nrg", "input.nrg"), "model.input_nrg");
     const auto path = input::name(section.value("input_mbx", "mbx.json"), "model.input_mbx");
@@ -239,12 +294,27 @@ MbxModel::MbxModel(const input::Json& section) {
     for (auto& value : initial_.position) { value /= units::au_2_ang; }
     const auto native_box = native_.front().GetBox();
     if (!native_box.empty()) {
-        const auto h = matrix3::transpose(matrix3::from_view(native_box));
+        periodic_cuda_ = ensemble_.at("configuration").value("backend", "cpu") == "cuda";
+        const auto h   = matrix3::transpose(matrix3::from_view(native_box));
         for (const auto entry : h) { initial_.cell.push_back(entry / units::au_2_ang); }
     }
     initial_.validate(system_);
     if (section.contains("rdim") && input::integer(section.at("rdim"), "model.rdim") != system_.ndof()) {
         throw std::invalid_argument("MBX rdim does not match the input_nrg real sites");
+    }
+    if (section.contains("batch_size")) {
+        const auto count = input::integer(section.at("batch_size"), "model.batch_size");
+        if (count > 32) { throw std::invalid_argument("MBX model.batch_size must be between 0 and 32"); }
+        batch_size_               = count;
+        parameters_["batch_size"] = count;
+    }
+    if (batch_size_) {
+        if (!periodic_cuda_) { throw std::invalid_argument("MBX model.batch_size requires periodic CUDA"); }
+        check_water_batch(native_.front(), system_);
+        batch_settings_                      = native_.front().GetJsonConfig().at("MBX");
+        batch_settings_["ttm_pairs"]         = native_.front().GetTTMnrgPairs();
+        batch_settings_["use_lennard_jones"] = ensemble_.at("configuration").at("use_lennard_jones");
+        water_batch();
     }
     validate_cell(initial_.cell);
     xyz_.resize(system_.ndof());
@@ -254,8 +324,9 @@ MbxModel::MbxModel(const input::Json& section) {
 MbxModel::~MbxModel() = default;
 
 ModelCapabilities MbxModel::capabilities() const {
-    const bool periodic = !initial_.cell.empty();
-    return {1, periodic, periodic, false, true, periodic ? CellVariation::Triclinic : CellVariation::Fixed};
+    const bool periodic  = !initial_.cell.empty();
+    const auto variation = periodic_cuda_ ? CellVariation::Diagonal : CellVariation::Triclinic;
+    return {1, periodic, periodic, false, true, periodic ? variation : CellVariation::Fixed};
 }
 
 void MbxModel::validate_layout(const EvaluationLayout& layout) const {
@@ -271,7 +342,12 @@ void MbxModel::validate_system(const System& system) const {
     }
 }
 
-void MbxModel::validate_cell(ConstView cell) const { checked_frame(cell, !initial_.cell.empty()); }
+void MbxModel::validate_cell(ConstView cell) const {
+    const auto frame = checked_frame(cell, !initial_.cell.empty());
+    if (periodic_cuda_ && (frame.upper[1] || frame.upper[2] || frame.upper[5])) {
+        throw std::invalid_argument("MBX CUDA requires an orthorhombic cell");
+    }
+}
 
 void MbxModel::evaluate(ConfigurationView configuration, ModelResult result) {
     validate_layout({configuration.position.size(), 3, !configuration.cell.empty(), {}});
@@ -289,8 +365,9 @@ void MbxModel::evaluate(ConfigurationView configuration, ModelResult result) {
     rotate(frame.qt, configuration.position, xyz_, units::au_2_ang);
     auto& native = native_.front();
     native.SetRealXyz(xyz_);
-    // SetPBC rebuilds whole monomers and virtual sites from the current real coordinates.
-    native.SetPBC(box_);
+    // MBX-gpu Energy calls SetPBC on every frame before dispatch. Only install
+    // a different lattice here, including after a failed or trial evaluation.
+    if (!periodic_cuda_ || native.GetBox() != box_) { native.SetPBC(box_); }
     const bool derivatives = !result.gradient.empty() || !result.virial.empty();
     const Real energy      = native.Energy(derivatives) / units::au_2_kcal_per_mol;
     if (!std::isfinite(energy)) { throw std::domain_error("nonfinite MBX energy"); }
@@ -299,15 +376,41 @@ void MbxModel::evaluate(ConfigurationView configuration, ModelResult result) {
     if (!result.gradient.empty()) {
         rotate(q, native.GetRealGrads(), result.gradient, units::au_2_ang / units::au_2_kcal_per_mol);
     }
-    if (!result.virial.empty()) {
-        const auto w      = matrix3::from_view(native.GetVirial());
-        const auto tensor = matrix3::multiply(matrix3::multiply(q, w), frame.qt);
-        for (int k = 0; k < 9; ++k) {
-            if (!std::isfinite(tensor[k])) { throw std::domain_error("nonfinite MBX virial"); }
-            result.virial[k] = -tensor[k] / units::au_2_kcal_per_mol;
-        }
-    }
+    if (!result.virial.empty()) { convert_virial(q, frame.qt, native.GetVirial(), result.virial); }
     result.energy = energy;
+}
+
+void MbxModel::evaluate_batch(ConstView position, ConstView cell, ResultsView result) {
+    const auto beads = result.energy.size();
+    if (!beads || beads > batch_size_ || position.size() != beads * system_.ndof() ||
+        (!result.gradient.empty() && result.gradient.size() != position.size()) ||
+        (!result.virial.empty() && result.virial.size() != 9 * beads) || !result.hessian.empty() ||
+        !result.cell_derivative.empty()) {
+        throw std::invalid_argument("invalid MBX CUDA batch or unsupported derivatives");
+    }
+    const auto frame = checked_frame(cell, true);
+    const auto h     = matrix3::transpose(frame.upper);
+    for (int k = 0; k < 9; ++k) { box_[k] = h[k] * units::au_2_ang; }
+    batch_settings_["box"] = box_;
+    batch_xyz_.resize(position.size());
+    rotate(frame.qt, position, batch_xyz_, units::au_2_ang);
+    char      error[1024]{};
+    const int device = batch_settings_.at("device").get<int>();
+    if (water_batch()(device, batch_settings_.dump().c_str(), system_.ndof() / 9, beads, batch_xyz_.data(),
+                      result.gradient.empty() ? nullptr : result.gradient.data(), result.energy.data(),
+                      result.virial.empty() ? nullptr : result.virial.data(), error, sizeof(error))) {
+        throw std::runtime_error(std::string("MBX CUDA batch: ") + error);
+    }
+    const auto q = matrix3::transpose(frame.qt);
+    for (auto& energy : result.energy) { energy /= units::au_2_kcal_per_mol; }
+    // Each conversion reads the complete vector or tensor before overwriting it.
+    if (!result.gradient.empty()) {
+        rotate(q, result.gradient, result.gradient, units::au_2_ang / units::au_2_kcal_per_mol);
+    }
+    for (std::size_t k = 0; k < result.virial.size(); k += 9) {
+        auto w = result.virial.subspan(k, 9);
+        convert_virial(q, frame.qt, w, w);
+    }
 }
 
 }  // namespace psiqmd::pimd

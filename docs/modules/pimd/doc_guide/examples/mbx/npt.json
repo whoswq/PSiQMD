@@ -1,0 +1,60 @@
+{
+    "system": {
+        "reader": "mbx"
+    },
+    "model": {
+        "type": "mbx",
+        "input_nrg": "input.nrg",
+        "input_mbx": "cuda.json",
+        "batch_size": 8
+    },
+    "initialization": {
+        "position": "reference",
+        "momentum": "thermal"
+    },
+    "solver": {
+        "method": "pimd",
+        "nbead": 32,
+        "representation": "normal_mode",
+        "action": "trotter",
+        "integrator": "U_BCOCB",
+        "dt": "0.1 fs",
+        "ppi_estimator_mode": "off"
+    },
+    "thermostat": {
+        "type": "langevin",
+        "temperature": "300 K",
+        "gamma": "0.01 fs^-1"
+    },
+    "control": {
+        "type": "time_evolution",
+        "ntraj": 1,
+        "nstep": 40,
+        "initial_sample": true,
+        "sample_interval": 1
+    },
+    "random": {
+        "seed": 2026
+    },
+    "output": {
+        "frame_fields": [
+            "position",
+            "momentum",
+            "gradient"
+        ],
+        "frame_interval": 10,
+        "checkpoint_interval": 40
+    },
+    "barostat": {
+        "type": "isotropic",
+        "pressure": "1 bar",
+        "mass": 100000000,
+        "pin_type": "Ek",
+        "thermostat": {
+            "type": "langevin",
+            "gamma": "0.001 fs^-1",
+            "interval": 1
+        },
+        "mode_type": "reduced"
+    }
+}

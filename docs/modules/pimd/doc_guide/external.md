@@ -41,7 +41,24 @@ To run a GPU potential, copy the [example script](examples/python/torch_harmonic
 
 An optional positive `model.batch_size` limits device memory per call. With seven local beads and a limit of three the callback receives 3, 3 and 1. The default uses all local beads. Neither mode combines trajectories or ranks. Assigning more ranks per trajectory reduces the local batch width.
 
+## Run MB-pol NPT PIMD on one GPU
+
+Use the [batch-capable MBX-gpu plugin](../doc_design/model/mbx.md#native-cuda-batches-and-npt). From the repository root set `bundle` to its absolute runtime directory and choose a visible GPU. Input paths in the [NPT file](examples/mbx/npt.json) are relative to the example directory. Keep the [NRG coordinates](examples/mbx/input.nrg) and [CUDA settings](examples/mbx/cuda.json) there. The initial liquid coordinates come from the opendf 256-water q-SPC/Fw example. This run uses MB-pol for all force evaluations.
+
+```sh
+export OMP_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=0
+export MBXGPU_LIBRARY="$bundle/libmbxgpu.so" MBXGPU_CUBIN="$bundle/water.cubin"
+unset MBXGPU_CG_FP64 MBXGPU_CG_REFRESH MBXGPU_PCG_PRECOND
+export MBXGPU_FFT=cufft MBXGPU_3B=int8
+exe="$PWD/build/psipimd"
+(cd docs/modules/pimd/doc_guide/examples/mbx && "$exe" -p npt.json -d water-npt -para_flag=no_para)
+```
+
+The example uses 32 normal-mode beads, Trotter, `U_BCOCB`, reduced coupling, 300 K, 1 bar and a 0.1 fs step. The 40 steps check setup and output. Choose equilibration and production lengths separately. Adjust `model.batch_size` to fit available memory. Setting it to zero runs scalar CUDA with the same [force-field parameters](examples/mbx/cpu.json) as the CPU reference. For independent edge lengths set `barostat.type="flexible"` and `barostat.constraint="Diag"`. CUDA excludes shear. To continue from a checkpoint follow the [PIMD import procedure](pimd.md#read-output-and-import-a-state).
+
 ## Run a native model
+
+For single-GPU fixed-cell water, follow the [MBX-gpu setup and validation](../doc_design/model/mbx.md#cuda-force-evaluation).
 
 The following short run uses two water molecules with MBX. For PACE, replace the model dictionary with the [PACE example](../doc_design/model/pace.md#pace). Supply a physical potential for production. The bundled test basis is synthetic.
 

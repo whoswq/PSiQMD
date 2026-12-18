@@ -34,6 +34,9 @@ class MbxModel final : public AbstractModel {
     void              validate_cell(ConstView cell) const override;
     void              evaluate(ConfigurationView configuration, ModelResult result) override;
 
+    std::size_t batch_size() const override { return batch_size_; }
+    void        evaluate_batch(ConstView position, ConstView cell, ResultsView result) override;
+
     System      default_system() const override { return system_; }
     Array       reference_position() const override { return initial_.position; }
     Array       reference_cell() const override { return initial_.cell; }
@@ -48,8 +51,12 @@ class MbxModel final : public AbstractModel {
 
     std::vector<bblock::System> native_;  ///< Single system loaded by ReadNrg.
 
-    Array xyz_;  ///< [real sites, 3] Positions in the MBX frame in Å, component contiguous.
-    Array box_;  ///< [3, 3] Row lattice vectors in Å, empty in vacuum.
+    std::size_t batch_size_ = 0;         ///< Maximum local bead count. Zero selects System::Energy.
+    Array       batch_xyz_;              ///< [bead, real site, 3] in Å, contiguous Cartesian components.
+    input::Json batch_settings_;         ///< Native CUDA parameters, including the current lattice in Å.
+    bool        periodic_cuda_ = false;  ///< System::Energy reimages real sites using the installed box.
+    Array       xyz_;                    ///< [real sites, 3] Positions in the MBX frame in Å, component contiguous.
+    Array       box_;                    ///< [3, 3] Row lattice vectors in Å, empty in vacuum.
 };
 
 }  // namespace psiqmd::pimd

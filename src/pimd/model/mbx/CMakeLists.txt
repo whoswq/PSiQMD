@@ -46,6 +46,6 @@ add_library(pimd_mbx_library INTERFACE)
 target_include_directories(pimd_mbx_library SYSTEM INTERFACE "${PSIPIMD_MBX_INCLUDE_DIR}")
 # Headers built with the optional host MPI ABI patch include <mpi.h> for MPI_Comm.
 target_include_directories(pimd_mbx_library SYSTEM INTERFACE "$<TARGET_PROPERTY:MPIMod::MPI,INTERFACE_INCLUDE_DIRECTORIES>")
-target_link_libraries(pimd_mbx_library INTERFACE "${PSIPIMD_MBX_LIBRARY}" FFTWMod::FFTW OpenMP::OpenMP_CXX)
+target_link_libraries(pimd_mbx_library INTERFACE "${PSIPIMD_MBX_LIBRARY}" FFTWMod::FFTW OpenMP::OpenMP_CXX ${CMAKE_DL_LIBS})
 add_library(pimd_mbx STATIC MbxModel.cpp)
 target_link_libraries(pimd_mbx PUBLIC pimd_core PRIVATE pimd_mbx_library)

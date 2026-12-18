@@ -189,7 +189,16 @@ void input_checks() {
     reject("input_mbx", [&] { create_model(model_input("mixed.nrg", "mixed.nrg")); });
     auto defaults = create_model(model_input("mixed.nrg", "defaults.json"));
     check(defaults->reference_cell().empty(), "empty MBX configuration must be vacuum");
-    section       = model_input("mixed.nrg", "defaults.json");
+    section             = model_input("mixed.nrg", "defaults.json");
+    auto batch          = model_input("mbx_two_water.nrg");
+    batch["batch_size"] = 0u;
+    check(create_model(batch)->batch_size() == 0, "explicit scalar MBX");
+    batch["batch_size"] = 4u;
+    reject("periodic CUDA", [&] { create_model(batch); });
+    batch["batch_size"] = 33u;
+    reject("batch_size", [&] { create_model(batch); });
+    batch["batch_size"] = 2.5;
+    reject("batch_size", [&] { create_model(batch); });
     auto wrong    = section;
     wrong["rdim"] = 1u;
     reject("rdim", [&] { create_model(wrong); });
