@@ -4,6 +4,8 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "core/types/NumericalFailure.h"
+
 namespace psiqmd::pimd::matrix3 {
 
 namespace {
@@ -11,7 +13,7 @@ constexpr Matrix3 identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
 
 void require_finite(const Matrix3& a) {
     for (Real x : a) {
-        if (!std::isfinite(x)) { throw std::invalid_argument("nonfinite 3 by 3 matrix"); }
+        if (!std::isfinite(x)) { throw InvalidNumericalState("nonfinite 3 by 3 matrix"); }
     }
 }
 }  // namespace
@@ -29,7 +31,8 @@ Real determinant(const Matrix3& a) {
 
 Matrix3 inverse(const Matrix3& a) {
     const Real det = determinant(a);
-    if (!std::isfinite(det) || det == 0) { throw std::invalid_argument("singular or nonfinite cell matrix"); }
+    if (!std::isfinite(det)) { throw InvalidNumericalState("singular or nonfinite cell matrix"); }
+    if (det == 0) { throw std::invalid_argument("singular or nonfinite cell matrix"); }
     Matrix3 result{a[4] * a[8] - a[5] * a[7], a[2] * a[7] - a[1] * a[8], a[1] * a[5] - a[2] * a[4],
                    a[5] * a[6] - a[3] * a[8], a[0] * a[8] - a[2] * a[6], a[2] * a[3] - a[0] * a[5],
                    a[3] * a[7] - a[4] * a[6], a[1] * a[6] - a[0] * a[7], a[0] * a[4] - a[1] * a[3]};

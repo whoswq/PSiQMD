@@ -37,6 +37,8 @@ class MdIO {
     /// Publish both grids together. Discard this destination if publication fails.
     void record(SamplePosition sample, const MdState& state, MdEnergies energies);
     void write_checkpoint(const MdTrajectory& trajectory) const;
+    /// Invalidate both discarded row ranges without resizing the preallocated series.
+    void rewind(const OutputProgress& output, Step count);
     void close();
 
    private:

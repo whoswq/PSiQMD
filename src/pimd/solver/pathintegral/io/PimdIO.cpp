@@ -109,6 +109,7 @@ PimdIO::Output::Output(const fs::path& dir, const PimdTrajectory& t, const PimdI
     header(file, "trajectory", t, in);
     const auto& p        = in.parameters;
     const auto& schedule = in.schedule;
+    if (schedule.auto_recovery) { h5::write_attribute(file, "recovery_count", Step{0}); }
     const auto  capacity = [&](Step interval) {
         return schedule.initial_sample + (interval ? schedule.nstep / interval : 0);
     };
@@ -137,6 +138,8 @@ PimdIO::Output::Output(const fs::path& dir, const PimdTrajectory& t, const PimdI
 PimdIO::PimdIO(const PimdInput& in, fs::path dir) : input_(in), directory_(std::move(dir)) {}
 PimdIO::~PimdIO() = default;
 void PimdIO::open(const PimdTrajectory& t) { output_ = std::make_unique<Output>(directory_, t, input_); }
+void PimdIO::rewind(const OutputProgress& output, Step count) { rewind_output(output_->file, output, count); }
+
 void PimdIO::close() {
     auto file = std::move(output_->file);
     output_.reset();

@@ -35,6 +35,8 @@ class MdSolver final : public AbstractSolver {
              std::uint64_t seed);
 
     // The core time loop invokes these operations on the group leader.
+    Restore   capture_recovery() override;
+    void      bind_force();
     RunState& initialize_trajectory(Step id) override;
     void      advance_step(Step step) override;
     void      check_state() override;

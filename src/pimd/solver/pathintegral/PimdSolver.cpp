@@ -4,6 +4,7 @@
 #include <cmath>
 #include <utility>
 
+#include "core/types/NumericalFailure.h"
 #include "solver/pathintegral/Action.h"
 #include "solver/pathintegral/Estimator.h"
 #include "solver/pathintegral/PimdNptIntegrator.h"
@@ -54,7 +55,7 @@ RunState& PimdSolver::initialize_trajectory(Step id) {
         files_.read_initial_state(t);
     }
     p.transform.to_modes(s.position, s.q);
-    primary_.bind(s.position, s.cell, {s.energy, s.gradient, {}, s.virial, {}});
+    bind_force();
     if (!s.cell.empty()) { primary_.validate_cell(); }
     if (s.npt) { s.npt->volume = validated_volume(p.barostat->mode, s.cell); }
     refresh_force(p, s, primary_, probes_, 0);
@@ -62,6 +63,20 @@ RunState& PimdSolver::initialize_trajectory(Step id) {
     check_state();
     files_.open(t);
     return t.run;
+}
+
+void PimdSolver::bind_force() {
+    auto& s = active_->state;
+    primary_.bind(s.position, s.cell, {s.energy, s.gradient, {}, s.virial, {}});
+}
+
+AbstractSolver::Restore PimdSolver::capture_recovery() {
+    return [this, saved = static_cast<PimdSnapshot&>(active_->state)](const OutputProgress& output, Step count) {
+        primary_.unbind();
+        static_cast<PimdSnapshot&>(active_->state) = saved;
+        bind_force();
+        files_.rewind(output, count);
+    };
 }
 
 void PimdSolver::advance_step(Step) {
@@ -74,13 +89,21 @@ void PimdSolver::advance_step(Step) {
 }
 
 void PimdSolver::check_state() {
-    const auto& s = active_->state;
-    for (const auto* field :
-         {&s.q, &s.p, &s.position, &s.cell, &s.energy, &s.gradient, &s.virial, &s.sampling, &s.integration}) {
-        for (Real value : *field) {
-            if (!std::isfinite(value)) { throw std::domain_error("nonfinite PIMD state"); }
+    const auto& s     = active_->state;
+    const auto  check = [](ConstView values, const char* field) {
+        for (Real value : values) {
+            if (!std::isfinite(value)) { throw NumericalFailure(std::string("nonfinite PIMD state in ") + field); }
         }
-    }
+    };
+    check(s.q, "q");
+    check(s.p, "p");
+    check(s.position, "position");
+    check(s.cell, "cell");
+    check(s.energy, "energy");
+    check(s.gradient, "gradient");
+    check(s.virial, "virial");
+    check(s.sampling, "sampling");
+    check(s.integration, "integration");
     if (s.npt) { validate_npt_state(*input_.parameters.barostat, s.cell, *s.npt); }
 }
 

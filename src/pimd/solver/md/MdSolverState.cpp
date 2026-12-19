@@ -3,6 +3,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "core/types/NumericalFailure.h"
 #include "solver/barostat/Pressure.h"
 #include "solver/md/MdNptIntegrator.h"
 #include "solver/md/MdNvtIntegrator.h"
@@ -66,7 +67,7 @@ void validate_md_values(const MdState& state) {
     for (const auto* field : {&state.particles.position, &state.particles.momentum, &state.force.gradient,
                               &state.force.energy, &state.cell.cell}) {
         for (Real value : *field) {
-            if (!std::isfinite(value)) { throw std::invalid_argument("nonfinite MD state"); }
+            if (!std::isfinite(value)) { throw InvalidNumericalState("nonfinite MD state"); }
         }
     }
 }

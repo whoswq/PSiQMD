@@ -19,6 +19,8 @@ class PimdIO {
     void open(const PimdTrajectory& trajectory);
     void record(SamplePosition sample, const PimdState& state, const Sample& values);
     void write_checkpoint(const PimdTrajectory& trajectory) const;
+    /// Invalidate both discarded row ranges without resizing the preallocated series.
+    void rewind(const OutputProgress& output, Step count);
     void close();
 
    private:

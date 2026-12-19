@@ -58,6 +58,8 @@ High-order runs always add `sc_grad_energy`, `sc_grad_virial`, `sc_grad_hess_con
 
 ## Read output and import a state
 
+[Automatic recovery](startup.md#retry-a-numerical-failure) can retry a numerical failure within the current run, including a failed PPI probe. It works with `output.frame_fields` set to `[]`.
+
 By default each sample contains `potential_energy`, `kinetic_energy_primitive`, `kinetic_energy_centroid_virial` and `kinetic_energy_raw`. The last is the auxiliary kinetic energy of the propagation variables. Select a subset with the top-level `estimators` array. The action, PPI and required NPT fields are added automatically. Select any of `position`, `momentum`, `gradient` and `sampling_gradient` in `output.frame_fields`. The default is no frames. **Stored momenta are in the propagation representation**, while positions and both gradients are Cartesian.
 
 To start from the example checkpoint, remove `initialization`, add the following top-level section and use a new directory.

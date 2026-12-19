@@ -157,13 +157,7 @@ MdInput::MdInput(const Json& root, const System& system, const AbstractModel& mo
         {"integrator",     params.integrator},
         {"dt",             params.dt        }
     };
-    definition["control"] = {
-        {"type",            "time_evolution"        },
-        {"nstep",           schedule.nstep          },
-        {"check_interval",  schedule.check_interval },
-        {"sample_interval", schedule.sample_interval},
-        {"initial_sample",  schedule.initial_sample }
-    };
+    definition["control"]    = encode_control(schedule);
     definition["estimators"] = estimators;
     definition["output"]     = {
         {"frame_interval",      schedule.frame_interval     },

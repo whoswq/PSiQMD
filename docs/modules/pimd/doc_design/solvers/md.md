@@ -24,9 +24,9 @@ This preserves the Maxwell variance $M_i/\beta$ in the thermostat substep. Therm
 
 [`MdParameters`](../../../../../src/pimd/solver/md/MdSolverState.h) defines the NVT and NPT step descriptors. Its [constructor](../../../../../src/pimd/solver/md/MdSolverState.cpp) selects the step and prepares the baths once per run. The Langevin coefficients and masses share one Cartesian layout. Initialization and import check that the state has D positions, momenta and gradient components and one potential energy. Bind the [evaluation arrays](../runtime.md#evaluation-service) after installing that state. The update, thermostat and kinetic energy kernels assume this layout throughout the trajectory. A refresh must overwrite the bound arrays in place.
 
-[AbstractSolver](../../../../../src/pimd/core/control/AbstractSolver.cpp) checks the complete state at `control.check_interval`, before samples and before checkpoints, including the final save. Overlapping events share one check of unchanged state. Zero disables only the periodic check. A failed update or check invalidates the trajectory.
+[AbstractSolver](../../../../../src/pimd/core/control/AbstractSolver.cpp) checks the complete state at `control.check_interval`, before samples and before checkpoints, including the final save. Overlapping events share one check of unchanged state. Zero disables only the periodic check. With [automatic recovery](../../doc_guide/startup.md#retry-a-numerical-failure), snapshots also require validation. A terminal failure invalidates the trajectory.
 
-Bound single-bead calls skip separate scans of coordinates and derivatives. The model still enforces its geometry restrictions. MPI partitions check results before gathering. A nonfinite value may be detected late or overwritten before a scheduled check, for example by a second NPT force stage. A check at every full step does not inspect every substep.
+Unless automatic recovery is enabled, bound single-bead calls skip separate scans of coordinates and derivatives. The model still enforces its geometry restrictions. MPI partitions check results before gathering. A nonfinite value may be detected late or overwritten before a scheduled check, for example by a second NPT force stage. A check at every full step does not inspect every substep.
 
 ## Independent checks
 

@@ -4,6 +4,7 @@
 #include <limits>
 #include <stdexcept>
 
+#include "core/types/NumericalFailure.h"
 #include "cpprun/Simulation.h"
 
 namespace psiqmd::pimd {
@@ -71,7 +72,20 @@ struct Simulation::BeadWork final : Evaluation::Distribution {
 
     void dispatch(const Evaluation::Arrays& arrays) override {
         MPI_Bcast(&command, 1, MPI_INT, 0, comm);
-        if (!compute(arrays)) { throw std::runtime_error("bead evaluation failed"); }
+        const auto status = compute(arrays);
+        if (status == numerical) { throw NumericalFailure("nonfinite bead evaluation"); }
+        if (status == fatal) { throw std::runtime_error("bead evaluation failed"); }
+    }
+
+    // Nonnegative commands evaluate a request, -1 ends the trajectory, -2-index resets its cache.
+    void reset_cache() override {
+        int reset = -2 - command;
+        MPI_Bcast(&reset, 1, MPI_INT, 0, comm);
+        if (!reset_local_cache()) { throw std::runtime_error("bead cache reset failed"); }
+    }
+
+    bool reset_local_cache() {
+        return on_each_rank(comm, "reset evaluation cache", [&] { evaluation.model_.reset_evaluation_cache(); });
     }
 
     void gather(ConstView local, View destination, const BeadPartition& partition) const {
@@ -79,7 +93,9 @@ struct Simulation::BeadWork final : Evaluation::Distribution {
                     partition.offsets.data(), MPI_DOUBLE, 0, comm);
     }
 
-    bool compute(const Evaluation::Arrays& arrays) {
+    enum Status : int { success, numerical, fatal };
+
+    Status compute(const Evaluation::Arrays& arrays) {
         if (!cell.empty()) {
             if (!rank) { std::copy(arrays.cell.begin(), arrays.cell.end(), cell.begin()); }
             MPI_Bcast(cell.data(), static_cast<int>(cell.size()), MPI_DOUBLE, 0, comm);
@@ -87,11 +103,23 @@ struct Simulation::BeadWork final : Evaluation::Distribution {
         MPI_Scatterv(arrays.position.data(), coordinates.counts.data(), coordinates.offsets.data(), MPI_DOUBLE,
                      position.data(), coordinates.counts[rank], MPI_DOUBLE, 0, comm);
         // Never gather partial results. Every rank reaches the same status reduction.
-        const bool ok = on_each_rank(comm, "local bead evaluation", [&] {
-            evaluation.evaluate_beads({position, cell, results.view()}, beads.offsets[rank]);
-            Evaluation::check_results(results.view());
-        });
-        if (!ok) { return false; }
+        int  local    = success;
+        auto evaluate = [&] {
+            try {
+                evaluation.evaluate_beads({position, cell, results.view()}, beads.offsets[rank]);
+                Evaluation::check_results(results.view());
+            } catch (const NumericalFailure& error) {
+                detail::report_error("local bead evaluation", error.what());
+                local = numerical;
+            } catch (const InvalidNumericalState& error) {
+                detail::report_error("local bead evaluation", error.what());
+                local = numerical;
+            }
+        };
+        if (!detail::attempt("local bead evaluation", evaluate)) { local = fatal; }
+        int status;
+        MPI_Allreduce(&local, &status, 1, MPI_INT, MPI_MAX, comm);
+        if (status != success) { return static_cast<Status>(status); }
 
         const auto& request = evaluation.layout_.request;
         const auto& out     = arrays.output;
@@ -100,7 +128,7 @@ struct Simulation::BeadWork final : Evaluation::Distribution {
         if (hessian) { gather(results.hessian, out.hessian, *hessian); }
         if (request.virial) { gather(results.virial, out.virial, *tensor); }
         if (request.cell_derivative) { gather(results.cell_derivative, out.cell_derivative, *tensor); }
-        return true;
+        return success;
     }
 
     Evaluation&                  evaluation;
@@ -207,8 +235,12 @@ bool Simulation::run_trajectories(const TrajectoryGroups& groups, AbstractSolver
                 while (true) {
                     int index;
                     MPI_Bcast(&index, 1, MPI_INT, 0, comm);
-                    if (index < 0) { break; }
-                    if (!work[index].compute({})) { ok = false; }
+                    if (index == -1) { break; }
+                    if (index < -1) {
+                        if (!work[-2 - index].reset_local_cache()) { ok = false; }
+                    } else if (work[index].compute({}) == BeadWork::fatal) {
+                        ok = false;
+                    }
                 }
             }
             for (auto& request : requests) { request.evaluation.unbind(); }

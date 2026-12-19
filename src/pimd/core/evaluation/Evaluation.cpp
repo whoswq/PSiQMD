@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "core/types/NumericalFailure.h"
+
 namespace psiqmd::pimd {
 
 namespace {
@@ -36,7 +38,7 @@ bool overlaps(ConstView a, ConstView b) {
 
 void require_finite(ConstView view, const char* name) {
     for (Real value : view) {
-        if (!std::isfinite(value)) { throw std::domain_error(std::string("nonfinite evaluation ") + name); }
+        if (!std::isfinite(value)) { throw NumericalFailure(std::string("nonfinite evaluation ") + name); }
     }
 }
 
@@ -113,7 +115,7 @@ Evaluation::Evaluation(AbstractModel& model, const EvaluationLayout& layout, std
     validate_potential(model, layout, distributed);
 }
 
-// An exception caught by the solver must still fail the whole trajectory group.
+// A failed request prevents reuse until the solver completes a coordinated cache reset.
 void Evaluation::begin_request() const {
     if (!failed_) { return; }
     if (*failed_) { throw std::logic_error("cannot reuse a failed evaluation"); }
@@ -145,9 +147,9 @@ void Evaluation::evaluate(ConstView position, ConstView cell, ResultsView output
 }
 
 void Evaluation::run(const Arrays& arrays, bool checked) const {
-    // A later invalid bead must not leave an earlier bead evaluated. Single-bead
-    // dynamics validates its state on the solver schedule, outside the force loop.
-    const bool check_values = checked || sizes_.energy > 1;
+    // Reject a bad bead before any evaluation. Bound single-bead requests
+    // rely on scheduled state checks unless numerical recovery is enabled.
+    const bool check_values = checked || sizes_.energy > 1 || check_each_request_;
     if (check_values) {
         require_finite(arrays.position, "position");
         require_finite(arrays.cell, "cell");

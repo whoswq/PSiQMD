@@ -6,6 +6,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include "core/types/NumericalFailure.h"
+
 namespace psiqmd::pimd::bias {
 
 HarmonicSingleInsertionUmbrella::HarmonicSingleInsertionUmbrella(const UmbrellaInput& window, std::size_t beads,
@@ -42,7 +44,7 @@ Real HarmonicSingleInsertionUmbrella::displacement(Real value) const {
             throw std::domain_error("ambiguous harmonic umbrella displacement at half a period");
         }
     }
-    if (!std::isfinite(delta)) { throw std::domain_error("nonfinite umbrella displacement"); }
+    if (!std::isfinite(delta)) { throw NumericalFailure("nonfinite umbrella displacement"); }
     return delta;
 }
 
@@ -69,7 +71,7 @@ void HarmonicSingleInsertionUmbrella::normalize() {
     }
     frame_.effective_beads = 1 / squared;
     if (!std::isfinite(frame_.energy) || !std::isfinite(frame_.component_mean)) {
-        throw std::domain_error("nonfinite umbrella energy");
+        throw NumericalFailure("nonfinite umbrella energy");
     }
 }
 
@@ -89,7 +91,7 @@ void HarmonicSingleInsertionUmbrella::apply(ConstView position, ConstView cell, 
         frame_.coordinate[s] = work_.value();
         const Real delta     = displacement(work_.value());
         component_[s]        = .5 * stiffness_ * delta * delta;
-        if (!std::isfinite(component_[s])) { throw std::domain_error("nonfinite umbrella component"); }
+        if (!std::isfinite(component_[s])) { throw NumericalFailure("nonfinite umbrella component"); }
     }
     normalize();
 
@@ -106,10 +108,10 @@ void HarmonicSingleInsertionUmbrella::apply(ConstView position, ConstView cell, 
             projection -= entry.derivative * inverse_mass_[entry.index] * gradient[k];
             // Transform::project_gradient averages the raw buffer over all beads.
             sampling[k] += beads_ * scale * entry.derivative;
-            if (!std::isfinite(sampling[k])) { throw std::domain_error("nonfinite umbrella gradient"); }
+            if (!std::isfinite(sampling[k])) { throw NumericalFailure("nonfinite umbrella gradient"); }
         }
         if (!std::isfinite(projection) || !std::isfinite(frame_.affine)) {
-            throw std::domain_error("nonfinite umbrella projection or affine derivative");
+            throw NumericalFailure("nonfinite umbrella projection or affine derivative");
         }
         frame_.projection[s] = projection;
     }

@@ -73,6 +73,8 @@ The test compares energy-only requests for a split water, a cell change and reco
 
 ### Native CUDA batches and NPT
 
+With [automatic recovery](../../doc_guide/startup.md#retry-a-numerical-failure) enabled, the v1 adapter recognizes the exact plugin diagnostics `Non-finite CUDA batch energy`, `Non-finite CUDA batch gradient` and `Non-finite CUDA batch virial`. The ABI provides a common error code. Other plugin errors, including unknown messages and convergence failures, terminate the run.
+
 The [256-water example](../../doc_guide/examples/mbx/npt.json) sets `model.batch_size=8`. Omission or zero retains scalar `System::Energy`. Integers from 1 to 32 select the versioned `mbx_gpu_water_batch_v1` entry point in the MBX-gpu plugin. Build the complete CUDA model bundle with CUTLASS. An older plugin without this entry point fails explicitly. Use the [launch instructions](../../doc_guide/external.md#run-mb-pol-npt-pimd-on-one-gpu).
 
 - The batch path accepts 256 to 4096 built-in `h2o` monomers in O,H,H order. The limit is a kernel bound. Available device memory can require smaller batches. The regression case covers 256 waters. Both PME terms require a common automatic order-six mesh. Use the unmodified MB-pol interactions, mixed CG at tolerance 1e-16, cuFFT and the INT8 three-body projection. Leave `MBXGPU_CG_FP64`, `MBXGPU_CG_REFRESH` and `MBXGPU_PCG_PRECOND` unset.

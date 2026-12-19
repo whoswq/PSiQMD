@@ -9,6 +9,8 @@
 #include <iomanip>
 #include <sstream>
 
+#include "core/io/hdf5_io.h"
+#include "core/state/Trajectory.h"
 #include "core/types/scalar.h"
 
 namespace psiqmd::pimd::trajectory_format {
@@ -26,6 +28,16 @@ inline constexpr char cell_units[] =
 inline constexpr char path_units[] =
     "atomic units: Cartesian bead positions (bohr), propagation momenta, positive gradients, energies (hartree), "
     "pressure (hartree/bohr^3)";
+
+/// Withdraw the discarded tail on both grids before allowing any replacement writes.
+inline void rewind_output(h5::File& file, const OutputProgress& output, Step count) {
+    file.getAttribute("valid_frame_count").write(output.frames);
+    file.getAttribute("valid_sample_count").write(output.samples);
+    file.getAttribute("last_frame_step").write(output.last_frame.value_or(0));
+    file.getAttribute("last_sample_step").write(output.last_sample.value_or(0));
+    file.getAttribute("recovery_count").write(count);
+    file.flush();
+}
 
 /// Use the global trajectory ID for both trajectory and checkpoint names.
 inline std::filesystem::path file_path(const std::filesystem::path& directory, const char* kind, Step id) {

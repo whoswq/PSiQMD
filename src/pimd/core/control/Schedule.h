@@ -26,6 +26,10 @@ struct Schedule {
     Step block_length        = 0;
     bool initial_sample      = false;
     Step frame_interval      = 0;  // A frame is committed with its corresponding sample.
+    bool auto_recovery       = false;  ///< Retry numerical failures inside this trajectory only
+    Step context_sstep       = 1000;   ///< Full steps between in-memory snapshots
+    Step max_context_history = 5;      ///< Maximum retained boundaries on the leader
+    Step max_restart_count   = 10;     ///< Cumulative failure limit, including the terminal attempt
     bool writes_frame(Step step) const { return frame_interval && step % frame_interval == 0; }
     void validate() const;
 };

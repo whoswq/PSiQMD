@@ -71,6 +71,7 @@ class Evaluation {
     // Only multi-rank groups attach a distribution. Keep MPI out of local MD.
     struct Distribution {
         virtual void dispatch(const Arrays& arrays) = 0;
+        virtual void reset_cache()                  = 0;
     };
 
     void        evaluate_beads(const Arrays& arrays, std::size_t first = 0) const;
@@ -86,6 +87,7 @@ class Evaluation {
     std::optional<Arrays>  bound_;
 
     Distribution* distribution_ = nullptr;  ///< Borrowed during Simulation::run_trajectories
+    bool  check_each_request_   = false;    ///< Detect numerical failures before reusing a result during recovery runs
     bool*         failed_       = nullptr;  ///< Shared by all requests of the active solver
 };
 

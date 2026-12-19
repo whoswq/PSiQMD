@@ -25,6 +25,7 @@
 #include "core/math/Vector3.h"
 #include "core/math/constants.h"
 #include "core/math/element.h"
+#include "core/types/NumericalFailure.h"
 
 namespace psiqmd::pimd {
 namespace {
@@ -87,7 +88,7 @@ void check_water_batch(bblock::System& native, const System& system) {
 void convert_virial(const Matrix3& q, const Matrix3& qt, ConstView w, View output) {
     const auto tensor = matrix3::multiply(matrix3::multiply(q, matrix3::from_view(w)), qt);
     for (int k = 0; k < 9; ++k) {
-        if (!std::isfinite(tensor[k])) { throw std::domain_error("nonfinite MBX virial"); }
+        if (!std::isfinite(tensor[k])) { throw NumericalFailure("nonfinite MBX virial"); }
         output[k] = -tensor[k] / units::au_2_kcal_per_mol;
     }
 }
@@ -220,7 +221,7 @@ Vector3 transform(const Matrix3& rotation, const Real* xyz, Real scale) {
     auto result = matrix3::transform(rotation, vector3::load(xyz));
     for (auto& x : result) {
         x *= scale;
-        if (!std::isfinite(x)) { throw std::domain_error("nonfinite MBX Cartesian component"); }
+        if (!std::isfinite(x)) { throw NumericalFailure("nonfinite MBX Cartesian component"); }
     }
     return result;
 }
@@ -370,7 +371,7 @@ void MbxModel::evaluate(ConfigurationView configuration, ModelResult result) {
     if (!periodic_cuda_ || native.GetBox() != box_) { native.SetPBC(box_); }
     const bool derivatives = !result.gradient.empty() || !result.virial.empty();
     const Real energy      = native.Energy(derivatives) / units::au_2_kcal_per_mol;
-    if (!std::isfinite(energy)) { throw std::domain_error("nonfinite MBX energy"); }
+    if (!std::isfinite(energy)) { throw NumericalFailure("nonfinite MBX energy"); }
 
     const auto q = matrix3::transpose(frame.qt);
     if (!result.gradient.empty()) {
@@ -399,7 +400,14 @@ void MbxModel::evaluate_batch(ConstView position, ConstView cell, ResultsView re
     if (water_batch()(device, batch_settings_.dump().c_str(), system_.ndof() / 9, beads, batch_xyz_.data(),
                       result.gradient.empty() ? nullptr : result.gradient.data(), result.energy.data(),
                       result.virial.empty() ? nullptr : result.virial.data(), error, sizeof(error))) {
-        throw std::runtime_error(std::string("MBX CUDA batch: ") + error);
+        // The v1 ABI has a single error code. Only these explicit result checks
+        // identify a numerical failure. Loader, CUDA and setup errors stay fatal.
+        const std::string message(error);
+        if (message == "Non-finite CUDA batch energy" || message == "Non-finite CUDA batch gradient" ||
+            message == "Non-finite CUDA batch virial") {
+            throw NumericalFailure("MBX CUDA batch: " + message);
+        }
+        throw std::runtime_error("MBX CUDA batch: " + message);
     }
     const auto q = matrix3::transpose(frame.qt);
     for (auto& energy : result.energy) { energy /= units::au_2_kcal_per_mol; }

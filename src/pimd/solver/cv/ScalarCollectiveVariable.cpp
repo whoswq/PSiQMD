@@ -6,6 +6,7 @@
 
 #include "core/math/Matrix3.h"
 #include "core/math/Vector3.h"
+#include "core/types/NumericalFailure.h"
 
 namespace psiqmd::pimd::cv {
 
@@ -74,9 +75,9 @@ void ScalarCollectiveVariable::evaluate(ConstView coordinates, const GeometryCon
     work.entries_.clear();
     work.affine_ = 0;
     work.value_  = accumulate(coordinates, geometry, 1, work);
-    if (!std::isfinite(work.value_) || !std::isfinite(work.affine_)) { throw std::domain_error("nonfinite CV"); }
+    if (!std::isfinite(work.value_) || !std::isfinite(work.affine_)) { throw NumericalFailure("nonfinite CV"); }
     for (const auto& entry : work.entries_) {
-        if (!std::isfinite(entry.derivative)) { throw std::domain_error("nonfinite CV Jacobian"); }
+        if (!std::isfinite(entry.derivative)) { throw NumericalFailure("nonfinite CV Jacobian"); }
     }
 }
 

@@ -1,4 +1,11 @@
 pimd_test(registry pimd_solvers pimd_models pimd_md)
+pimd_test(recovery pimd_evaluation pimd_solvers pimd_io)
+set_tests_properties(pimd_recovery PROPERTIES TIMEOUT 30)
+if(MPIEXEC_EXECUTABLE)
+    add_test(NAME pimd_recovery_mpi COMMAND "${MPIEXEC_EXECUTABLE}" "${MPIEXEC_NUMPROC_FLAG}" 3
+        ${MPIEXEC_PREFLAGS} "$<TARGET_FILE:test_pimd_recovery>" ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(pimd_recovery_mpi PROPERTIES TIMEOUT 45 PROCESSORS 3)
+endif()
 
 set(startup "${PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/startup.py" "$<TARGET_FILE:psipimd>")
 add_test(NAME pimd_startup COMMAND ${startup})

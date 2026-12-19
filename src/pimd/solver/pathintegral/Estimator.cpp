@@ -4,6 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "core/types/NumericalFailure.h"
 #include "solver/pathintegral/Action.h"
 
 namespace psiqmd::pimd::pathintegral {
@@ -107,7 +108,7 @@ Sample estimate(const PimdParameters& params, PimdState& state, Evaluation& meas
     }
 
     for (Real value : out) {
-        if (!std::isfinite(value)) { throw std::domain_error("nonfinite PIMD estimator"); }
+        if (!std::isfinite(value)) { throw NumericalFailure("nonfinite PIMD estimator"); }
     }
     return out;
 }

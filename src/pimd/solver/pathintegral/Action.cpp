@@ -4,6 +4,8 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "core/types/NumericalFailure.h"
+
 namespace psiqmd::pimd::pathintegral {
 
 Array make_links(const Settings& p) {
@@ -120,7 +122,7 @@ bool force_gradient(const PimdParameters& p, PimdState& s, Evaluation& probes) {
             const Real v = s.gradient[b * p.ndof + d] / p.mass[d];
             norm2 += v * v;
         }
-        if (!std::isfinite(norm2)) { throw std::domain_error("invalid force-gradient direction"); }
+        if (!std::isfinite(norm2)) { throw NumericalFailure("invalid force-gradient direction"); }
         work.scale[b] = p.coefficients[b] != 0 && norm2 >= 1e-60 ? std::sqrt(norm2) : 0;
         active |= work.scale[b] != 0;
     }

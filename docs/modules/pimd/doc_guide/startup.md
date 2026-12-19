@@ -82,6 +82,25 @@ Layout probes read only these counts. A structured calculation with `solver.meth
 
 Supply `ranks_per_trajectory` only in hybrid mode. The program chooses the single-process or multi-process default only when `-para_flag` is absent. An explicit `no_para` with several ranks is an error.
 
+## Retry a numerical failure
+
+For MD or closed-path PIMD, merge these fields into the existing `control` object to enable automatic recovery.
+
+```json
+{
+  "auto_recovery": true,
+  "context_sstep": 1000,
+  "max_context_history": 5,
+  "max_restart_count": 10
+}
+```
+
+Recovery defaults to off. The three positive integers above show their defaults. The leader saves the initial state and a snapshot every `context_sstep` complete steps. Periodic disk checkpoints also establish recovery points. The leader retains up to `max_context_history` in memory and retries from the newest one. Setting this limit to one minimizes memory. The tenth numerical failure in one trajectory stops the run with the settings above, even if successful steps separated the failures.
+
+For example, a failure at step 121670 with the latest snapshot at 121000 resumes at 121001. Samples and frames after 121000 are invalidated and rewritten. Read only the first `valid_sample_count` and `valid_frame_count` rows. The trajectory attribute `recovery_count` records the number of rollbacks. Standard error reports the trajectory, failure step, reason, count and restored step.
+
+Recovery retains the random draws consumed by the failed attempt. A deterministic run can fail again at the same step. Retrying can bias statistics by selecting paths that survive. Check the recovery log and time-step convergence before using the results. The program never changes the integrator, time step or bath settings. Initialization, file errors, unclassified backend errors and process loss still stop the run. To start another process from a disk checkpoint use `restart.file`. See the [recovery contract](../doc_design/contracts-zh.md).
+
 ## Read the output
 
 - `-p` selects the input file. `input.json` preserves the original bytes, including any model, solver and nested fields. The effective defaults appear in the log.

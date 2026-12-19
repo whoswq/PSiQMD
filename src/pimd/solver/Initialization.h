@@ -38,4 +38,7 @@ void read_start(const input::Json& root, Initialization& options, const System& 
 /// Read the time evolution and output intervals in full steps.
 Schedule read_schedule(const input::Json& control, const input::Json& output);
 
+/// Effective time-evolution controls for trajectory and checkpoint headers.
+input::Json encode_control(const Schedule& schedule);
+
 }  // namespace psiqmd::pimd

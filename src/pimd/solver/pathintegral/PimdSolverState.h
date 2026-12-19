@@ -91,8 +91,8 @@ struct PimdWorkspace {
 };
 
 /// Cartesian data refer to the last force stage, even across subsequent cell changes.
-struct PimdState : PathIntegralState {
-    explicit PimdState(const PimdParameters& params);
+struct PimdSnapshot : PathIntegralState {
+    explicit PimdSnapshot(const PimdParameters& params);
     Array                   cell;  ///< [d,d] current cell or empty
     std::optional<NptState> npt;
     Array                   position;     ///< [P,D] Cartesian beads in bohr
@@ -102,6 +102,11 @@ struct PimdState : PathIntegralState {
     Array                   sampling;     ///< [P,D] corrected real-space gradient before averaging
     Array                   integration;  ///< [P,D] projected and normalized gradient
     std::optional<bias::HarmonicSingleInsertionUmbrella> umbrella;     ///< Last force stage and private scratch
+};
+
+/// Recovery copies the committed force frame but never the temporary probe arrays.
+struct PimdState : PimdSnapshot {
+    explicit PimdState(const PimdParameters& params) : PimdSnapshot(params), work(params) {}
     PimdWorkspace           work;         ///< Temporary arrays reused between substeps and samples
 };
 using PimdTrajectory = Trajectory<PimdState>;

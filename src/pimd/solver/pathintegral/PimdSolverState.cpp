@@ -63,15 +63,14 @@ PimdParameters::PimdParameters(Settings settings, ConstView masses)
     }
 }
 
-PimdState::PimdState(const PimdParameters& params)
+PimdSnapshot::PimdSnapshot(const PimdParameters& params)
     : PathIntegralState(params.beads, params.ndof),
       position(q.size()),
       energy(params.beads),
       gradient(q.size()),
       virial(params.barostat ? checked_product(params.beads, 9) : 0),
       sampling(q.size()),
-      integration(q.size()),
-      work(params) {
+      integration(q.size()) {
     if (params.barostat) { npt.emplace(params.barostat->mode); }
     if (params.umbrella) { umbrella.emplace(*params.umbrella, params.beads, params.beta, params.mass); }
 }

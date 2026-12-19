@@ -4,6 +4,8 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "core/types/NumericalFailure.h"
+
 namespace psiqmd::pimd::pathintegral {
 namespace {
 /// Umbrella datasets share the sample grid, including when no Cartesian frames are requested.
@@ -40,7 +42,7 @@ UmbrellaWriter::UmbrellaWriter(h5::File& file, std::size_t rows, std::size_t bea
 
 void UmbrellaWriter::record(std::size_t row, const bias::UmbrellaFrame& frame, Real potential) {
     const Real biased_potential = potential + frame.energy;
-    if (!std::isfinite(biased_potential)) { throw std::domain_error("nonfinite biased_potential_energy"); }
+    if (!std::isfinite(biased_potential)) { throw NumericalFailure("nonfinite biased_potential_energy"); }
     h5::write_scalar(bias_, row, frame.energy);
     h5::write_scalar(total_, row, biased_potential);
     if (coordinate_) {

@@ -22,6 +22,8 @@ class PimdSolver final : public AbstractSolver {
     PimdSolver(PimdInput in, const System& system, AbstractModel& model, const std::string& directory,
                std::uint64_t seed);
     EvaluationLayout              layout(const System& system, CacheUse use) const;
+    Restore                       capture_recovery() override;
+    void                          bind_force();
     RunState&                     initialize_trajectory(Step id) override;
     void                          advance_step(Step step) override;
     void                          check_state() override;

@@ -57,7 +57,7 @@ Classical MD binds the current trajectory's cell in place. NPT requires the requ
 
 Each active rank resets its model caches at the start of a trajectory. A one-rank group evaluates directly. For larger groups the leader broadcasts a command and any cell, scatters positions, and joins the local evaluation. Each rank uses disjoint buffers allocated for its fixed partition, so the local loop can use the validated inputs without rescanning them. In these groups every rank checks its model results for finite values before the group decides whether to gather.
 
-All ranks reduce status within the group before gathering successful fields. The leader releases waiting workers on both success and exception. There are no WORLD collectives during a request. All groups, including idle groups, reduce batch status before starting another trajectory. See the [data and recovery contracts (Chinese)](contracts-zh.md) for ownership, progress and the limits of replay.
+All ranks reduce status within the group before gathering successful fields. A fatal error takes precedence over a numerical failure. During [automatic recovery](../doc_guide/startup.md#retry-a-numerical-failure), workers stay in the command loop and reset each request’s model cache collectively, including on ranks with zero beads. A cache reset failure terminates the group. The leader releases waiting workers on both success and exception. There are no WORLD collectives during a request. All groups, including idle groups, reduce batch status before starting another trajectory. See the [data and recovery contracts (Chinese)](contracts-zh.md) for ownership, progress and the limits of replay.
 
 ## Failure handling and checks
 

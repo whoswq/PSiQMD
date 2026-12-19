@@ -20,7 +20,8 @@ Array Initialization::positions(Step trajectory, std::size_t beads, std::size_t 
 
 Schedule read_schedule(const Json& control, const Json& output) {
     fields(control, "control",
-           {"type", "ntraj", "nstep", "check_interval", "sample_interval", "block_length", "initial_sample"});
+           {"type", "ntraj", "nstep", "check_interval", "sample_interval", "block_length", "initial_sample",
+            "auto_recovery", "context_sstep", "max_context_history", "max_restart_count"});
     Schedule   schedule;
     const auto type = name(control.at("type"), "control.type");
     if (type == "md_mc") {
@@ -33,10 +34,38 @@ Schedule read_schedule(const Json& control, const Json& output) {
     schedule.sample_interval     = interval(control, "sample_interval");
     schedule.block_length        = interval(control, "block_length");
     schedule.initial_sample      = control.value("initial_sample", false);
+    if (control.contains("auto_recovery") && !control.at("auto_recovery").is_boolean()) {
+        throw std::invalid_argument("control.auto_recovery must be a boolean");
+    }
+    schedule.auto_recovery = control.value("auto_recovery", false);
+    const auto positive    = [&](const char* key, Step& value) {
+        if (control.contains(key)) { value = integer(control.at(key), std::string("control.") + key); }
+        if (!value) { throw std::invalid_argument(std::string("control.") + key + " must be positive"); }
+    };
+    positive("context_sstep", schedule.context_sstep);
+    positive("max_context_history", schedule.max_context_history);
+    positive("max_restart_count", schedule.max_restart_count);
     schedule.checkpoint_interval = interval(output, "checkpoint_interval");
     schedule.frame_interval =
         output.contains("frame_interval") ? interval(output, "frame_interval") : schedule.sample_interval;
     return schedule;
+}
+
+Json encode_control(const Schedule& schedule) {
+    Json control = {
+        {"type",            "time_evolution"        },
+        {"nstep",           schedule.nstep          },
+        {"check_interval",  schedule.check_interval },
+        {"sample_interval", schedule.sample_interval},
+        {"initial_sample",  schedule.initial_sample }
+    };
+    if (schedule.auto_recovery) {
+        control["auto_recovery"]       = true;
+        control["context_sstep"]       = schedule.context_sstep;
+        control["max_context_history"] = schedule.max_context_history;
+        control["max_restart_count"]   = schedule.max_restart_count;
+    }
+    return control;
 }
 
 static void read_momentum(const Json& section, Initialization& input, const System& system,

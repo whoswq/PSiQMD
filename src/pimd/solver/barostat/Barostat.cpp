@@ -5,6 +5,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include "core/types/NumericalFailure.h"
+
 namespace psiqmd::pimd {
 using input::Json;
 
@@ -13,7 +15,7 @@ bool constrained(CellMode mode, int index) { return mode == CellMode::Diag ? ind
 
 void check_tensor(const Matrix3& tensor) {
     for (Real x : tensor) {
-        if (!std::isfinite(x)) { throw std::invalid_argument("nonfinite NPT tensor"); }
+        if (!std::isfinite(x)) { throw InvalidNumericalState("nonfinite NPT tensor"); }
     }
 }
 }  // namespace
@@ -25,7 +27,7 @@ void NptState::record_force(ConstView cell, Step stage, Real coefficient) {
     force_cell     = matrix3::from_view(cell);
     force_stage    = stage;
     cutoff_impulse = coefficient / volume;
-    if (!std::isfinite(cutoff_impulse)) { throw std::domain_error("nonfinite cutoff impulse"); }
+    if (!std::isfinite(cutoff_impulse)) { throw NumericalFailure("nonfinite cutoff impulse"); }
 }
 
 void validate_barostat(const BarostatParameters& params, ConstView masses, LangevinInput particles) {
@@ -51,7 +53,7 @@ Real validated_volume(CellMode mode, ConstView cell) {
     const Matrix3 h      = matrix3::from_view(cell);
     const Real    volume = matrix3::determinant(h);
     if (!(volume > 0 && std::isfinite(volume))) {
-        throw std::invalid_argument("NPT cell requires finite positive volume");
+        throw InvalidNumericalState("NPT cell requires finite positive volume");
     }
     if (mode == CellMode::Isotropic) { return volume; }
     for (int i = 0; i < 9; ++i) {
@@ -69,7 +71,8 @@ void validate_piston(CellMode mode, ConstView piston) {
         throw std::invalid_argument("incorrect piston dimensions");
     }
     for (std::size_t i = 0; i < piston.size(); ++i) {
-        if (!std::isfinite(piston[i]) || (constrained(mode, i) && piston[i] != 0)) {
+        if (!std::isfinite(piston[i])) { throw InvalidNumericalState("nonfinite or unconstrained piston momentum"); }
+        if (constrained(mode, i) && piston[i] != 0) {
             throw std::invalid_argument("nonfinite or unconstrained piston momentum");
         }
     }
@@ -95,8 +98,10 @@ void validate_npt_state(const BarostatParameters& params, ConstView cell, const 
     const Real  scale     = std::max({std::abs(tensor[0]), std::abs(tensor[4]), std::abs(tensor[8])});
     const Real  tolerance = 8 * std::numeric_limits<Real>::epsilon() * scale;
     if (!(npt.pressure_volume > 0 && std::isfinite(npt.pressure_volume)) ||
-        !std::isfinite(npt.pressure_cutoff_correction) || !std::isfinite(npt.int_pressure) || !std::isfinite(mean) ||
-        std::abs(npt.int_pressure - mean) > tolerance) {
+        !std::isfinite(npt.pressure_cutoff_correction) || !std::isfinite(npt.int_pressure) || !std::isfinite(mean)) {
+        throw InvalidNumericalState("invalid NPT pressure or pressure volume");
+    }
+    if (std::abs(npt.int_pressure - mean) > tolerance) {
         throw std::invalid_argument("invalid NPT pressure or pressure volume");
     }
 }

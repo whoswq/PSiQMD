@@ -1,6 +1,7 @@
 // Public contract for a trajectory method. The leader runs one trajectory at a time.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,11 @@ class AbstractSolver {
     // Only complete md_mc blocks exchange, after recording the pre-exchange state.
     virtual void exchange(Step step);
 
+    /// The returned operation owns a physical snapshot, without the random stream.
+    /// Restore all bindings and rewind published rows before the next force request.
+    using Restore = std::function<void(const OutputProgress&, Step)>;
+    virtual Restore capture_recovery();
+
     // Checkpoints see committed state. Finalization closes this trajectory's output.
     virtual void write_checkpoint()    = 0;
     virtual void finalize_trajectory() = 0;
@@ -49,6 +55,7 @@ class AbstractSolver {
     bool                 requests_frozen_   = false;  ///< MPI command order cannot change during execution
     bool                 evaluation_failed_ = false;  ///< Also set if a method catches a request error
     Step                 current_step_      = 0;      // Diagnostic position, including failed updates before commit.
+    void                 reset_caches();
     void                 record_sample(RunState& run, Step step);
 };
 

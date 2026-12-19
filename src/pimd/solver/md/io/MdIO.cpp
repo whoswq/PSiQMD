@@ -116,6 +116,9 @@ MdIO::Output::Output(const fs::path& directory, const MdTrajectory& trajectory, 
       steps(h5::create_scalar_series<Step>(file, "sample_step", options.sample_capacity)),
       times(h5::create_scalar_series<Real>(file, "time", options.sample_capacity)) {
     write_header(file, "trajectory", trajectory.run.trajectory_id, encoded, version);
+    if (definition.at("control").value("auto_recovery", false)) {
+        h5::write_attribute(file, "recovery_count", Step{0});
+    }
     if (version == cell_version) { cells.emplace(file, options.sample_capacity, trajectory.state, options); }
     for (std::size_t i = 0; i < energies.size(); ++i) {
         if (options.energies[i]) {
@@ -146,6 +149,8 @@ void MdIO::open(const MdTrajectory& trajectory, bool restored) {
     if (!restored) { definition["random"]["seed"] = run.run_seed; }
     output_ = std::make_unique<Output>(directory_, trajectory, definition, options_);
 }
+
+void MdIO::rewind(const OutputProgress& output, Step count) { rewind_output(output_->file, output, count); }
 
 void MdIO::close() {
     // Destroy all bound dataset and attribute handles before checking the file close.

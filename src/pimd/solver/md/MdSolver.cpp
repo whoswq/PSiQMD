@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "core/types/NumericalFailure.h"
 #include "solver/md/MdNptIntegrator.h"
 #include "solver/md/MdNvtIntegrator.h"
 
@@ -88,8 +89,7 @@ RunState& MdSolver::initialize_trajectory(Step id) {
     validate_md_state(parameters_.mass.size(), state);
 
     // Bind only after loading the initial arrays. Every run starts with a new force evaluation.
-    const View virial = state.npt ? View(state.npt->virial) : View{};
-    evaluation_.bind(particles.position, state.cell.cell, {state.force.energy, state.force.gradient, {}, virial, {}});
+    bind_force();
     if (!state.cell.cell.empty()) { evaluation_.validate_cell(); }
     if (state.npt) {
         initialize_npt(parameters_, state, evaluation_);
@@ -98,6 +98,22 @@ RunState& MdSolver::initialize_trajectory(Step id) {
     }
     files_.open(trajectory, start_.restore_rng);
     return trajectory.run;
+}
+
+void MdSolver::bind_force() {
+    auto&      state     = trajectory_->state;
+    auto&      particles = state.particles;
+    const View virial    = state.npt ? View(state.npt->virial) : View{};
+    evaluation_.bind(particles.position, state.cell.cell, {state.force.energy, state.force.gradient, {}, virial, {}});
+}
+
+AbstractSolver::Restore MdSolver::capture_recovery() {
+    return [this, saved = trajectory_->state](const OutputProgress& output, Step count) {
+        evaluation_.unbind();
+        trajectory_->state = saved;
+        bind_force();
+        files_.rewind(output, count);
+    };
 }
 
 void MdSolver::advance_step(Step) {
@@ -119,7 +135,7 @@ void MdSolver::sample_observables(SamplePosition sample) {
     const auto& state     = trajectory_->state;
     const Real  kinetic   = kinetic_energy(parameters_, state);
     const Real  potential = state.force.energy[0];
-    if (!std::isfinite(kinetic + potential)) { throw std::runtime_error("nonfinite MD energy"); }
+    if (!std::isfinite(kinetic + potential)) { throw NumericalFailure("nonfinite MD energy"); }
     files_.record(sample, state, {potential, kinetic, potential + kinetic});
 }
 
